@@ -18,7 +18,7 @@
 | settings/audit_log/deletion_log | 配置、操作审计、删除抑制 |
 
 ## 3. API 约定
-`spec/openapi.yaml` 作为初始 API 路径契约；实现应补齐完整请求/响应 Pydantic schema 并生成 OpenAPI 对照检查。管理 API 全部鉴权（healthz 只返回状态，不返回密钥与版本细节）；默认 localhost，TLS 反向代理；浏览器使用 HttpOnly Secure SameSite cookie + CSRF token，禁止把 bearer token 存 localStorage。API 客户端支持 bearer。分页 limit 1..100 默认 30，cursor 不透明，按 created_at/id 排序。响应错误统一 `{"error":{"code":"...","message":"...","correlation_id":"..."}}`。变更请求要求 Idempotency-Key（聊天、创建意图、审批/执行）；更新使用 revision 或 If-Match，过期返回 409。删除采用 preview→confirm；预览有范围哈希及短有效期。不可逆操作不得 GET。
+`spec/openapi.yaml` 作为 API 契约；本地路由与关键 Schema 通过自动契约检查。除 `/healthz`、`/readyz` 外，管理 API 均需管理员会话；健康端点仅返回状态，不返回密钥、用户内容或内部版本。浏览器使用 HttpOnly Secure SameSite cookie + CSRF token，禁止把 bearer token 存 localStorage。API 客户端支持 bearer。分页 limit 1..100 默认 30，cursor 不透明，按 created_at/id 排序。响应错误统一 `{"error":{"code":"...","message":"...","correlation_id":"..."}}`。变更请求要求 Idempotency-Key（聊天、创建意图、审批/执行）；更新使用 revision 或 If-Match，过期返回 409。删除采用 preview→confirm；预览有范围哈希及短有效期。不可逆操作不得 GET。
 
 ## 4. 状态展示
 聊天通过 POST 写入并返回 202 event_id，GET messages 轮询或 SSE（后续）返回持久消息；不得把未送达消息当已送达。管理员可查看 actions 决策标签/证据、outbox 状态、学习状态、预算 usage/reserved/uncertain。管理变更需审计，原始敏感内容默认折叠。导出文件必须经鉴权并限制大小；备份不经聊天通道发送。
@@ -35,7 +35,9 @@
 ## 8. 当前本地意图与反馈接口
 `GET /v1/intentions` 读取持久意图；`POST /v1/intentions` 创建 `proposed` 意图并要求 CSRF、幂等键；`POST /v1/intentions/{id}/transition` 通过 revision 执行 start/pause/resume/complete/cancel。complete 仅记录用户明确完成确认，不声称工具执行。启用全局开关并将 `intention_reminder` 加入 `allowed_categories` 后，FakeClock 可验证的 scheduler 在到期时排入本地 Web outbox；下一轮再次检查权限后写入 Web 聊天，不访问外部渠道。`POST /v1/feedback` 接受对现有 action 的显式 helpful/irrelevant/disturbing/stop 反馈；stop 会持久禁用该类别，并取消尚未发送的同类 outbox。其他显式反馈按类别/用户时段更新持久 Beta 统计，样本达到 10 才以不超过 0.1 的幅度调整分数，静默不产生样本；通知入队和本地投递各自复核阈值。通知策略确定性门拒绝全局关闭、未授权类别、stop 类别、静默时段、超频、过期及未知/不足预算。真实主动外发仍关闭。
 
-当记忆删除选择同时删除来源时，预览将列出来源事件、消息、关联生活事件和相关更正版本；确认在同一 SQLite 事务中删除正文、脱敏来源事件并把生活事件改为不含原文/日期/证据的墓碑。只删记忆时，来源对话与独立生活安排保留；删除抑制标记阻止从原对话重新生成该类记忆。未来意图、技能、摘要缓存和备份依赖尚未建立，完整删除传播与恢复前重放清单仍在 M5 阶段处理。
+当记忆删除选择同时删除来源时，预览将列出来源事件、消息、关联生活事件和相关更正版本；确认在同一 SQLite 事务中删除正文、脱敏来源事件并把生活事件改为不含原文/日期/证据的墓碑。只删记忆时，来源对话与独立生活安排保留；删除抑制标记阻止从原对话重新生成该类记忆。每次确认删除另将只含对象 ID 的标记 fsync 到 `<数据库路径>.deletions.jsonl`，来源资料删除也会记录 tool_run ID；该日志可与加密备份中的快照合并，以防较旧备份恢复出已删除内容。备份仅保存在用户指定本地路径；不自动上传或排程。
+
+运维接口包括 `GET /readyz`、`GET /v1/admin/overview`、`GET /v1/admin/audit` 和 `GET /v1/admin/export`。overview 只返回 worker、预算整数、事件/outbox/tool/model 状态计数、迁移版本和恢复隔离标记；audit 不含聊天正文；export 最大 25 MiB，包含个人数据表但排除管理员摘要、会话表与 provider request ID。备份 CLI 使用 AES-256-GCM 与 scrypt 口令派生；恢复只写新路径、先验证 GCM 标签和 SQLite 完整性、重放删除、撤销会话/审批、取消 pending 投递并将 sending 置为 unknown，随后强制进入恢复隔离。完整全库删除仍需逐项审视依赖表和未来新表，不能仅凭已有删除日志宣称无遗漏。
 
 ## 9. 当前本地公开资料、学习与技能接口
 

@@ -2,7 +2,7 @@
 
 交付基线：设计 V3.0 / 工程规范 1.0 · 2026-11-28
 
-LifeAgent 是单用户、中文优先的数字伙伴应用，当前本地版本已覆盖 M0–M4：Mock 聊天、来源可追溯记忆与生活状态、持久意图、本地提醒、显式反馈、默认关闭的受限公开资料读取、课程登记及有哈希审批的技能注册。模型仍使用 Mock，技能/生成代码运行、真实主动外发与生产部署均未启用；完整交付还需完成 M5–M6。LifeAgent 是暂定工程名，可配置显示名称，默认时区 Asia/Shanghai（可配置）。不包含模型训练、真实意识或实体机器人。
+LifeAgent 是单用户、中文优先的数字伙伴应用，本地能力覆盖 M0–M5：Mock 聊天、来源可追溯记忆与生活状态、持久意图、本地提醒、显式反馈、默认关闭的受限公开资料读取、课程登记及有哈希审批的技能注册、运维总览、个人数据导出、加密 SQLite 备份与隔离恢复。M6 全面验收仍在进行。模型仍使用 Mock，技能/生成代码运行、真实主动外发与生产部署均未启用。LifeAgent 是暂定工程名，可配置显示名称，默认时区 Asia/Shanghai（可配置）。不包含模型训练、真实意识或实体机器人。
 
 ## 给编码 Agent 的阅读顺序
 
@@ -27,7 +27,7 @@ LifeAgent 是单用户、中文优先的数字伙伴应用，当前本地版本�
 
 ## 本地开发与运行
 
-当前版本提供单管理员认证、CSRF 防护、持久化 Web 聊天、Mock 回复、日/月预算账本、中文生活状态与意图管理、资料与成长页面。公开 HTTPS 读取默认关闭；启用后只读取显式提交的匿名公共地址，且保存证据与内容哈希。本地搜索仅搜索已保存摘录，不接真实搜索 provider。课程需显式登记并引用已完成工具记录；技能仅允许受限 DSL，固定评估和人工审批不会开启生产执行。持久意图有明确确认、暂停/恢复/取消和用户完成确认；只有显式启用自主开关并允许 `intention_reminder` 类别时，才会把本机到期提醒写入 Web 聊天；不会自动执行目标或访问外部渠道。项目固定使用 CPython 3.12.16，`.venv` 与 uv 管理的 `.python` 运行时都位于项目目录；`.venv/`、`.python/` 不提交到 Git。首次设置需先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv：
+当前版本提供单管理员认证、CSRF 防护、持久化 Web 聊天、Mock 回复、日/月预算账本、中文生活状态与意图管理、资料与成长页面、运维总览和个人数据导出。公开 HTTPS 读取默认关闭；启用后只读取显式提交的匿名公共地址，且保存证据与内容哈希。本地搜索仅搜索已保存摘录，不接真实搜索 provider。课程需显式登记并引用已完成工具记录；技能仅允许受限 DSL，固定评估和人工审批不会开启生产执行。持久意图有明确确认、暂停/恢复/取消和用户完成确认；只有显式启用自主开关并允许 `intention_reminder` 类别时，才会把本机到期提醒写入 Web 聊天；不会自动执行目标或访问外部渠道。项目固定使用 CPython 3.12.16，`.venv` 与 uv 管理的 `.python` 运行时都位于项目目录；`.venv/`、`.python/` 不提交到 Git。首次设置需先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv：
 
 ```powershell
 $env:UV_PYTHON_INSTALL_DIR = Join-Path (Get-Location) '.python'
@@ -42,5 +42,16 @@ uv sync --locked --extra test --no-install-project
 启动后在浏览器打开 `http://127.0.0.1:8000`，使用初始化的管理员密码登录；当前版本提供中文移动端聊天页和 Mock 回复。
 
 `init-admin` 会通过隐藏交互输入初始化管理员密码（至少 12 个字符），仅保存 scrypt 摘要，不接受命令行密码参数，并且不能覆盖已初始化的管理员。请先执行迁移再初始化。
+
+管理员可在“管理”页面查看真实 worker/readiness、日/月预算、事件与投递队列、工具/模型状态和脱敏审计摘要，并生成包含个人数据表、不含管理员口令摘要、会话令牌或 provider request ID 的 JSON 导出（最大 25 MiB）。数据库备份使用 SQLite online backup API 获取一致性快照，随后以 AES-256-GCM 加密；密钥从隐藏输入的备份口令经 scrypt 派生，口令至少 12 个字符，不会写入配置或命令行。备份与恢复均在本地执行：
+
+```powershell
+.\.venv\Scripts\python.exe -m app.cli backup --db .\data\lifeagent.db --output .\data\lifeagent-backup.lgb
+.\.venv\Scripts\python.exe -m app.cli restore --backup .\data\lifeagent-backup.lgb --target .\data\restore-review.db
+# 若恢复的备份较旧，可同时提供此备份之后持续保存的删除日志：
+.\.venv\Scripts\python.exe -m app.cli restore --backup .\data\lifeagent-backup.lgb --target .\data\restore-review.db --deletion-journal .\data\lifeagent.db.deletions.jsonl
+```
+
+恢复目标必须是新路径。恢复会验证认证标签、SQLite 完整性并重放删除日志，清除旧会话、撤销待决审批、取消待发送队列、把发送中的结果标为未知，然后进入恢复隔离。检查隔离库和审计结果后，管理员在本机显式运行 `.\.venv\Scripts\python.exe -m app.cli restore-ack --db <恢复数据库>` 并输入确认短语；该命令要求交互终端，清除隔离后需重启应用，主动功能仍只按当前配置运行。备份口令需另行妥善保管；遗失无法恢复。本版本不自动安排定时任务或上传备份。
 
 当前只接受 Mock provider，真实模型调用、真实渠道发送与远程部署均未启用。预算以整数微元在 SQLite 中按用户时区原子预留和结算；Mock 调用记录零费用。聊天中明确使用“记住：我喜欢/目标/计划……”可提出候选，确认后才进入后续上下文；“记住：我的考试日期还没定”会保存为未知日期，不会猜测具体时间。“记忆”页支持搜索、更正与双步预览删除；“生活状态”页展示能力边界、持久意图、已核实活动和生活安排，并支持安排状态维护。来源删除会清理关联消息和生活事件更正链。运行 `\.venv\Scripts\python.exe -m pytest` 可复现本机测试；完整测试报告与阶段状态见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)。真实外部能力仍标记为 `BLOCKED_EXTERNAL`。
