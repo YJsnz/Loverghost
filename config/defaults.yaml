@@ -1,0 +1,38 @@
+identity:
+  display_name: LifeAgent
+  locale: zh-CN
+  timezone: Asia/Shanghai
+  persona: {curiosity: 0.85, independent_judgment: 0.80, humor: 0.65, activity: 0.60}
+server: {host: 127.0.0.1, port: 8000, workers: 1}
+model:
+  provider: mock
+  model_id: null
+  timeout_seconds: 45
+  max_retries: 2
+  max_input_tokens: 6000
+  max_output_tokens: 600
+  prices_verified: false
+budget:
+  currency: CNY
+  daily_micro: 500000
+  monthly_micro: 15000000
+  background_fraction: 0.30
+autonomy:
+  enabled: false
+  tick_seconds: 180
+  quiet_start: '22:30'
+  quiet_end: '08:00'
+  max_nonessential_messages_daily: 2
+  min_message_interval_minutes: 120
+  notify_threshold: 0.45
+  prepare_threshold: 0.30
+  max_candidates: 8
+learning:
+  enabled: false
+  code_execution_enabled: false
+  max_tasks_daily: 1
+  max_attempts_per_task: 3
+  consolidation_local_time: '02:00'
+memory: {max_hits: 8, max_context_tokens: 1500, raw_chat_retention_days: 90}
+retention: {audit_days: 90, backup_days: 7}
+channels: {web_enabled: true, wechat_enabled: false}

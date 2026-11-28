@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LifeAgent Event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "schema_version", "kind", "source", "dedupe_key", "occurred_at", "received_at", "correlation_id", "payload"],
+  "properties": {
+    "id": {"type":"string", "format":"uuid"},
+    "schema_version": {"const":1},
+    "kind": {"enum":["message.received","schedule.tick","reminder.due","intention.due","tool.completed","feedback.received","learning.due","consolidation.due","settings.changed","world.changed"]},
+    "source": {"type":"string","minLength":1,"maxLength":100},
+    "dedupe_key": {"type":"string","minLength":1,"maxLength":256},
+    "occurred_at": {"type":"string","format":"date-time"},
+    "received_at": {"type":"string","format":"date-time"},
+    "correlation_id": {"type":"string","format":"uuid"},
+    "payload": {"type":"object"}
+  },
+  "allOf": [
+    {"if":{"properties":{"kind":{"const":"message.received"}}},"then":{"properties":{"payload":{"type":"object","additionalProperties":false,"required":["conversation_id","sender_ref","channel","text"],"properties":{"conversation_id":{"type":"string"},"sender_ref":{"type":"string"},"channel":{"type":"string"},"text":{"type":"string","minLength":1,"maxLength":16000}}}}}},
+    {"if":{"properties":{"kind":{"const":"intention.due"}}},"then":{"properties":{"payload":{"required":["intention_id"],"properties":{"intention_id":{"type":"string","format":"uuid"}}}}}}
+  ]
+}
