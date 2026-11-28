@@ -217,6 +217,9 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 .life-record-form > label { align-self: end; color: var(--ink); font-size: 10px; }
 .life-record-form > input, .life-record-form > textarea { width: 100%; min-width: 0; min-height: 38px; border: 1px solid var(--line); border-radius: 3px; padding: 8px 9px; background: var(--surface); color: var(--ink); font: inherit; font-size: 12px; }
 .life-record-form > textarea { grid-column: 1 / -1; resize: vertical; line-height: 1.7; }
+.life-record-consent { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 8px; padding: 8px 0 2px; color: var(--ink); font-size: 12px; }
+.life-record-consent input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); flex: 0 0 auto; }
+.life-record-consent-note { grid-column: 1 / -1; margin: -4px 0 2px; color: var(--muted); font-size: 11px; line-height: 1.65; }
 .life-record-form-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
 .life-record-form-actions .primary-button, .life-record-form-actions .quiet-button { min-height: 37px; }
 .life-record-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
@@ -437,6 +440,7 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
   .life-review-form { grid-template-columns: 1fr; }
   .life-record-form { grid-template-columns: 1fr; }
   .life-record-form > textarea, .life-record-form-actions { grid-column: auto; }
+  .life-record-consent, .life-record-consent-note { grid-column: auto; }
   .life-review-overview { grid-template-columns: 1fr; }
   .life-review-sources, .life-review-form .primary-button { grid-column: auto; }
   .cognition-grid { grid-template-columns: 1fr; }

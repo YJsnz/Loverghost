@@ -60,6 +60,7 @@ const lifeRecordDate = document.querySelector("#life-record-date");
 const lifeRecordTimezone = document.querySelector("#life-record-timezone");
 const lifeRecordTitle = document.querySelector("#life-record-title");
 const lifeRecordContent = document.querySelector("#life-record-content");
+const lifeRecordConversationUse = document.querySelector("#life-record-conversation-use");
 const lifeRecordSubmit = document.querySelector("#life-record-submit");
 const lifeRecordCancel = document.querySelector("#life-record-cancel");
 const lifeRecordNotice = document.querySelector("#life-record-notice");
@@ -1879,7 +1880,7 @@ function renderLifeRecord(record, prepend = false) {
   item.dataset.createdAt = record.created_at;
   const meta = document.createElement("p");
   meta.className = "life-record-meta";
-  meta.textContent = `${record.entry_date} · ${record.timezone} · 修订 ${record.revision}`;
+  meta.textContent = `${record.entry_date} · ${record.timezone} · 修订 ${record.revision} · 聊天参考${record.conversation_use_enabled ? "已授权" : "未授权"}`;
   item.append(meta);
   if (record.title) {
     const title = document.createElement("p");
@@ -1921,6 +1922,7 @@ function editLifeRecord(record) {
   lifeRecordTimezone.value = record.timezone;
   lifeRecordTitle.value = record.title;
   lifeRecordContent.value = record.content;
+  lifeRecordConversationUse.checked = record.conversation_use_enabled;
   lifeRecordSubmit.textContent = "保存更正";
   lifeRecordCancel.hidden = false;
   lifeRecordForm.scrollIntoView({
@@ -1987,6 +1989,7 @@ async function submitLifeRecord(event) {
       timezone: lifeRecordTimezone.value.trim(),
       title: lifeRecordTitle.value.trim(),
       content: lifeRecordContent.value.trim(),
+      conversation_use_enabled: lifeRecordConversationUse.checked,
     };
     if (editingLifeRecord) body.revision = editingLifeRecord.revision;
     pendingLifeRecord = {
@@ -2012,7 +2015,9 @@ async function submitLifeRecord(event) {
     lifeRecordSubmit.textContent = "保存记录";
     lifeRecordCancel.hidden = true;
     clearLifeReviewResults("日常记录已保存或更正；如需查看更新后的回顾，请重新生成。 ");
-    setLifeRecordNotice("日常记录已保存；它仍只用于你明确勾选的生活回顾。 ");
+    setLifeRecordNotice(record.conversation_use_enabled
+      ? "记录已保存；聊天参考授权已开启，相关内容将在关联功能接入后使用。"
+      : "日常记录已保存；它仍只用于你明确勾选的生活回顾。 ");
     renderLifeRecord(record, true);
   } catch (error) {
     setLifeRecordNotice(`${error.message || "保存日常记录失败"}；保持内容不变重试会复用同一请求键。`, "error");

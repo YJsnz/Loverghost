@@ -26,6 +26,9 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert 'id="life-review-form"' in page.text
     assert 'id="life-review-overview"' in page.text
     assert 'id="life-record-form"' in page.text
+    assert 'id="life-record-conversation-use"' in page.text
+    assert "当前聊天关联功能尚未接入" in page.text
+    assert "内容可能发送给 DeepSeek" in page.text
     assert 'id="life-record-list"' in page.text
     assert 'value="status_history"' in page.text
     assert 'value="user_records"' in page.text
@@ -70,6 +73,8 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert '"/v1/life-records?limit=50"' in script.text
     assert '"/v1/life-records"' in script.text
     assert '"DELETE"' in script.text
+    assert "conversation_use_enabled: lifeRecordConversationUse.checked" in script.text
+    assert "聊天参考${record.conversation_use_enabled" in script.text
     assert 'review.overview.metrics' in script.text
     assert 'status_change' in script.text
     assert "状态变化或观察" in script.text
