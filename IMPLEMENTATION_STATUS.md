@@ -104,6 +104,7 @@
 | R31 | T28、`tests/unit/test_autonomy_preferences.py`、`tests/unit/test_research.py`、`tests/unit/test_openapi.py` | 手机端可降低后台研究每日模型调用上限，不能超过服务器 cap；研究 worker 在读取前检查当天已开始的调用数，达到上限后不读取资料、不调用模型；unknown/中断尝试仍计入；真实外部研究仍未验收 |
 | R32 | T29、`tests/unit/test_life_review.py`、`tests/unit/test_openapi.py`、`tests/unit/test_web.py` | 生活回顾新增按用户所选来源聚合的周期状态概览：日程和待办按当前状态计数，已核实活动按成功证据计数，数字链接到精确来源；明确不代表历史状态或完成事实 |
 | R33 | T30、`migrations/0015_life_status_history.sql`、`tests/unit/test_storage.py`、`tests/unit/test_world.py`、`tests/unit/test_autonomy.py`、`tests/unit/test_memory.py`、`tests/unit/test_backup.py`、`tests/unit/test_life_review.py` | 新增生活事项状态历史；既有行只标记迁移时首次观察到的 baseline，之后插入/状态变化记时间和修订；生活回顾可按范围列出变化并回链来源；来源删除及备份删除重放清理派生历史，个人数据导出包含有效历史 |
+| R34 | T31、`migrations/0016_user_life_records.sql`、`tests/unit/test_life_records.py`、`tests/unit/test_life_review.py`、`tests/unit/test_backup.py`、`tests/unit/test_admin_api.py`、`tests/unit/test_web.py` | P4 新增用户亲自录入的日常记录：手机端增查改删、CSRF/revision/幂等/审计/隐私保护；选择后才进入规则型回顾并回链来源；个人导出包含有效记录；单条删除及备份删除重放彻底清除正文；记录不进入对话或模型上下文 |
 | R22、R23 | 无 | P2，当前不纳入交付；另立范围与验收 |
 
 ## 行动计划与阶段门
