@@ -13,6 +13,12 @@ from pathlib import Path
 
 from app.auth.admin import AdminAlreadyExists, initialize_admin
 from app.clock import SystemClock
+from app.memory.seed_import import (
+    SeedImportError,
+    import_memory_seed,
+    load_memory_seed,
+    preview_memory_seed_import,
+)
 from app.storage.backup import (
     BackupError,
     clear_restore_quarantine,
@@ -30,6 +36,21 @@ def main(argv: list[str] | None = None) -> int:
         "--db",
         default=os.environ.get("LIFEAGENT_DB", "./data/lifeagent.db"),
         help="SQLite database path (default: LIFEAGENT_DB or ./data/lifeagent.db)",
+    )
+    seed_import_command = commands.add_parser(
+        "import-memory-seed",
+        help="validate a local memory seed; use --apply to import it transactionally",
+    )
+    seed_import_command.add_argument("--file", required=True, help="private JSON seed file")
+    seed_import_command.add_argument(
+        "--db",
+        default=os.environ.get("LIFEAGENT_DB", "./data/lifeagent.db"),
+        help="SQLite database path (default: LIFEAGENT_DB or ./data/lifeagent.db)",
+    )
+    seed_import_command.add_argument(
+        "--apply",
+        action="store_true",
+        help="apply the reviewed import; without this flag only a dry run is performed",
     )
     init_admin_command = commands.add_parser(
         "init-admin", help="initialize the local administrator password"
@@ -80,6 +101,33 @@ def main(argv: list[str] | None = None) -> int:
         help="temporary local SVG path for scanning (default: .local/weixin-login.svg)",
     )
     args = parser.parse_args(argv)
+
+    if args.command == "import-memory-seed":
+        database_path = Path(args.db).expanduser()
+        if not database_path.is_file():
+            print("database_not_found", file=sys.stderr)
+            return 2
+        try:
+            seed = load_memory_seed(args.file)
+            connection = open_database(database_path)
+            try:
+                report = (
+                    import_memory_seed(connection, seed, now=SystemClock().now())
+                    if args.apply
+                    else preview_memory_seed_import(connection, seed, now=SystemClock().now())
+                )
+            finally:
+                connection.close()
+        except SeedImportError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        except (OSError, sqlite3.Error, ValueError, TypeError):
+            print("memory_seed_operation_failed", file=sys.stderr)
+            return 2
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
 
     if args.command == "migrate":
         connection = open_database(args.db)

@@ -207,3 +207,10 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - 全量本地回归：`.venv\Scripts\python.exe -m pytest -q`，**132 passed in 37.48s**，无跳过。T20 固定集 `PASS`（10/10 记忆事实问题、20/20 生活事件记录、external_calls=0）；最近一次 T18 Windows 短时 Mock soak 输出 `BLOCKED_EXTERNAL`（约 0.14 秒、2 条完成、重复 0、错误 0、p95 47ms、工作集峰值 42,057,728 bytes，未满足 Linux/2 GiB/72 小时门）。`node --check app\web\static\app.js` 与 `git diff --check` 退出码 0。
 - 启动冒烟：为临时 SQLite 执行迁移后通过 FastAPI TestClient 启动默认 Mock app；`/healthz=200`、`/readyz=200 ready`。未连接真实微信、未访问 DeepSeek API、未读取密钥、未付费或部署。初次不迁移的临时库返回 not_ready，符合 readiness 规则。
 - 仍待验收：API key 有效性、服务端真实请求/usage/cache 字段、真实费用/峰谷价结算和网络错误语义，均 `BLOCKED_EXTERNAL`。启用前还须核对当前价格和隐私条款，并明确授权个人聊天/记忆上下文发往云 API。当前代码不包含最近聊天回合，后续若要增强“接着刚才聊”的体验，应只增加受 token 上限约束的短期回合窗口，不发送全量聊天记录。
+
+## 初始记忆导入（2026-11-28）
+
+- 新增 `app/memory/seed_import.py` 和 `lifeagent import-memory-seed`。JSON schema、稳定 ID 唯一性、状态/类型、数值范围、时间戳、JSON 对象大小与深度均在本地校验；默认 dry-run 只输出总数、类型/类别统计、冲突 ID、到期 ID，不输出记忆正文，不联网或调用模型。`--apply` 在单个 SQLite `BEGIN IMMEDIATE` 事务内导入，更新中文 FTS，记录汇总审计；没有伪造来源事件、消息、生活经历、日程、提醒、意图或训练样本。Markdown 只供审阅，JSON 不进入 Git。
+- 幂等与保护规则：已有稳定 ID 不覆盖；删除日志 tombstone 和记忆抑制优先；与现存 active/proposed 同谓词事实冲突的新记录降为 proposed；种子内部冲突组中的 active 记录也降为 proposed。导入时间由 UTC 时钟生成，保留显式日期字段，导入条目统一 `source_event_id=NULL`、`explicit=0` 和原 sensitivity。
+- 本机 dry-run 后执行导入：总计 **58** 条，**52 active / 6 proposed**；均为隐式历史来源，FTS 58 条，已写入 1 条不含正文的导入审计。既有 **2 条消息、1 条事件** 保持不变，未生成 outbox、生活事件、意图或经验。导入时尚无条目过期；检索过滤过期条目由合成数据测试验证。导入器专项 **8 passed**，全量回归 **140 passed in 24.89s**。
+- 需求/测试映射：`app/memory/seed_import.py`、`app/cli.py`、`tests/unit/test_memory_seed_import.py`。

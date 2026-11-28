@@ -69,6 +69,15 @@ $env:LIFEAGENT_WECHAT_CREDENTIALS = '.\data\weixin-account.json'
 
 默认仍使用 Mock。DeepSeek provider 虽已接入，但真实模型调用、真实渠道发送与远程部署均未验收。预算以整数微元在 SQLite 中按用户时区原子预留和结算；Mock 调用记录零费用。聊天中明确使用“记住：我喜欢/目标/计划……”可提出候选，确认后才进入后续上下文；“记住：我的考试日期还没定”会保存为未知日期，不会猜测具体时间。“记忆”页支持搜索、更正与双步预览删除；“生活状态”页展示能力边界、持久意图、已核实活动和生活安排，并支持安排状态维护。来源删除会清理关联消息和生活事件更正链。运行 `\.venv\Scripts\python.exe -m pytest` 可复现本机测试；完整测试报告与阶段状态见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)。真实外部能力仍标记为 `BLOCKED_EXTERNAL`。
 
+### 导入初始记忆
+
+初始记忆 JSON 应留在本机私有目录，不要复制到 Git 仓库。先执行 dry-run 查看数量、类别、冲突 ID 和过期记录；报告不包含记忆正文。确认预览后再增加 `--apply` 执行事务导入。Markdown 文件只供用户审阅，不会拼进系统提示词。导入不会创建聊天事件、日程、提醒、意图、授权或训练数据；历史内容保持 `explicit=false`，已有记录和删除历史优先，冲突事实以 proposed 保存。
+
+```powershell
+\.venv\Scripts\python.exe -m app.cli import-memory-seed --file 'D:\下载\user_memory_seed.json'
+\.venv\Scripts\python.exe -m app.cli import-memory-seed --file 'D:\下载\user_memory_seed.json' --apply
+```
+
 ### 可选 DeepSeek 主模型
 
 默认 provider 必须保持 `mock`。若后续决定启用 DeepSeek，需要在本机运行环境显式设置 `LIFEAGENT_PROVIDER=deepseek`、`DEEPSEEK_MODEL_ID=deepseek-flash`、`LIFEAGENT_REASONING_EFFORT=low`、`DEEPSEEK_API_KEY`、两个价格上限和 `LIFEAGENT_MODEL_PRICES_VERIFIED=true`。缺少有效 API key 或任何价格门时，应用拒绝启动；API 地址固定为 `https://api.deepseek.com/chat/completions`，不支持自定义转发主机。
