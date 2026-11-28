@@ -82,6 +82,12 @@ class ChatWorker:
         connection = open_database(self.db_path)
         try:
             connection.execute("BEGIN IMMEDIATE")
+            has_events_table = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'"
+            ).fetchone()
+            if has_events_table is None:
+                connection.commit()
+                return None
             connection.execute(
                 "UPDATE events SET status='dead',error_code='attempts_exhausted',"
                 "lease_token=NULL,lease_until=NULL "
@@ -276,7 +282,12 @@ class ChatWorker:
 
     async def serve(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
-            worked = await self.run_once()
+            try:
+                worked = await self.run_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                worked = False
             if worked:
                 continue
             try:

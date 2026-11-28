@@ -149,28 +149,54 @@ paths:
   /v1/chat/messages:
     post:
       summary: Enqueue chat
+      operationId: submitChatMessage
+      security:
+      - sessionCookie: []
       responses:
         '202':
-          description: Success
+          description: Event durably enqueued
           content:
             application/json:
-              schema: *id001
+              schema:
+                $ref: '#/components/schemas/EnqueuedMessage'
         '400':
           description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '403':
           description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: Conflict
-        '429':
-          description: Rate or budget limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
       parameters:
       - name: Idempotency-Key
         in: header
         required: true
         schema:
           type: string
+          minLength: 1
+          maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
           maxLength: 128
       requestBody:
         required: true
@@ -182,6 +208,8 @@ paths:
               properties:
                 conversation_id: &id002
                   type: string
+                  minLength: 1
+                  maxLength: 80
                 text:
                   type: string
                   minLength: 1
@@ -191,23 +219,33 @@ paths:
               - text
     get:
       summary: Message history
+      operationId: chatMessageHistory
+      security:
+      - sessionCookie: []
       responses:
         '200':
           description: Success
           content:
             application/json:
-              schema: *id001
+              schema:
+                $ref: '#/components/schemas/ChatHistory'
         '400':
           description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: Unauthorized
-        '403':
-          description: Forbidden
-        '409':
-          description: Conflict
-        '429':
-          description: Rate or budget limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
       parameters:
+      - name: conversation_id
+        in: query
+        required: true
+        schema: *id002
       - name: limit
         in: query
         schema:
@@ -219,6 +257,39 @@ paths:
         in: query
         schema:
           type: string
+          maxLength: 512
+  /v1/chat/events/{event_id}:
+    get:
+      summary: Chat processing status
+      operationId: chatEventStatus
+      security:
+      - sessionCookie: []
+      parameters:
+      - name: event_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Processing state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatEventStatus'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Event not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /v1/memories:
     get:
       summary: Memory search
@@ -855,6 +926,63 @@ components:
               format: uuid
           required: [code, message, correlation_id]
       required: [error]
+    EnqueuedMessage:
+      type: object
+      additionalProperties: false
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        message_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, processing, done, dead]
+      required: [event_id, message_id, status]
+    ChatMessage:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        delivery_status:
+          type: string
+          enum: [received, available]
+      required: [id, role, content, created_at, delivery_status]
+    ChatHistory:
+      type: object
+      additionalProperties: false
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatMessage'
+        next_cursor:
+          type: [string, 'null']
+      required: [messages, next_cursor]
+    ChatEventStatus:
+      type: object
+      additionalProperties: false
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, processing, done, dead]
+        error_code:
+          type: [string, 'null']
+      required: [event_id, status, error_code]
   securitySchemes:
     bearerAuth:
       type: http

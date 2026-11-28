@@ -16,6 +16,9 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/auth/login", "post"),
         ("/v1/auth/session", "get"),
         ("/v1/auth/logout", "post"),
+        ("/v1/chat/messages", "get"),
+        ("/v1/chat/messages", "post"),
+        ("/v1/chat/events/{event_id}", "get"),
     ):
         assert method in contract["paths"][path]
         assert method in implementation["paths"][path]
@@ -27,3 +30,5 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         for parameter in logout_parameters
     )
     assert "SessionResponse" in contract["components"]["schemas"]
+    assert "ChatHistory" in contract["components"]["schemas"]
+    assert "ChatEventStatus" in contract["components"]["schemas"]

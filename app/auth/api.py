@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
-import uuid
 from pathlib import Path
 from typing import Literal
 
@@ -11,6 +9,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.passwords import verify_password
+from app.auth.constants import CSRF_COOKIE, SESSION_COOKIE
+from app.auth.guards import auth_storage_ready, error_response
 from app.auth.sessions import (
     SESSION_MAX_AGE_SECONDS,
     csrf_matches,
@@ -20,10 +20,6 @@ from app.auth.sessions import (
 )
 from app.clock import Clock
 from app.storage.db import open_database
-
-
-SESSION_COOKIE = "lifeagent_session"
-CSRF_COOKIE = "lifeagent_csrf"
 
 
 class LoginRequest(BaseModel):
@@ -37,31 +33,6 @@ class SessionResponse(BaseModel):
 
     authenticated: Literal[True]
     csrf_token: str
-
-
-def _error(status_code: int, code: str, message: str) -> JSONResponse:
-    return JSONResponse(
-        status_code=status_code,
-        content={
-            "error": {
-                "code": code,
-                "message": message,
-                "correlation_id": str(uuid.uuid4()),
-            }
-        },
-        headers={"Cache-Control": "no-store"},
-    )
-
-
-def _tables_ready(connection: sqlite3.Connection) -> bool:
-    names = {
-        row[0]
-        for row in connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' "
-            "AND name IN ('admin_accounts', 'auth_sessions')"
-        )
-    }
-    return names == {"admin_accounts", "auth_sessions"}
 
 
 def register_auth_routes(
@@ -107,7 +78,7 @@ def register_auth_routes(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         # Do not echo rejected input; request bodies can contain credentials.
-        return _error(400, "invalid_request", "请求数据无效")
+        return error_response(400, "invalid_request", "请求数据无效")
 
     @app.post(
         "/v1/auth/login",
@@ -121,15 +92,19 @@ def register_auth_routes(
     ) -> SessionResponse | JSONResponse:
         connection = open_database(db_path)
         try:
-            if not _tables_ready(connection):
-                return _error(503, "auth_not_initialized", "请先完成数据库迁移和管理员初始化")
+            if not auth_storage_ready(connection):
+                return error_response(
+                    503,
+                    "auth_not_initialized",
+                    "请先完成数据库迁移和管理员初始化",
+                )
             admin = connection.execute(
                 "SELECT password_salt, password_hash FROM admin_accounts WHERE id='admin'"
             ).fetchone()
             if admin is None or not verify_password(
                 payload.password, admin["password_salt"], admin["password_hash"]
             ):
-                return _error(401, "unauthorized", "凭据无效")
+                return error_response(401, "unauthorized", "凭据无效")
             session_token, csrf_token = issue_session(connection, clock.now())
         finally:
             connection.close()
@@ -145,18 +120,18 @@ def register_auth_routes(
     def current_session(request: Request, response: Response) -> SessionResponse | JSONResponse:
         connection = open_database(db_path)
         try:
-            if not _tables_ready(connection):
-                return _error(503, "auth_not_initialized", "认证存储尚未初始化")
+            if not auth_storage_ready(connection):
+                return error_response(503, "auth_not_initialized", "认证存储尚未初始化")
             session = find_active_session(
                 connection,
                 request.cookies.get(SESSION_COOKIE),
                 clock.now(),
             )
             if session is None:
-                return _error(401, "unauthorized", "请先登录")
+                return error_response(401, "unauthorized", "请先登录")
             csrf_token = request.cookies.get(CSRF_COOKIE)
             if not csrf_matches(session, csrf_token, csrf_token):
-                return _error(403, "csrf_invalid", "CSRF 令牌无效，请重新登录")
+                return error_response(403, "csrf_invalid", "CSRF 令牌无效，请重新登录")
         finally:
             connection.close()
         response.headers["Cache-Control"] = "no-store"
@@ -171,18 +146,18 @@ def register_auth_routes(
     def logout(request: Request, response: Response) -> Response | JSONResponse | None:
         connection = open_database(db_path)
         try:
-            if not _tables_ready(connection):
-                return _error(503, "auth_not_initialized", "认证存储尚未初始化")
+            if not auth_storage_ready(connection):
+                return error_response(503, "auth_not_initialized", "认证存储尚未初始化")
             session_token = request.cookies.get(SESSION_COOKIE)
             session = find_active_session(connection, session_token, clock.now())
             if session is None:
-                return _error(401, "unauthorized", "请先登录")
+                return error_response(401, "unauthorized", "请先登录")
             if not csrf_matches(
                 session,
                 request.cookies.get(CSRF_COOKIE),
                 request.headers.get("X-CSRF-Token"),
             ):
-                return _error(403, "csrf_invalid", "CSRF 令牌无效")
+                return error_response(403, "csrf_invalid", "CSRF 令牌无效")
             revoke_session(connection, session_token, clock.now())
         finally:
             connection.close()
