@@ -228,3 +228,10 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - `app/memory/store.py` 对明确的记忆回顾问句增加窄回退：最多取 4 条未过期 active 的 profile/relationship 记录；普通问题仍走原关键词检索，不扩散个人资料，proposed/episodic/过期记录不会通过该回退注入。`app/state/self_model.py` 与提示词规范要求区分可读取的历史摘要和已核实事实，并默认不输出内部 evidence ID。
 - 本机真实数据库只读复核：两种记忆回顾问句各返回 4 个证据 ID；“今天天气怎么样”返回 0 条。过滤 profile/relationship 类型在 SQL 中先于 LIMIT 执行，记忆量超过 100 条时也不会漏掉低频个人档案。没有读取或打印记忆正文，没有调用 DeepSeek API。定向回归 **22 passed**，全量回归 **144 passed in 25.46s**。
 - 需求/测试映射：R06 → `app/memory/store.py`、`app/state/self_model.py`、`tests/unit/test_memory_recall.py`、`docs/03_记忆与认知.md`、`docs/08_提示词与界面.md`。
+
+## DeepSeek 路由状态文案修正（2026-11-28）
+
+- 截图时段本机 `model_calls` 元数据记录的是 `provider=deepseek`、`model=deepseek-flash`、`status=settled`。回复错误说成 Mock，是持久自我快照残留“当前仅使用本地 Mock 模型”限制文案，并非请求路由到了 Mock。
+- `ChatWorker` 现在把本轮 provider/model ID 作为运行时状态传给 system instruction；DeepSeek 请求会覆盖旧的 Mock 限制，并明确告知模型本轮路由。历史快照未被改写，外部 API 未重新调用。
+- 定向测试 **12 passed**；覆盖 DeepSeek worker 请求中的 prompt 与旧状态过滤。全量回归 **144 passed in 24.72s**。
+- 路径：`app/chat/worker.py`、`app/state/self_model.py`、`tests/unit/test_chat_worker.py`、`tests/unit/test_memory_recall.py`。

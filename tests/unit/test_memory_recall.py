@@ -116,7 +116,15 @@ def test_profile_recall_filters_types_before_limiting_large_memory_tables(tmp_pa
 
 
 def test_system_prompt_explains_stored_history_without_claiming_verified_facts() -> None:
-    prompt = self_system_instruction({"known_limitations": []})
+    prompt = self_system_instruction(
+        {
+            "known_limitations": ["当前仅使用本地 Mock 模型。"],
+            "runtime_model_provider": "deepseek",
+            "runtime_model_id": "deepseek-flash",
+        }
+    )
+    assert "本轮聊天由 DeepSeek API 处理" in prompt
+    assert "当前仅使用本地 Mock 模型。" not in prompt
     assert "说明你能读取已保存的摘要" in prompt
     assert "active 仅表示可检索" in prompt
     assert "不要输出内部 evidence_id" in prompt

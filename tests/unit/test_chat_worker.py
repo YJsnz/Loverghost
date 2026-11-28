@@ -167,6 +167,9 @@ def test_deepseek_worker_reserves_ceiling_and_settles_usage_without_live_network
     assert len(sent) == 1
     assert sent[0][0] == CHAT_COMPLETIONS_URL
     assert sent[0][1]["reasoning_effort"] == "low"
+    system_prompt = sent[0][1]["messages"][0]["content"]
+    assert "本轮聊天由 DeepSeek API 处理" in system_prompt
+    assert "当前仅使用本地 Mock 模型。" not in system_prompt
 
     connection = open_database(database)
     try:

@@ -305,6 +305,8 @@ class ChatWorker:
                 self_state = get_self_state(connection, now=started_at)
             finally:
                 connection.close()
+            self_state["runtime_model_provider"] = self.provider_name
+            self_state["runtime_model_id"] = self.provider_model
             messages = [
                 ChatMessage(role="system", content=self_system_instruction(self_state))
             ]
