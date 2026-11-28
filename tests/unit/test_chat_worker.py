@@ -480,11 +480,11 @@ def test_recent_turns_are_isolated_and_deleted_content_is_excluded(tmp_path):
     second = _enqueue(database, now + timedelta(seconds=1), key='second', text='继续')
     connection = open_database(database)
     try:
-        turns = recent_conversation(connection, conversation_id='primary', event_id=second.event_id)
+        turns = recent_conversation(connection, conversation_id='primary', event_id=second.event_id, now=now+timedelta(seconds=1))
         assert [m.role for m in turns] == ['user', 'assistant']
         assert turns[0].content == '合成计划'
-        assert recent_conversation(connection, conversation_id='other', event_id=second.event_id) == []
+        assert recent_conversation(connection, conversation_id='other', event_id=second.event_id, now=now+timedelta(seconds=1)) == []
         connection.execute("UPDATE messages SET deleted_at='deleted' WHERE event_id=?", (first.event_id,))
-        assert recent_conversation(connection, conversation_id='primary', event_id=second.event_id) == []
+        assert recent_conversation(connection, conversation_id='primary', event_id=second.event_id, now=now+timedelta(seconds=1)) == []
     finally:
         connection.close()

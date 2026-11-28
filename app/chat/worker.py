@@ -82,6 +82,7 @@ class ChatWorker:
         monthly_budget_micro: int = 15_000_000,
         budget_timezone: str = "Asia/Shanghai",
         user_timezone: str = "Asia/Shanghai",
+        history_retention_days: int = 90,
     ) -> None:
         if timeout_seconds <= 0 or max_retries < 0 or lease_seconds <= timeout_seconds:
             raise ValueError("worker timeout and lease settings are invalid")
@@ -103,6 +104,7 @@ class ChatWorker:
         self.monthly_budget_micro = monthly_budget_micro
         self.budget_timezone = budget_timezone
         self.user_timezone = user_timezone
+        self.history_retention_days = history_retention_days
 
     def _claim(self) -> ClaimedEvent | None:
         now = self.clock.now()
@@ -306,7 +308,8 @@ class ChatWorker:
                 cognitive_tasks = list_thoughts(connection, now=started_at)[:4]
                 self_state = get_self_state(connection, now=started_at)
                 history = recent_conversation(connection, conversation_id=payload.conversation_id,
-                                              event_id=job.event_id)
+                                              event_id=job.event_id, now=started_at,
+                                              retention_days=self.history_retention_days)
             finally:
                 connection.close()
             self_state["runtime_model_provider"] = self.provider_name
@@ -452,14 +455,15 @@ class ChatWorker:
                 pass
 
 
-def recent_conversation(connection, *, conversation_id: str, event_id: str) -> list[ChatMessage]:
+def recent_conversation(connection, *, conversation_id: str, event_id: str, now: datetime, retention_days: int = 90) -> list[ChatMessage]:
     """Completed prior turns, bounded by bytes and isolated by conversation."""
     rows = connection.execute(
         "SELECT m.role,m.content FROM messages m JOIN events e ON e.id=m.event_id "
         "WHERE m.conversation_id=? AND m.deleted_at IS NULL AND e.status='done' "
         "AND e.received_at < (SELECT received_at FROM events WHERE id=?) "
+        "AND m.created_at>=? "
         "ORDER BY m.created_at DESC,m.rowid DESC LIMIT 12",
-        (conversation_id, event_id),
+        (conversation_id, event_id, _utc_text(now-timedelta(days=max(0,retention_days)))),
     ).fetchall()
     selected = []
     used = 0
