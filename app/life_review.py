@@ -115,6 +115,9 @@ def build_life_review(
     overdue_events: list[str] = []
     overdue_intentions: list[str] = []
     same_day_events: dict[str, list[str]] = {}
+    schedule_status_sources: dict[str, list[str]] = {}
+    intention_status_sources: dict[str, list[str]] = {}
+    verified_activity_ids: list[str] = []
 
     if "world_events" in request.sources:
         rows = connection.execute(
@@ -154,6 +157,7 @@ def build_life_review(
                     "evidence_ids": [source_chat] if source_chat else [],
                 }
             )
+            schedule_status_sources.setdefault(event["status"], []).append(event["id"])
             if event["time_precision"] == "date" and event["status"] in {"planned", "ongoing"}:
                 event_start = date.fromisoformat(event["start_at"])
                 event_end = date.fromisoformat(event["end_at"] or event["start_at"])
@@ -213,6 +217,7 @@ def build_life_review(
                     "evidence_ids": [],
                 }
             )
+            intention_status_sources.setdefault(row["status"], []).append(row["id"])
             if (
                 row["status"] in _ACTIVE_INTENTIONS
                 and due_date is not None
@@ -268,6 +273,7 @@ def build_life_review(
                     "evidence_ids": safe_ids,
                 }
             )
+            verified_activity_ids.append(row["id"])
 
     if len(facts) > 300:
         raise ValueError("回顾范围内记录过多，请缩短日期范围或减少数据来源")
@@ -288,6 +294,34 @@ def build_life_review(
                     "没有具体时刻，因此无法判断是否冲突；可以核对是否需要补充时间或调整顺序。"
                 ),
                 "source_ids": conflicting_ids,
+            }
+        )
+
+    overview_metrics: list[dict[str, Any]] = []
+    for category, status_labels, status_sources in (
+        ("schedule", _EVENT_STATUS, schedule_status_sources),
+        ("intention", _INTENTION_STATUS, intention_status_sources),
+    ):
+        for status_code, label in status_labels.items():
+            source_ids = status_sources.get(status_code, [])
+            if source_ids:
+                overview_metrics.append(
+                    {
+                        "category": category,
+                        "status_code": status_code,
+                        "label": label,
+                        "count": len(source_ids),
+                        "source_ids": source_ids,
+                    }
+                )
+    if verified_activity_ids:
+        overview_metrics.append(
+            {
+                "category": "verified_activity",
+                "status_code": None,
+                "label": "已核实后台活动",
+                "count": len(verified_activity_ids),
+                "source_ids": verified_activity_ids,
             }
         )
     if overdue_events:
@@ -322,11 +356,12 @@ def build_life_review(
         "timezone": request.timezone,
         "generated_at": utc_text(now),
         "method": "deterministic_rules",
+        "overview": {"sources": request.sources, "metrics": overview_metrics},
         "facts": facts,
         "suggestions": suggestions,
         "limitations": [
             "仅汇总你在本次明确勾选的日程、待办和带成功结果/证据编号的后台活动；不会读取完整聊天正文，也不会调用语言模型。",
-            "事件按其保存的本地日期归入范围；待办状态显示生成时的当前状态，系统没有完整的历史状态快照。",
+            "事件按其保存的本地日期归入范围；状态概览和待办事实显示生成时的当前状态，没有完整的历史状态快照，不能证明安排实际完成。",
             "建议只依据列出的记录生成，用于核对和安排；不代表对你的情绪、心理或健康状况作出判断。",
             "报告仅在本次页面响应中生成，不另存副本；更正或删除来源后重新生成即可看到更新。",
         ],

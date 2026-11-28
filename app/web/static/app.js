@@ -65,6 +65,7 @@ const lifeReviewSubmit = document.querySelector("#life-review-submit");
 const lifeReviewNotice = document.querySelector("#life-review-notice");
 const lifeReviewResults = document.querySelector("#life-review-results");
 const lifeReviewMethod = document.querySelector("#life-review-method");
+const lifeReviewOverview = document.querySelector("#life-review-overview");
 const lifeReviewFacts = document.querySelector("#life-review-facts");
 const lifeReviewFactsEmpty = document.querySelector("#life-review-facts-empty");
 const lifeReviewSuggestions = document.querySelector("#life-review-suggestions");
@@ -1858,6 +1859,45 @@ function appendLifeReviewSource(container, sourceType, sourceId) {
 function renderLifeReview(review) {
   lifeReviewResults.hidden = false;
   lifeReviewMethod.textContent = `本地规则归纳 · ${review.start_date} 至 ${review.end_date} · ${review.timezone} · 生成于 ${review.generated_at} · 未调用模型`;
+  lifeReviewOverview.replaceChildren();
+  const overviewGroups = [
+    { source: "world_events", category: "schedule", title: "日程当前状态", sourceType: "world_event" },
+    { source: "intentions", category: "intention", title: "待办与目标当前状态", sourceType: "intention" },
+    { source: "verified_activities", category: "verified_activity", title: "已核实后台活动", sourceType: "tool_run" },
+  ];
+  for (const group of overviewGroups) {
+    if (!review.overview.sources.includes(group.source)) continue;
+    const section = document.createElement("section");
+    section.className = "life-review-overview-group";
+    const heading = document.createElement("h5");
+    heading.textContent = group.title;
+    section.append(heading);
+    const metrics = review.overview.metrics.filter((item) => item.category === group.category);
+    if (!metrics.length) {
+      const empty = document.createElement("p");
+      empty.className = "life-review-overview-empty";
+      empty.textContent = "本次范围没有符合条件的记录。";
+      section.append(empty);
+    }
+    for (const metric of metrics) {
+      const item = document.createElement("div");
+      item.className = "life-review-overview-metric";
+      const count = document.createElement("p");
+      count.textContent = `${metric.label}：${metric.count} 项`;
+      item.append(count);
+      for (const sourceId of metric.source_ids.slice(0, 8)) {
+        appendLifeReviewSource(item, group.sourceType, sourceId);
+      }
+      if (metric.source_ids.length > 8) {
+        const more = document.createElement("p");
+        more.className = "life-review-method";
+        more.textContent = `另有 ${metric.source_ids.length - 8} 条来源，见下方事实列表。`;
+        item.append(more);
+      }
+      section.append(item);
+    }
+    lifeReviewOverview.append(section);
+  }
   lifeReviewFacts.replaceChildren();
   const sourceTypesById = new Map();
   for (const fact of review.facts) {

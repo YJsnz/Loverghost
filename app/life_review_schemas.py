@@ -70,12 +70,26 @@ class LifeReviewSuggestion(StrictModel):
     source_ids: list[str] = Field(min_length=1, max_length=300)
 
 
+class LifeReviewOverviewMetric(StrictModel):
+    category: Literal["schedule", "intention", "verified_activity"]
+    status_code: str | None = Field(default=None, max_length=40)
+    label: str = Field(min_length=1, max_length=80)
+    count: int = Field(ge=1, le=300)
+    source_ids: list[str] = Field(min_length=1, max_length=300)
+
+
+class LifeReviewOverview(StrictModel):
+    sources: list[LifeReviewSource] = Field(min_length=1, max_length=3)
+    metrics: list[LifeReviewOverviewMetric] = Field(max_length=20)
+
+
 class LifeReviewResponse(StrictModel):
     start_date: str
     end_date: str
     timezone: str
     generated_at: str
     method: Literal["deterministic_rules"]
+    overview: LifeReviewOverview
     facts: list[LifeReviewFact] = Field(max_length=300)
     suggestions: list[LifeReviewSuggestion] = Field(max_length=20)
     limitations: list[str] = Field(max_length=10)

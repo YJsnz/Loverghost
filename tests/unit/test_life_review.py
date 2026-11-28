@@ -174,6 +174,25 @@ def test_life_review_uses_selected_evidenced_records_and_rule_based_suggestions(
 
         report = build_life_review(connection, request=_request(), now=NOW)
         assert report["method"] == "deterministic_rules"
+        assert report["overview"]["sources"] == [
+            "world_events",
+            "intentions",
+            "verified_activities",
+        ]
+        metrics = {
+            (item["category"], item["status_code"]): item
+            for item in report["overview"]["metrics"]
+        }
+        assert metrics[("schedule", "planned")]["count"] == 3
+        assert set(metrics[("schedule", "planned")]["source_ids"]) == {
+            exam["id"],
+            connection.execute(
+                "SELECT id FROM world_events WHERE title='学习小组'"
+            ).fetchone()[0],
+            month_id,
+        }
+        assert metrics[("intention", "proposed")]["source_ids"] == [intention["id"]]
+        assert metrics[("verified_activity", None)]["source_ids"] == ["review-tool-success"]
         assert {item["source_id"] for item in report["facts"]} == {
             exam["id"],
             connection.execute(
@@ -201,6 +220,11 @@ def test_life_review_uses_selected_evidenced_records_and_rule_based_suggestions(
             connection,
             request=_request(sources=("world_events",)),
             now=NOW,
+        )
+        assert schedules_only["overview"]["sources"] == ["world_events"]
+        assert all(
+            item["category"] == "schedule"
+            for item in schedules_only["overview"]["metrics"]
         )
         assert all(item["category"] == "schedule" for item in schedules_only["facts"])
         assert intention["id"] not in [item["source_id"] for item in schedules_only["facts"]]
@@ -265,6 +289,10 @@ def test_life_review_api_requires_session_csrf_and_rejects_future_period(tmp_pat
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
         assert response.json()["facts"] == []
+        assert response.json()["overview"] == {
+            "sources": ["world_events"],
+            "metrics": [],
+        }
         future = client.post(
             "/v1/life-review",
             json={**body, "start_date": "2026-05-02", "end_date": "2026-05-02"},

@@ -110,6 +110,8 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "PersonalDataExport" in contract["components"]["schemas"]
     assert "LifeReviewRequest" in contract["components"]["schemas"]
     assert "LifeReviewResponse" in contract["components"]["schemas"]
+    assert "LifeReviewOverview" in contract["components"]["schemas"]
+    assert "LifeReviewOverviewMetric" in contract["components"]["schemas"]
     assert any(
         parameter["name"] == "X-CSRF-Token"
         for parameter in contract["paths"]["/v1/deletions/confirm"]["post"]["parameters"]
