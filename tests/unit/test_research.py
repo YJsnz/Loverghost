@@ -1,0 +1,199 @@
+import asyncio
+import json
+from datetime import datetime, timezone
+
+from app.clock import FakeClock
+from app.settings import load_settings
+from app.storage.db import migrate, open_database
+from app.cognition.loop import cognitive_tick
+from app.cognition.research import ResearchWorker, approve_research
+from app.cognition.sharing import prepare_research_shares
+from app.providers.base import ModelResult
+from app.growth.web_read import ReadResult
+from app.growth.sources import delete_public_source
+
+NOW=datetime(2026,5,1,10,tzinfo=timezone.utc)
+
+class Provider:
+    async def generate(self,request):
+        data=json.loads(request.messages[-1].content)
+        return ModelResult(text=json.dumps({'summary':'合成资料结论','evidence_ids':[data['evidence_id']],
+            'open_questions':['合成后续问题'],'next_action':'share'}),provider='mock',model='mock-v1',status='ok')
+
+
+def setup(tmp_path,monkeypatch):
+    import app.growth.sources as sources
+    monkeypatch.setattr(sources,'read_public_url',lambda *a,**kw:ReadResult('https://example.org','合成标题','合成内容','a'*64))
+    path=tmp_path/'research.db'
+    c=open_database(path); migrate(c)
+    c.execute("INSERT INTO world_events(id,title,status,time_precision,timezone,evidence_json,confidence,updated_at) VALUES ('w','合成计划','planned','unknown','UTC','[]',1,?)",(NOW.isoformat(),))
+    cognitive_tick(c,now=NOW,enabled=True)
+    thought=c.execute('SELECT id FROM thought_pool').fetchone()[0]
+    identity=approve_research(c,thought_id=thought,question='研究合成问题',urls=['https://example.org'],now=NOW)
+    settings=load_settings()
+    settings=settings.model_copy(update={
+        'autonomy':settings.autonomy.model_copy(update={'enabled':True,'allowed_categories':['cognitive_research','cognitive_share']}),
+        'learning':settings.learning.model_copy(update={'enabled':True,'max_tasks_daily':3}),
+        'web_read':settings.web_read.model_copy(update={'enabled':True})})
+    c.close()
+    return path,identity,settings
+
+
+def test_research_records_evidence_and_withdraws_derived_share_on_source_delete(tmp_path,monkeypatch):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    worker=ResearchWorker(path,FakeClock(NOW),settings,Provider())
+    assert asyncio.run(worker.run_once())=='completed'
+    assert asyncio.run(worker.run_once())=='wait'
+    c=open_database(path)
+    assert c.execute("SELECT count(*) FROM tool_runs WHERE status='succeeded'").fetchone()[0]==1
+    assert c.execute("SELECT count(*) FROM model_calls WHERE status='settled'").fetchone()[0]==1
+    assert prepare_research_shares(c,now=NOW,enabled=True,allowed_categories=(),timezone_name='UTC')==1
+    assert c.execute('SELECT status FROM intentions').fetchone()[0]=='proposed'
+    assert c.execute('SELECT count(*) FROM outbox').fetchone()[0]==0
+    c.execute("UPDATE intentions SET status='ready'")
+    assert prepare_research_shares(c,now=NOW,enabled=True,allowed_categories=('cognitive_share',),timezone_name='UTC',channel='web')==1
+    assert prepare_research_shares(c,now=NOW,enabled=True,allowed_categories=('cognitive_share',),timezone_name='UTC',channel='web')==0
+    source=c.execute('SELECT source_id FROM cognitive_research').fetchone()[0]
+    delete_public_source(c,source_id=source,now=NOW)
+    assert c.execute('SELECT count(*) FROM cognitive_research').fetchone()[0]==0
+    assert c.execute('SELECT status FROM intentions').fetchone()[0]=='cancelled'
+    assert c.execute('SELECT status FROM outbox').fetchone()[0]=='cancelled'
+    assert '合成资料结论' not in c.execute('SELECT payload_json FROM outbox').fetchone()[0]
+    c.close()
+
+
+def test_disabled_and_interrupted_research_never_repeats_external_step(tmp_path,monkeypatch):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    disabled=settings.model_copy(update={'learning':settings.learning.model_copy(update={'enabled':False})})
+    assert asyncio.run(ResearchWorker(path,FakeClock(NOW),disabled,Provider()).run_once())=='disabled'
+    c=open_database(path)
+    assert c.execute('SELECT count(*) FROM tool_runs').fetchone()[0]==0
+    c.execute("UPDATE cognitive_research SET status='thinking'")
+    c.close()
+    worker=ResearchWorker(path,FakeClock(NOW),settings,Provider()); worker.recover()
+    assert asyncio.run(worker.run_once())=='wait'
+    c=open_database(path)
+    assert c.execute('SELECT status FROM cognitive_research').fetchone()[0]=='unknown'
+    c.close()
+
+
+def test_invalid_model_evidence_does_not_create_conclusion_or_share(tmp_path,monkeypatch):
+    class Invalid(Provider):
+        async def generate(self,request):
+            result=await super().generate(request)
+            value=json.loads(result.text); value['evidence_ids']=['invented']
+            return result.model_copy(update={'text':json.dumps(value)})
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    assert asyncio.run(ResearchWorker(path,FakeClock(NOW),settings,Invalid()).run_once())=='blocked'
+    c=open_database(path)
+    assert c.execute('SELECT result_json FROM cognitive_research').fetchone()[0] is None
+    assert c.execute('SELECT count(*) FROM outbox').fetchone()[0]==0
+    c.close()
+
+
+
+def test_wechat_outbox_sends_only_with_explicit_gates_and_never_retries_unknown(tmp_path):
+    from app.autonomy.intentions import deliver_pending_wechat_outbox
+    from app.channels.base import DeliveryResult
+    class Adapter:
+        def __init__(self,status): self.status=status; self.calls=0
+        async def send_proactive(self,message,key):
+            self.calls+=1
+            return DeliveryResult(status=self.status,mode='real')
+    path=tmp_path/'send.db'; c=open_database(path); migrate(c)
+    c.execute("INSERT INTO intentions(id,title,origin,goal,scope_json,priority,status,evidence_json,created_at,updated_at) VALUES ('i','t','cognition','g','{}',1,'waiting','[]',?,?)",(NOW.isoformat(),NOW.isoformat()))
+    c.execute("INSERT INTO actions(id,intention_id,kind,score,reason_code,evidence_json,decision_json,status,created_at) VALUES ('a','i','notify',0.5,'test','[]',?, 'pending',?)",(json.dumps({'category':'cognitive_share','time_segment':'morning'}),NOW.isoformat()))
+    c.execute("INSERT INTO outbox(id,action_id,channel,target_ref,payload_json,status,created_at,updated_at) VALUES ('o','a','personal_wechat','owner',?,'pending',?,?)",(json.dumps({'category':'cognitive_share','text':'合成摘要'}),NOW.isoformat(),NOW.isoformat()))
+    adapter=Adapter('unknown')
+    args=dict(adapter=adapter,now=NOW,autonomy_enabled=True,channel_enabled=True,
+        allowed_categories=('cognitive_share',),timezone_name='UTC',quiet_start='22:30',quiet_end='08:00',
+        max_messages_daily=2,minimum_interval_minutes=120,budget_available_micro=100)
+    assert asyncio.run(deliver_pending_wechat_outbox(c,**args))==0
+    assert asyncio.run(deliver_pending_wechat_outbox(c,**args))==0
+    assert adapter.calls==1, (tuple(c.execute("SELECT status FROM outbox WHERE id='o'").fetchone()), c.execute("SELECT reason_code FROM actions WHERE id='a'").fetchone()[0])
+    assert c.execute("SELECT status FROM outbox WHERE id='o'").fetchone()[0]=='unknown'
+    assert c.execute("SELECT provider_message_id FROM outbox WHERE id='o'").fetchone()[0] is None
+    adapter2=Adapter('sent')
+    c.execute("UPDATE outbox SET status='pending' WHERE id='o'")
+    c.execute("UPDATE intentions SET status='waiting' WHERE id='i'")
+    args['adapter']=adapter2; args['allowed_categories']=()
+    assert asyncio.run(deliver_pending_wechat_outbox(c,**args))==0
+    assert adapter2.calls==0
+    assert c.execute("SELECT status FROM outbox WHERE id='o'").fetchone()[0]=='cancelled'
+    c.close()
+
+
+def test_crashed_wechat_outbox_becomes_unknown_and_is_not_replayed(tmp_path):
+    from app.autonomy.intentions import recover_wechat_outbox, deliver_pending_wechat_outbox
+    from app.channels.base import DeliveryResult
+    class Adapter:
+        calls=0
+        async def send_proactive(self,*args): self.calls+=1; return DeliveryResult(status='sent',mode='real')
+    c=open_database(tmp_path/'crash.db'); migrate(c)
+    c.execute("INSERT INTO actions(id,kind,reason_code,evidence_json,decision_json,status,created_at) VALUES ('a','notify','test','[]','{}','sending',?)",(NOW.isoformat(),))
+    c.execute("INSERT INTO outbox(id,action_id,channel,target_ref,payload_json,status,created_at,updated_at) VALUES ('o','a','personal_wechat','owner','{}','sending',?,?)",(NOW.isoformat(),NOW.isoformat()))
+    assert recover_wechat_outbox(c,now=NOW)==1
+    adapter=Adapter()
+    args=dict(adapter=adapter,now=NOW,autonomy_enabled=True,channel_enabled=True,allowed_categories=('cognitive_share',),timezone_name='UTC',quiet_start='22:30',quiet_end='08:00',max_messages_daily=2,minimum_interval_minutes=0,budget_available_micro=100)
+    assert asyncio.run(deliver_pending_wechat_outbox(c,**args))==0
+    assert adapter.calls==0
+    assert c.execute("SELECT status FROM outbox WHERE id='o'").fetchone()[0]=='unknown'
+    c.close()
+
+
+def test_recovery_marks_reserved_research_call_uncertain(tmp_path,monkeypatch):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    c=open_database(path)
+    from app.budget.service import reserve_model_call
+    reservation=reserve_model_call(path,call_id='reserved',event_id=None,provider='mock',model='mock-v1',purpose='cognition',
+        now=NOW,estimate_micro=10,daily_limit_micro=1000,monthly_limit_micro=1000,timezone_name='UTC',price_version='test')
+    c.execute("UPDATE cognitive_research SET status='thinking',model_call_id='reserved'")
+    c.close()
+    ResearchWorker(path,FakeClock(NOW),settings,Provider()).recover()
+    c=open_database(path)
+    assert c.execute("SELECT status FROM model_calls WHERE id='reserved'").fetchone()[0]=='uncertain'
+    assert c.execute("SELECT uncertain_micro FROM budget_periods WHERE period_type='day'").fetchone()[0]==10
+    assert c.execute('SELECT status FROM cognitive_research').fetchone()[0]=='unknown'
+    c.close()
+
+
+def test_research_api_requires_auth_csrf_and_idempotency(tmp_path):
+    from app.auth.admin import initialize_admin
+    from app.main import create_app
+    from app.clock import FakeClock
+    from fastapi.testclient import TestClient
+    path=tmp_path/'api.db'; c=open_database(path); migrate(c); initialize_admin(c,'SyntheticPassphrase123!')
+    c.execute("INSERT INTO world_events(id,title,status,time_precision,timezone,evidence_json,confidence,updated_at) VALUES ('world','合成问题','planned','unknown','UTC','[]',1,?)",(NOW.isoformat(),))
+    cognitive_tick(c,now=NOW,enabled=True); thought=c.execute('SELECT id FROM thought_pool').fetchone()[0]; c.close()
+    base=load_settings()
+    settings=base.model_copy(update={'autonomy':base.autonomy.model_copy(update={'enabled':True,'allowed_categories':['cognitive_research']}),
+        'learning':base.learning.model_copy(update={'enabled':True}),'web_read':base.web_read.model_copy(update={'enabled':True})})
+    with TestClient(create_app(settings=settings,db_path=path,clock=FakeClock(NOW))) as client:
+        assert client.get('/v1/cognition').status_code==401
+        login=client.post('/v1/auth/login',json={'password':'SyntheticPassphrase123!'})
+        csrf=login.json()['csrf_token']; headers={'X-CSRF-Token':csrf,'Idempotency-Key':'research-1'}
+        body={'thought_id':thought,'question':'合成研究问题','urls':['https://example.org/public']}
+        first=client.post('/v1/cognition/research',headers=headers,json=body)
+        assert first.status_code==201
+        assert client.post('/v1/cognition/research',headers=headers,json=body).json()['id']==first.json()['id']
+        changed={**body,'question':'changed'}
+        assert client.post('/v1/cognition/research',headers=headers,json=changed).status_code==400
+        assert client.get('/v1/cognition').status_code==200
+        assert client.post('/v1/cognition/research/'+first.json()['id']+'/cancel',headers={'X-CSRF-Token':csrf}).json()['status']=='cancelled'
+
+
+def test_recovery_marks_interrupted_public_read_unknown(tmp_path,monkeypatch):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    c=open_database(path)
+    import hashlib
+    key_hash=hashlib.sha256(('research:'+identity).encode()).digest()
+    c.execute("INSERT INTO tool_runs(id,tool_name,tool_version,args_hash,status,result_ref,evidence_json,started_at) VALUES ('tool','public_https_read','1','hash','running',NULL,'[]',?)",(NOW.isoformat(),))
+    c.execute("INSERT INTO growth_requests(idempotency_key_hash,request_hash,tool_run_id,status,created_at,updated_at) VALUES (?,?,?,'pending',?,?)",(key_hash,'hash','tool',NOW.isoformat(),NOW.isoformat()))
+    c.execute("UPDATE cognitive_research SET status='reading'")
+    c.close()
+    ResearchWorker(path,FakeClock(NOW),settings,Provider()).recover()
+    c=open_database(path)
+    assert c.execute("SELECT status FROM tool_runs WHERE id='tool'").fetchone()[0]=='unknown'
+    assert c.execute('SELECT status FROM cognitive_research').fetchone()[0]=='unknown'
+    assert asyncio.run(ResearchWorker(path,FakeClock(NOW),settings,Provider()).run_once())=='wait'
+    c.close()

@@ -45,4 +45,4 @@ web_read:
   max_reads_daily: 20
 memory: {max_hits: 8, max_context_tokens: 1500, raw_chat_retention_days: 90}
 retention: {audit_days: 90, backup_days: 7}
-channels: {web_enabled: true, wechat_enabled: false}
+channels: {web_enabled: true, wechat_enabled: false, wechat_proactive_enabled: false}

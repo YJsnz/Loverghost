@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo
 
+from app.channels.base import OutboundMessage
 from app.memory.store import utc_text
 from app.autonomy.policy import NotificationContext, notification_gate
 
@@ -414,13 +415,17 @@ def _notification_usage(
     now: datetime,
     timezone_name: str,
     include_pending: bool = False,
+    channel: str = "web",
+    exclude_outbox_id: str | None = None,
 ) -> tuple[int, int | None]:
     local_date = now.astimezone(ZoneInfo(timezone_name)).date()
-    statuses = "('sent','pending')" if include_pending else "('sent')"
+    statuses = "('sent','pending','sending')" if include_pending else "('sent')"
     rows = [
         (row["status"], datetime.fromisoformat(row["updated_at"] if row["status"] == "sent" else row["created_at"]))
         for row in connection.execute(
-            f"SELECT status,created_at,updated_at FROM outbox WHERE status IN {statuses} AND channel='web'"
+            f"SELECT status,created_at,updated_at FROM outbox WHERE status IN {statuses} AND channel=? "
+            "AND (? IS NULL OR id!=?)",
+            (channel, exclude_outbox_id, exclude_outbox_id),
         )
     ]
     todays = [
@@ -689,3 +694,88 @@ def record_feedback(
     except Exception:
         connection.rollback()
         raise
+
+
+async def deliver_pending_wechat_outbox(
+    connection: sqlite3.Connection, *, adapter, now: datetime, autonomy_enabled: bool,
+    channel_enabled: bool, allowed_categories: tuple[str,...], timezone_name: str,
+    quiet_start: str, quiet_end: str, max_messages_daily: int,
+    minimum_interval_minutes: int, budget_available_micro: int,
+    notify_threshold: float=0.45, limit: int=8,
+) -> int:
+    """Claim under policy, send once, and retain unknown results without retry."""
+    if not autonomy_enabled or not channel_enabled:
+        return 0
+    now_text=utc_text(now)
+    connection.execute('BEGIN IMMEDIATE')
+    try:
+        pending=list(connection.execute(
+            "SELECT o.id,o.action_id,a.intention_id,o.payload_json,o.expires_at FROM outbox o JOIN actions a ON a.id=o.action_id WHERE o.channel='personal_wechat' AND o.status='pending' AND (o.next_run_at IS NULL OR o.next_run_at<=?) ORDER BY o.created_at,o.id LIMIT ?",(now_text,limit)))
+        claimed=[]
+        for row in pending:
+            payload=json.loads(row['payload_json'])
+            category=payload.get('category')
+            intention=connection.execute('SELECT status FROM intentions WHERE id=?',(row['intention_id'],)).fetchone() if row['intention_id'] else None
+            blocked=connection.execute('SELECT 1 FROM autonomy_category_blocks WHERE category=?',(category,)).fetchone() is not None if isinstance(category,str) else True
+            daily,last=_notification_usage(connection,now=now,timezone_name=timezone_name,include_pending=True,channel='personal_wechat',exclude_outbox_id=row['id'])
+            reason=notification_gate(now,NotificationContext(autonomy_enabled=True,
+                category_allowed=category in allowed_categories,category_stopped=blocked,quiet_start=quiet_start,
+                quiet_end=quiet_end,timezone=timezone_name,daily_sent=daily,max_daily=max_messages_daily,
+                minutes_since_last=last,minimum_interval_minutes=minimum_interval_minutes,
+                budget_available_micro=budget_available_micro,estimated_cost_micro=0,
+                expires_at=datetime.fromisoformat(row['expires_at']) if row['expires_at'] else None))
+            if intention and intention['status']!='waiting': reason='intention_no_longer_eligible'
+            adjustment=feedback_score_adjustment(connection,category=category,time_segment=_time_segment(now,timezone_name)) if isinstance(category,str) else 0
+            if reason=='allowed' and max(0.0,min(1.0,0.5+adjustment))<notify_threshold: reason='score_below_threshold'
+            if reason!='allowed':
+                connection.execute("UPDATE outbox SET status='cancelled',updated_at=? WHERE id=? AND status='pending'",(now_text,row['id']))
+                connection.execute("UPDATE actions SET status='denied',reason_code=? WHERE id=?",(reason,row['action_id']))
+                continue
+            message_id=str(uuid5(OUTBOX_MESSAGE_NAMESPACE,row['id']))
+            connection.execute("INSERT OR IGNORE INTO messages(id,event_id,conversation_id,role,channel,content,created_at,delivery_status) VALUES (?,NULL,'owner','assistant','personal_wechat',?,?,'sending')",(message_id,payload['text'],now_text))
+            connection.execute("UPDATE outbox SET status='sending',message_id=?,attempts=attempts+1,updated_at=? WHERE id=? AND status='pending'",(message_id,now_text,row['id']))
+            connection.execute("UPDATE actions SET status='sending' WHERE id=?",(row['action_id'],))
+            claimed.append((row['id'],row['action_id'],message_id,payload['text']))
+        connection.commit()
+    except Exception:
+        connection.rollback(); raise
+    sent=0
+    for outbox_id,action_id,message_id,message_text in claimed:
+        try:
+            result=await adapter.send_proactive(OutboundMessage(message_id=UUID(message_id),channel='personal_wechat',target_ref='owner',text=message_text),outbox_id)
+            status=result.status
+            provider_message_id=result.provider_message_id
+        except Exception:
+            status='unknown'
+            provider_message_id=None
+        connection.execute('BEGIN IMMEDIATE')
+        try:
+            connection.execute("UPDATE outbox SET status=?,provider_message_id=?,lease_token=NULL,lease_until=NULL,updated_at=? WHERE id=? AND status='sending'",(status,provider_message_id,utc_text(now),outbox_id))
+            connection.execute("UPDATE messages SET delivery_status=? WHERE id=?",(status,message_id))
+            connection.execute("UPDATE actions SET status=?,decision_json=json_set(decision_json,'$.message_sent',?,'$.outcome',?) WHERE id=?",(status,status=='sent','delivered_to_personal_wechat' if status=='sent' else 'external_result_'+status,action_id))
+            connection.execute("INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,created_at) VALUES (?,?,?,?,?,?,?,?)",(str(uuid4()),'scheduler','outbox.wechat_delivered','outbox',outbox_id,message_id,status,utc_text(now)))
+            connection.commit()
+        except Exception:
+            connection.rollback(); raise
+        sent += status=='sent'
+    return sent
+
+
+def recover_wechat_outbox(connection: sqlite3.Connection, *, now: datetime) -> int:
+    """After a crash, external sending outcomes are unknown and are never replayed."""
+    rows=list(connection.execute("SELECT id,action_id,message_id FROM outbox WHERE channel='personal_wechat' AND status='sending'"))
+    if not rows: return 0
+    timestamp=utc_text(now)
+    connection.execute('BEGIN IMMEDIATE')
+    try:
+        for row in rows:
+            connection.execute("UPDATE outbox SET status='unknown',updated_at=? WHERE id=? AND status='sending'",(timestamp,row['id']))
+            if row['message_id']:
+                connection.execute("UPDATE messages SET delivery_status='unknown' WHERE id=? AND delivery_status='sending'",(row['message_id'],))
+            connection.execute("UPDATE actions SET status='unknown',decision_json=json_set(decision_json,'$.outcome','external_result_unknown') WHERE id=?",(row['action_id'],))
+            connection.execute("INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (str(uuid4()),'recovery','outbox.wechat_interrupted','outbox',row['id'],row['id'],'unknown',timestamp))
+        connection.commit()
+        return len(rows)
+    except Exception:
+        connection.rollback(); raise

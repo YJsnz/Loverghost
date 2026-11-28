@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from app.providers.base import ModelRequest, ModelResult
 
 
@@ -8,6 +10,11 @@ class MockProvider:
         last_user_message = next(
             message for message in reversed(request.messages) if message.role == "user"
         )
+        if request.purpose == "cognition":
+            data=json.loads(last_user_message.content)
+            return ModelResult(text=json.dumps({"summary":"Mock 研究流程演练，不代表真实理解结论。",
+                "evidence_ids":[data["evidence_id"]],"open_questions":[],"next_action":"wait"},ensure_ascii=False),
+                provider="mock",model="mock-v1",status="ok")
         return ModelResult(
             text=f"[Mock 回复] 已收到：{last_user_message.content}",
             provider="mock",

@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: LifeAgent API baseline
+  title: LoverGhost API
   version: 1.0.0
   description: Initial path contract; implementation must complete response schemas
     and operation-specific validation.
@@ -8,6 +8,46 @@ security:
 - bearerAuth: []
 - sessionCookie: []
 paths:
+  /v1/cognition:
+    get:
+      summary: Read persistent cognition state
+      responses:
+        '200': {description: Cognition state}
+        '401': {description: Authentication required}
+  /v1/cognition/research:
+    post:
+      summary: Approve an exact research question and public URL set
+      parameters:
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                thought_id: {type: string}
+                question: {type: string, minLength: 1, maxLength: 500}
+                urls: {type: array, minItems: 1, maxItems: 3, items: {type: string, format: uri}}
+              required: [thought_id, question, urls]
+      responses:
+        '201': {description: Research queued}
+        '400': {description: Invalid request}
+        '403': {description: CSRF check failed}
+        '409': {description: Research is disabled}
+  /v1/cognition/research/{research_id}/cancel:
+    post:
+      summary: Cancel an unstarted research job
+      parameters:
+      - {name: research_id, in: path, required: true, schema: {type: string}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Cancelled}
+        '403': {description: CSRF check failed}
+        '404': {description: Not found}
+        '409': {description: Already started}
   /v1/auth/login:
     post:
       summary: Administrator login

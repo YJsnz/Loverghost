@@ -50,6 +50,8 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/intentions", "post"),
         ("/v1/intentions/{id}/transition", "post"),
         ("/v1/feedback", "post"),
+        ("/v1/cognition/research", "post"),
+        ("/v1/cognition/research/{research_id}/cancel", "post"),
         ("/v1/growth/capabilities", "get"),
         ("/v1/sources", "get"),
         ("/v1/sources/read", "post"),
@@ -67,6 +69,8 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/skills/{skill_id}/{version}/activate", "post"),
         ("/v1/skills/{skill_id}/rollback", "post"),
         ("/v1/skills/{skill_id}/{version}/execute", "post"),
+        ("/v1/cognition/research", "post"),
+        ("/v1/cognition/research/{research_id}/cancel", "post"),
     ):
         assert method in contract["paths"][path]
         assert method in implementation["paths"][path]
@@ -102,6 +106,8 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/intentions", "post"),
         ("/v1/intentions/{id}/transition", "post"),
         ("/v1/feedback", "post"),
+        ("/v1/cognition/research", "post"),
+        ("/v1/cognition/research/{research_id}/cancel", "post"),
         ("/v1/sources/read", "post"),
         ("/v1/sources/{source_id}", "delete"),
         ("/v1/learning/tasks", "post"),

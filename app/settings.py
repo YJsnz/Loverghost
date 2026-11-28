@@ -143,6 +143,7 @@ class RetentionConfig(StrictConfig):
 
 
 class ChannelConfig(StrictConfig):
+    wechat_proactive_enabled: bool = False
     web_enabled: bool
     wechat_enabled: bool
 
@@ -158,6 +159,12 @@ class Settings(StrictConfig):
     memory: MemoryConfig
     retention: RetentionConfig
     channels: ChannelConfig
+
+    @model_validator(mode="after")
+    def validate_proactive_channel(self) -> "Settings":
+        if self.channels.wechat_proactive_enabled and not self.channels.wechat_enabled:
+            raise ValueError("WeChat proactive sending requires the WeChat channel to be enabled")
+        return self
 
 
 def load_settings(path: str | Path = DEFAULT_SETTINGS_PATH) -> Settings:

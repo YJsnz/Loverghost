@@ -2,7 +2,7 @@
 
 交付基线：设计 V3.0 / 工程规范 1.0 · 2026-11-28
 
-LifeAgent 是单用户、中文优先的数字伙伴工程。产品主聊天入口是个人微信；LifeAgent 现已实现基于腾讯 iLink Bot 协议的原生 Python 适配器，不需要安装或运行 OpenClaw。本机已完成二维码绑定、真实私聊往返和重启后轮询恢复；**DeepSeek V4.1 Flash (`deepseek-flash`，low) provider 已完成代码接入和本地合成测试，但默认仍是 Mock，真实模型调用未验收；主动通知与生产验收也未完成，因此产品整体尚未完成**。Web 页面仅作为本机管理/开发调试入口，不能替代个人微信聊天。Linux 2GB/72 小时 soak 仍标记 `BLOCKED_EXTERNAL`。通道只在收到 owner 私聊后回复，不做主动推送；技能/生成代码运行、真实模型调用与生产部署均未启用。LifeAgent 是暂定工程名，可配置显示名称，默认时区 Asia/Shanghai（可配置）。不包含模型训练、真实意识或实体机器人。
+LoverGhost 是单用户、中文优先的数字伙伴工程。产品主聊天入口是个人微信；LoverGhost 现已实现基于腾讯 iLink Bot 协议的原生 Python 适配器，不需要安装或运行 OpenClaw。本机已完成二维码绑定、真实私聊往返和重启后轮询恢复；**DeepSeek V4.1 Flash (`deepseek-flash`，low) provider 已完成代码接入和本地合成测试，但默认仍是 Mock，真实模型调用未验收；主动通知与生产验收也未完成，因此产品整体尚未完成**。Web 页面仅作为本机管理/开发调试入口，不能替代个人微信聊天。Linux 2GB/72 小时 soak 仍标记 `BLOCKED_EXTERNAL`。主动通知默认关闭，主动 outbox 已有本地实现但真实送达未验收；技能/生成代码运行、真实模型调用与生产部署均未启用。LoverGhost 是暂定工程名，可配置显示名称，默认时区 Asia/Shanghai（可配置）。不包含模型训练、真实意识或实体机器人。
 
 ## 给编码 Agent 的阅读顺序
 
@@ -43,7 +43,7 @@ uv sync --locked --extra test --no-install-project
 
 ### 连接个人微信 AI Bot
 
-在本机交互式终端运行扫码命令，LifeAgent 会把临时二维码写到 `.local/weixin-login.svg`，扫码成功后凭据保存在被 Git 忽略的 `data/weixin-account.json`。Windows 下凭据与同步游标文件的 ACL 限制为当前账户；其他系统使用文件模式 `0600`。该账号只接受扫码 owner 的私聊，群聊和其他发送者会被忽略：
+在本机交互式终端运行扫码命令，LoverGhost 会把临时二维码写到 `.local/weixin-login.svg`，扫码成功后凭据保存在被 Git 忽略的 `data/weixin-account.json`。Windows 下凭据与同步游标文件的 ACL 限制为当前账户；其他系统使用文件模式 `0600`。该账号只接受扫码 owner 的私聊，群聊和其他发送者会被忽略：
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.cli weixin-login
@@ -59,15 +59,15 @@ $env:LIFEAGENT_WECHAT_CREDENTIALS = '.\data\weixin-account.json'
 管理员可在“管理”页面查看真实 worker/readiness、日/月预算、事件与投递队列、工具/模型状态和脱敏审计摘要，并生成包含个人数据表、不含管理员口令摘要、会话令牌或 provider request ID 的 JSON 导出（最大 25 MiB）。数据库备份使用 SQLite online backup API 获取一致性快照，随后以 AES-256-GCM 加密；密钥从隐藏输入的备份口令经 scrypt 派生，口令至少 12 个字符，不会写入配置或命令行。备份与恢复均在本地执行：
 
 ```powershell
-.\.venv\Scripts\python.exe -m app.cli backup --db .\data\lifeagent.db --output .\data\lifeagent-backup.lgb
-.\.venv\Scripts\python.exe -m app.cli restore --backup .\data\lifeagent-backup.lgb --target .\data\restore-review.db
+.\.venv\Scripts\python.exe -m app.cli backup --db .\data\loverghost.db --output .\data\loverghost-backup.lgb
+.\.venv\Scripts\python.exe -m app.cli restore --backup .\data\loverghost-backup.lgb --target .\data\restore-review.db
 # 若恢复的备份较旧，可同时提供此备份之后持续保存的删除日志：
-.\.venv\Scripts\python.exe -m app.cli restore --backup .\data\lifeagent-backup.lgb --target .\data\restore-review.db --deletion-journal .\data\lifeagent.db.deletions.jsonl
+.\.venv\Scripts\python.exe -m app.cli restore --backup .\data\loverghost-backup.lgb --target .\data\restore-review.db --deletion-journal .\data\loverghost.db.deletions.jsonl
 ```
 
 恢复目标必须是新路径。恢复会验证认证标签、SQLite 完整性并重放删除日志，清除旧会话、撤销待决审批、取消待发送队列、把发送中的结果标为未知，然后进入恢复隔离。检查隔离库和审计结果后，管理员在本机显式运行 `.\.venv\Scripts\python.exe -m app.cli restore-ack --db <恢复数据库>` 并输入确认短语；该命令要求交互终端，清除隔离后需重启应用，主动功能仍只按当前配置运行。备份口令需另行妥善保管；遗失无法恢复。本版本不自动安排定时任务或上传备份。
 
-默认仍使用 Mock。DeepSeek provider 虽已接入，但真实模型调用、真实渠道发送与远程部署均未验收。预算以整数微元在 SQLite 中按用户时区原子预留和结算；Mock 调用记录零费用。聊天中明确使用“记住：我喜欢/目标/计划……”可提出候选，确认后才进入后续上下文；“记住：我的考试日期还没定”会保存为未知日期，不会猜测具体时间。“记忆”页支持搜索、更正与双步预览删除；“生活状态”页展示能力边界、持久意图、已核实活动和生活安排，并支持安排状态维护。来源删除会清理关联消息和生活事件更正链。运行 `\.venv\Scripts\python.exe -m pytest` 可复现本机测试；完整测试报告与阶段状态见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)。真实外部能力仍标记为 `BLOCKED_EXTERNAL`。
+项目命令入口为 `loverghost`，旧 `lifeagent` 命令保留兼容。默认仍使用 Mock。DeepSeek provider 虽已接入，但真实模型调用、真实渠道发送与远程部署均未验收。预算以整数微元在 SQLite 中按用户时区原子预留和结算；Mock 调用记录零费用。聊天中明确使用“记住：我喜欢/目标/计划……”可提出候选，确认后才进入后续上下文；“记住：我的考试日期还没定”会保存为未知日期，不会猜测具体时间。“记忆”页支持搜索、更正与双步预览删除；“生活状态”页展示能力边界、持久意图、已核实活动和生活安排，并支持安排状态维护。来源删除会清理关联消息和生活事件更正链。运行 `\.venv\Scripts\python.exe -m pytest` 可复现本机测试；完整测试报告与阶段状态见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)。真实外部能力仍标记为 `BLOCKED_EXTERNAL`。
 
 ### 导入初始记忆
 
@@ -117,17 +117,26 @@ python -m app.cli mock-soak --duration-hours 72 --interval-seconds 60
 
 自主总开关仍默认关闭。开启后，care 动机从未来两天内的明确日期生活事件生成持久跟进候选；月份和未知日期不猜测。只有同时授权 `world_followup` 和 `intention_reminder` 才自动进入 ready，其余保持 proposed，沿用意图管理页的确认/暂停/取消流程。日期当天当地 09:00 到期，22:00 失效，仍受静默时段、配额、预算和 stop 类别封禁约束。改期、取消、完成或来源消失会撤销旧候选和待发队列。沉默不视为负反馈，不自动完成用户目标。
 
-当前行动仅为本地 Web 通知；微信主动 outbox 发送器尚未接通。此版本不代表持续自主探索、学习或任意工具执行已完成。
+主动通知默认关闭。微信主动 outbox、策略门控和通道发送适配器已有本地实现；真实主动送达仍待单独授权验收。此版本不代表持续自主探索、学习或任意工具执行已完成。
 
 
-### 自主认知第一版（SQLite v10）
+### 自主认知第一版（SQLite v11）
 
 新增 `app/cognition/`。现有自主开关开启时，L0/L1 在本地维护 C/S/G/L/R/E，针对明确记忆和生活事件创建可恢复的工作项，每轮最多处理一个。处理限于有效本地记忆的词项关联与资料检查，不会调用模型或访问网络。prepared 表示本地检查已完成并等待新证据；无候选则安静，沉默不产生催促，过期项不重复重建。该过程不生成隐藏思维链，不会直接向微信发送消息。
 
-升级须先停止旧服务、备份数据库，再按已有迁移命令升级至 v10 后启动。源码更新不会替你修改运行中的数据库或开启自主开关。查看本地状态：
+升级须先停止旧服务、备份数据库，再按已有迁移命令升级至当前 schema v11 后启动。源码更新不会替你修改运行中的数据库或开启自主开关。查看本地状态：
 
 ```powershell
-.\.venv\Scripts\python.exe -m app.cli cognition-status --db .\data\lifeagent.db
+.\.venv\Scripts\python.exe -m app.cli cognition-status --db .\data\loverghost.db
 ```
 
 该命令不迁移、不推进任务，不发起模型调用；思绪仅显示任务标签和来源引用。详细分期与尚未完成项见 `docs/10_自主认知引擎.md`。
+
+
+### 认知研究与主动分享（默认关闭）
+
+升级数据库前先备份，再执行 `python -m app.cli migrate`。研究任务需登录后通过 `POST /v1/cognition/research` 明确给出问题与 1–3 个 HTTPS 地址；链接由系统安全读取器再次校验。启用自主研究需要在 `config/defaults.yaml` 中显式开启 `autonomy.enabled`、`learning.enabled`、`web_read.enabled`，并在允许类别中加入 `cognitive_research`。启用前确认 DeepSeek 密钥、价格和日/月预算；研究会向配置的模型发送问题和资料摘录并产生费用。
+
+研究结论只保存短摘要、未解决问题和来源证据，不保存思维链。模型只能引用该次读取的证据。后续研究只可继续读取本次人工确认的地址列表，最多 3 步。失败或外部结果未知时停止自动重试。要主动分享，需同时允许 `cognitive_share`；若希望通过个人微信发送，还需开启微信通道和 `channels.wechat_proactive_enabled`，并单独授权真实发送。默认不开启。
+
+认知状态与研究进度由登录保护的 `GET /v1/cognition` 查看；研究任务可在开始前取消。模型调用预算共享已有日/月上限，并额外受后台预算比例限制。自主策略仅使用明确反馈训练，沉默不作为负反馈；策略调整先限定在上下文类别与时段，不能替代安全硬门。

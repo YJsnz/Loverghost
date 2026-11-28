@@ -15,6 +15,9 @@ from fastapi.staticfiles import StaticFiles
 from app.admin.api import register_admin_routes
 from app.autonomy.api import register_autonomy_routes
 from app.autonomy.worker import AutonomyWorker
+from app.autonomy.intentions import recover_wechat_outbox
+from app.cognition.research import ResearchWorker
+from app.cognition.api import register_cognition_routes
 from app.auth.api import register_auth_routes
 from app.channels.base import ChannelAdapter, InboundMessage, OutboundMessage
 from app.channels.weixin import (
@@ -64,7 +67,9 @@ def create_app(
         monthly_budget_micro=app_settings.budget.monthly_micro,
         budget_timezone=app_settings.identity.timezone,
         user_timezone=app_settings.identity.timezone,
+        history_retention_days=app_settings.memory.raw_chat_retention_days,
     )
+    research_worker = ResearchWorker(database_path, app_clock, app_settings, worker.provider)
     autonomy_worker = AutonomyWorker(
         database_path,
         app_clock,
@@ -78,6 +83,10 @@ def create_app(
         minimum_interval_minutes=app_settings.autonomy.min_message_interval_minutes,
         budget_available_micro=app_settings.budget.daily_micro,
         notify_threshold=app_settings.autonomy.notify_threshold,
+        research_worker=research_worker,
+        wechat_adapter=channel_adapter,
+        wechat_proactive_enabled=(app_settings.channels.wechat_enabled and app_settings.channels.wechat_proactive_enabled),
+        share_channel=("personal_wechat" if app_settings.channels.wechat_enabled and app_settings.channels.wechat_proactive_enabled else None),
     )
 
     @asynccontextmanager
@@ -85,6 +94,7 @@ def create_app(
         connection = open_database(database_path)
         try:
             recover_unknown_deliveries(connection, channel="personal_wechat")
+            recover_wechat_outbox(connection, now=app_clock.now())
             quarantine = bool(
                 connection.execute(
                     "SELECT restore_quarantined FROM runtime_controls WHERE id=1"
@@ -95,14 +105,16 @@ def create_app(
         finally:
             connection.close()
         autonomy_worker.enabled = app_settings.autonomy.enabled and not quarantine
+        if not quarantine:
+            research_worker.recover()
         _app.state.restore_quarantined = quarantine
         stop = asyncio.Event()
-        worker_task = asyncio.create_task(worker.serve(stop), name="lifeagent-chat-worker")
+        worker_task = asyncio.create_task(worker.serve(stop), name="loverghost-chat-worker")
         autonomy_task = None
         _app.state.chat_worker_task = worker_task
         if autonomy_worker.enabled:
             autonomy_task = asyncio.create_task(
-                autonomy_worker.serve(stop), name="lifeagent-autonomy-worker"
+                autonomy_worker.serve(stop), name="loverghost-autonomy-worker"
             )
         _app.state.autonomy_worker_task = autonomy_task
         wechat_started = False
@@ -204,7 +216,7 @@ def create_app(
             _app.state.autonomy_worker_task = None
 
     app = FastAPI(
-        title="LifeAgent",
+        title="LoverGhost",
         docs_url=None,
         redoc_url=None,
         lifespan=lifespan,
@@ -236,6 +248,7 @@ def create_app(
     register_world_routes(app, database_path, app.state.clock)
     register_autonomy_routes(app, database_path, app.state.clock)
     register_growth_routes(app, database_path, app.state.clock)
+    register_cognition_routes(app, database_path, app.state.clock)
     register_admin_routes(app, database_path, app.state.clock)
 
     @app.get("/healthz")

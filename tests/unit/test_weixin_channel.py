@@ -236,7 +236,7 @@ def test_inbound_only_accepts_scanned_owner_direct_messages_and_replies_in_conte
     assert api.sent[0]["recipient"] == "synthetic-owner-id"
     assert api.sent[0]["context_token"] == "synthetic-context-token"
     assert api.sent[0]["text"] == "合成 Mock 回复"
-    assert len(api.sent[0]["client_id"]) == len("lifeagent-") + 32
+    assert len(api.sent[0]["client_id"]) == len("loverghost-") + 32
 
 
 def test_weixin_login_persists_only_after_owner_confirmation(tmp_path) -> None:

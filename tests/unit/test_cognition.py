@@ -79,3 +79,22 @@ def test_expired_thought_does_not_recreate_without_new_evidence(tmp_path):
     assert c.execute('SELECT count(*) FROM thought_pool').fetchone()[0]==1
     assert c.execute('SELECT count(*) FROM cognitive_decisions').fetchone()[0]==1
     c.close()
+
+
+def test_explicit_feedback_updates_contextual_policy_but_not_silence(tmp_path):
+    from app.cognition.policy import learn_explicit_feedback,choose_behavior,offline_policy_report
+    from app.autonomy.intentions import record_feedback
+    c=open_database(tmp_path/'policy.db'); migrate(c)
+    for index in range(10):
+        action_id=f'a{index}'
+        decision={'category':'cognitive_share','time_segment':'morning'}
+        c.execute("INSERT INTO actions(id,kind,reason_code,evidence_json,decision_json,status,created_at) VALUES (?, 'notify','test','[]',?,'sent',?)",
+                  (action_id,__import__('json').dumps(decision),NOW.isoformat()))
+        record_feedback(c,action_id=action_id,kind='helpful',idempotency_key=f'feedback-{index}',now=NOW,timezone_name='UTC')
+    assert learn_explicit_feedback(c)==10
+    assert choose_behavior(c,candidates={'cognitive_share':0.45},context='morning')=='cognitive_share'
+    assert learn_explicit_feedback(c)==0
+    report=offline_policy_report([{'baseline':'wait','selected':'wait','preferred':'wait'}])
+    assert report['production_improvement_verified'] is False
+    assert report['status']=='offline_only'
+    c.close()

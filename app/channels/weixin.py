@@ -139,7 +139,7 @@ def _encoded_client_version(version: str) -> str:
 def _base_info() -> dict[str, str]:
     return {
         "channel_version": CHANNEL_VERSION,
-        "bot_agent": "LifeAgent/0.1.0",
+        "bot_agent": "LoverGhost/0.1.0",
     }
 
 
@@ -566,7 +566,7 @@ class WeixinChannelAdapter:
             return DeliveryResult(
                 status="failed", mode="real", error_code="reply_context_unavailable"
             )
-        stable_client_id = "lifeagent-" + hashlib.sha256(
+        stable_client_id = "loverghost-" + hashlib.sha256(
             idempotency_key.encode("ascii", errors="ignore")
         ).hexdigest()[:32]
         try:
@@ -599,6 +599,21 @@ class WeixinChannelAdapter:
         self._delivered[idempotency_key] = result
         self._reply_routes.pop(idempotency_key, None)
         return result
+
+    async def send_proactive(self, message: OutboundMessage, idempotency_key: str) -> DeliveryResult:
+        # Explicitly enabled by the outbox dispatcher; no reply context is fabricated.
+        if message.channel != 'personal_wechat' or message.target_ref != 'owner':
+            return DeliveryResult(status='failed',mode='real',error_code='channel_target_rejected')
+        credentials = self.credentials or load_credentials(self.credentials_path)
+        try:
+            response = await self.api.send_text(credentials,recipient=credentials.owner_user_id,
+                text=message.text,context_token=None,
+                client_id='loverghost-'+hashlib.sha256(idempotency_key.encode()).hexdigest()[:32])
+            return DeliveryResult(status='sent',mode='real',provider_message_id=str(response.get('message_id','')) or None)
+        except WeixinSendRejected:
+            return DeliveryResult(status='failed',mode='real',error_code='proactive_send_rejected')
+        except WeixinError:
+            return DeliveryResult(status='unknown',mode='real',error_code='proactive_outcome_unknown')
 
     async def _poll_loop(self) -> None:
         credentials = self.credentials
