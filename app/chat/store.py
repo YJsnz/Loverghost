@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import base64
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from uuid import uuid4
+
+
+class IdempotencyConflict(ValueError):
+    pass
+
+
+class InvalidCursor(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class EnqueueResult:
+    event_id: str
+    message_id: str
+    status: str
+    created: bool
+
+
+def _utc_text(value: datetime) -> str:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("message timestamps must be timezone-aware")
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
+def enqueue_message(
+    connection: sqlite3.Connection,
+    *,
+    conversation_id: str,
+    text: str,
+    idempotency_key: str,
+    now: datetime,
+) -> EnqueueResult:
+    if not idempotency_key or len(idempotency_key) > 128:
+        raise ValueError("invalid idempotency key")
+    event_id = str(uuid4())
+    message_id = str(uuid4())
+    correlation_id = str(uuid4())
+    timestamp = _utc_text(now)
+    payload = {
+        "conversation_id": conversation_id,
+        "sender_ref": "admin",
+        "channel": "web",
+        "text": text,
+        "message_id": message_id,
+    }
+    payload_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        existing = connection.execute(
+            "SELECT id, payload_json, status FROM events WHERE source='web' AND dedupe_key=?",
+            (idempotency_key,),
+        ).fetchone()
+        if existing is not None:
+            old_payload = json.loads(existing["payload_json"])
+            if (
+                old_payload.get("conversation_id") != conversation_id
+                or old_payload.get("text") != text
+            ):
+                raise IdempotencyConflict("idempotency key was already used for another request")
+            connection.commit()
+            return EnqueueResult(
+                event_id=existing["id"],
+                message_id=old_payload["message_id"],
+                status=existing["status"],
+                created=False,
+            )
+
+        connection.execute(
+            "INSERT INTO events(id,kind,source,dedupe_key,occurred_at,received_at,"
+            "correlation_id,payload_json,status) "
+            "VALUES (?, 'message.received', 'web', ?, ?, ?, ?, ?, 'pending')",
+            (
+                event_id,
+                idempotency_key,
+                timestamp,
+                timestamp,
+                correlation_id,
+                payload_json,
+            ),
+        )
+        connection.execute(
+            "INSERT INTO messages(id,event_id,conversation_id,role,channel,content,"
+            "created_at,delivery_status) VALUES (?, ?, ?, 'user', 'web', ?, ?, 'received')",
+            (message_id, event_id, conversation_id, text, timestamp),
+        )
+        connection.commit()
+        return EnqueueResult(event_id, message_id, "pending", True)
+    except Exception:
+        connection.rollback()
+        raise
+
+
+def _encode_cursor(created_at: str, message_id: str) -> str:
+    raw = f"{created_at}\0{message_id}".encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> tuple[str, str]:
+    if len(cursor) > 512:
+        raise InvalidCursor("cursor is too long")
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        created_at, message_id = base64.urlsafe_b64decode(padded).decode("utf-8").split("\0", 1)
+        if not created_at or not message_id:
+            raise ValueError
+        return created_at, message_id
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise InvalidCursor("cursor is invalid") from exc
+
+
+def list_messages(
+    connection: sqlite3.Connection,
+    *,
+    conversation_id: str,
+    limit: int = 30,
+    cursor: str | None = None,
+) -> tuple[list[dict[str, str]], str | None]:
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be between 1 and 100")
+    parameters: list[object] = [conversation_id]
+    cursor_clause = ""
+    if cursor:
+        created_at, message_id = _decode_cursor(cursor)
+        cursor_clause = "AND (created_at < ? OR (created_at = ? AND id < ?))"
+        parameters.extend([created_at, created_at, message_id])
+    parameters.append(limit + 1)
+    rows = list(
+        connection.execute(
+            "SELECT id,role,content,created_at,delivery_status FROM messages "
+            "WHERE conversation_id=? AND deleted_at IS NULL "
+            f"{cursor_clause} ORDER BY created_at DESC,id DESC LIMIT ?",
+            parameters,
+        )
+    )
+    has_more = len(rows) > limit
+    page = rows[:limit]
+    next_cursor = _encode_cursor(page[-1]["created_at"], page[-1]["id"]) if has_more and page else None
+    messages = [
+        {
+            "id": row["id"],
+            "role": row["role"],
+            "content": row["content"],
+            "created_at": row["created_at"],
+            "delivery_status": row["delivery_status"],
+        }
+        for row in reversed(page)
+    ]
+    return messages, next_cursor
+
+
+def get_event_status(connection: sqlite3.Connection, event_id: str) -> dict[str, str | None] | None:
+    row = connection.execute(
+        "SELECT id,status,error_code FROM events WHERE id=? AND source='web'",
+        (event_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    return {"event_id": row["id"], "status": row["status"], "error_code": row["error_code"]}
