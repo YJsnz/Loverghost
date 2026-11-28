@@ -41,4 +41,4 @@ uv sync --locked --extra test --no-install-project
 
 `init-admin` 会通过隐藏交互输入初始化管理员密码（至少 12 个字符），仅保存 scrypt 摘要，不接受命令行密码参数，并且不能覆盖已初始化的管理员。请先执行迁移再初始化。
 
-目前仅接受 Mock provider；真实模型和渠道尚未实现。认证数据库迁移与 `init-admin` 均已实现；当前 Python 3.12 测试集为 19 项且全部通过。登录接口和聊天页面尚未实现，Uvicorn 独立进程启动也尚未验证。
+目前仅接受 Mock provider；真实模型和渠道尚未实现。认证数据库迁移、`init-admin` 和会话存储均已实现；当前 Python 3.12 测试集为 21 项且全部通过。HTTP 登录接口和聊天页面尚未实现，Uvicorn 独立进程启动也尚未验证。
