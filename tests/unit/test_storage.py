@@ -14,7 +14,7 @@ def test_migration_is_repeatable_and_enables_wal(tmp_path) -> None:
         assert migrate(connection) is False
         assert connection.execute(
             "SELECT MAX(version) AS version FROM schema_migrations"
-        ).fetchone()["version"] == 5
+        ).fetchone()["version"] == 6
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='auth_sessions'"
         ).fetchone() is not None
@@ -80,7 +80,7 @@ def test_migration_upgrades_existing_schema_version(tmp_path) -> None:
         assert migrate(connection) is True
         assert connection.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 5
+        ).fetchone()[0] == 6
     finally:
         connection.close()
 
@@ -96,5 +96,35 @@ def test_migration_rejects_gapped_version_history(tmp_path) -> None:
         )
         with pytest.raises(RuntimeError, match="version gap"):
             migrate(connection)
+    finally:
+        connection.close()
+
+
+def test_migration_tracks_existing_world_event_sources(tmp_path) -> None:
+    connection = open_database(tmp_path / "lifeagent.db")
+    try:
+        migrate(connection, target_version=5)
+        connection.execute(
+            "INSERT INTO world_events(id,title,status,start_at,end_at,time_precision,timezone,"
+            "evidence_json,confidence,revision,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "world-event-1",
+                "合成安排",
+                "planned",
+                "2026-12-15",
+                None,
+                "date",
+                "Asia/Shanghai",
+                '[{"kind":"explicit_user_statement","source_event_id":"source-event-1"}]',
+                1.0,
+                1,
+                "2026-05-01T00:00:00+00:00",
+            ),
+        )
+        assert migrate(connection) is True
+        row = connection.execute(
+            "SELECT parent_type,parent_id,child_type,child_id FROM dependencies"
+        ).fetchone()
+        assert tuple(row) == ("event", "source-event-1", "world_event", "world-event-1")
     finally:
         connection.close()
