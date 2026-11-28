@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import asyncio
 import sqlite3
+import time
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import AsyncIterator
@@ -91,6 +92,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        _app.state.started_monotonic = time.monotonic()
         connection = open_database(database_path)
         try:
             recover_unknown_deliveries(connection, channel="personal_wechat")
@@ -230,6 +232,7 @@ def create_app(
     app.state.chat_worker_task = None
     app.state.autonomy_worker_task = None
     app.state.restore_quarantined = False
+    app.state.started_monotonic = time.monotonic()
 
     web_root = Path(__file__).resolve().parent / "web"
     app.mount(

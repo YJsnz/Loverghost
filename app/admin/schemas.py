@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class AdminSchema(BaseModel):
@@ -18,6 +18,23 @@ class BudgetSnapshot(AdminSchema):
     uncertain_micro: int
 
 
+class ManagementSnapshot(AdminSchema):
+    runtime_seconds: int = Field(ge=0)
+    active_memory_count: int = Field(ge=0)
+    active_intention_count: int = Field(ge=0)
+    model_provider: Literal["mock", "deepseek"]
+    model_id: str = Field(min_length=1, max_length=120)
+    autonomy_configured: bool
+    autonomy_enabled: bool
+    autonomy_worker_running: bool
+    autonomy_quarantined: bool
+    learning_enabled: bool
+    wechat_enabled: bool
+    wechat_credentials_file_present: bool
+    wechat_connected: bool
+    wechat_proactive_enabled: bool
+
+
 class AdminOverview(AdminSchema):
     status: Literal["ready", "degraded"]
     schema_version: int
@@ -28,6 +45,7 @@ class AdminOverview(AdminSchema):
     outbox: dict[str, int]
     tool_runs: dict[str, int]
     model_calls: dict[str, int]
+    management: ManagementSnapshot
 
 
 class AuditRecord(AdminSchema):

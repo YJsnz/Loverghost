@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from app.auth.admin import initialize_admin
 from app.clock import FakeClock
 from app.main import create_app
+from app.settings import load_settings
 from app.storage.db import migrate, open_database
 
 
@@ -34,10 +35,39 @@ def test_admin_overview_is_authenticated_and_reports_real_database_state(tmp_pat
             "VALUES ('private-message','primary','user','web','私人测试内容不得出现在总览',?,'sent')",
             (NOW.isoformat(),),
         )
+        for memory_id, status, expires_at, valid_from in (
+            ("memory-active", "active", None, None),
+            ("memory-proposed", "proposed", None, None),
+            ("memory-expired", "active", "2026-07-04T12:00:00+00:00", None),
+            ("memory-future", "active", None, "2026-07-06T12:00:00+00:00"),
+        ):
+            connection.execute(
+                "INSERT INTO memories(id,type,subject,predicate,object_json,explicit,confidence,importance,"
+                "valid_from,expires_at,status,created_at,updated_at) "
+                "VALUES (?,'profile','user','preference','{\"value\":\"synthetic\"}',1,1,0.5,?,?,?,?,?)",
+                (memory_id, valid_from, expires_at, status, NOW.isoformat(), NOW.isoformat()),
+            )
+        for intention_id, status in (
+            ("intention-proposed", "proposed"),
+            ("intention-running", "running"),
+            ("intention-done", "succeeded"),
+        ):
+            connection.execute(
+                "INSERT INTO intentions(id,title,origin,goal,scope_json,priority,status,evidence_json,created_at,updated_at) "
+                "VALUES (?,?,'user','synthetic goal','{}',0,?,'[]',?,?)",
+                (intention_id, intention_id, status, NOW.isoformat(), NOW.isoformat()),
+            )
+        connection.execute(
+            "INSERT INTO budget_periods(period_type,period_key,limit_micro,used_micro,reserved_micro,uncertain_micro) "
+            "VALUES ('month','2026-07',15000000,820000,30000,10000)"
+        )
     finally:
         connection.close()
 
-    with TestClient(create_app(db_path=database, clock=FakeClock(NOW))) as client:
+    settings = load_settings()
+    with TestClient(
+        create_app(settings=settings, db_path=database, clock=FakeClock(NOW))
+    ) as client:
         assert client.get("/v1/admin/overview").status_code == 401
         assert client.get("/healthz").json() == {"status": "ok"}
         assert client.get("/readyz").json() == {"status": "ready"}
@@ -49,6 +79,15 @@ def test_admin_overview_is_authenticated_and_reports_real_database_state(tmp_pat
         assert report["workers"] == {"chat": True, "autonomy": False}
         assert report["schema_version"] == 11
         assert report["restore_quarantined"] is False
+        assert report["management"]["runtime_seconds"] >= 0
+        assert report["management"]["active_memory_count"] == 1
+        assert report["management"]["active_intention_count"] == 2
+        assert report["management"]["model_provider"] == settings.model.provider
+        assert report["management"]["model_id"] == (settings.model.model_id or "mock-v1")
+        assert report["management"]["wechat_enabled"] is False
+        assert report["management"]["wechat_connected"] is False
+        assert report["management"]["autonomy_configured"] is False
+        assert report["budgets"][1]["used_micro"] == 820000
         assert report["budgets"][0] == {
             "period_type": "day",
             "period_key": "2026-07-05",
@@ -62,7 +101,55 @@ def test_admin_overview_is_authenticated_and_reports_real_database_state(tmp_pat
         assert audit.status_code == 200
         assert audit.json()["entries"][0]["operation"] == "synthetic.operation"
         assert audit.headers["cache-control"] == "no-store"
+        assert overview.headers["cache-control"] == "no-store"
         assert csrf
+
+
+def test_management_snapshot_reports_wechat_config_without_exposing_credentials(tmp_path) -> None:
+    class LocalChannelAdapter:
+        def __init__(self, credentials_path):
+            self.credentials_path = credentials_path
+            self.connected = False
+
+        async def start(self, _handler):
+            return None
+
+        async def close(self):
+            return None
+
+    database = tmp_path / "management-channel.db"
+    connection = open_database(database)
+    try:
+        migrate(connection)
+        initialize_admin(connection, PASSWORD)
+    finally:
+        connection.close()
+
+    credential_file = tmp_path / "private-weixin.json"
+    credential_file.write_text('{"token":"synthetic-secret"}', encoding="utf-8")
+    defaults = load_settings()
+    enabled_channels = defaults.channels.model_copy(
+        update={"wechat_enabled": True, "wechat_proactive_enabled": True}
+    )
+    settings = defaults.model_copy(update={"channels": enabled_channels})
+
+    with TestClient(
+        create_app(
+            settings=settings,
+            db_path=database,
+            clock=FakeClock(NOW),
+            wechat_channel=LocalChannelAdapter(credential_file),
+        )
+    ) as client:
+        client.post("/v1/auth/login", json={"password": PASSWORD})
+        response = client.get("/v1/admin/overview")
+        management = response.json()["management"]
+        assert response.status_code == 200
+        assert management["wechat_enabled"] is True
+        assert management["wechat_credentials_file_present"] is True
+        assert management["wechat_connected"] is False
+        assert management["wechat_proactive_enabled"] is True
+        assert "synthetic-secret" not in response.text
 
 
 def test_personal_export_contains_user_data_but_excludes_auth_and_provider_identifiers(tmp_path) -> None:

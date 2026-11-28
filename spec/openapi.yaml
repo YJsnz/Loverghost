@@ -1214,6 +1214,25 @@ components:
         reserved_micro: {type: integer, minimum: 0}
         uncertain_micro: {type: integer, minimum: 0}
       required: [period_type, period_key, limit_micro, used_micro, reserved_micro, uncertain_micro]
+    ManagementSnapshot:
+      type: object
+      additionalProperties: false
+      properties:
+        runtime_seconds: {type: integer, minimum: 0}
+        active_memory_count: {type: integer, minimum: 0}
+        active_intention_count: {type: integer, minimum: 0}
+        model_provider: {type: string, enum: [mock, deepseek]}
+        model_id: {type: string, minLength: 1, maxLength: 120}
+        autonomy_configured: {type: boolean}
+        autonomy_enabled: {type: boolean}
+        autonomy_worker_running: {type: boolean}
+        autonomy_quarantined: {type: boolean}
+        learning_enabled: {type: boolean}
+        wechat_enabled: {type: boolean}
+        wechat_credentials_file_present: {type: boolean}
+        wechat_connected: {type: boolean}
+        wechat_proactive_enabled: {type: boolean}
+      required: [runtime_seconds, active_memory_count, active_intention_count, model_provider, model_id, autonomy_configured, autonomy_enabled, autonomy_worker_running, autonomy_quarantined, learning_enabled, wechat_enabled, wechat_credentials_file_present, wechat_connected, wechat_proactive_enabled]
     AdminOverview:
       type: object
       additionalProperties: false
@@ -1227,7 +1246,8 @@ components:
         outbox: {type: object, additionalProperties: {type: integer, minimum: 0}}
         tool_runs: {type: object, additionalProperties: {type: integer, minimum: 0}}
         model_calls: {type: object, additionalProperties: {type: integer, minimum: 0}}
-      required: [status, schema_version, restore_quarantined, workers, budgets, events, outbox, tool_runs, model_calls]
+        management: {$ref: '#/components/schemas/ManagementSnapshot'}
+      required: [status, schema_version, restore_quarantined, workers, budgets, events, outbox, tool_runs, model_calls, management]
     AuditRecord:
       type: object
       additionalProperties: false

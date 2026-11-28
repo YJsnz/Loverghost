@@ -91,6 +91,19 @@ const adminQueues = document.querySelector("#admin-queues");
 const adminTools = document.querySelector("#admin-tools");
 const adminAuditList = document.querySelector("#admin-audit-list");
 const adminAuditEmpty = document.querySelector("#admin-audit-empty");
+const dashboardSignal = document.querySelector("#dashboard-signal");
+const dashboardHealth = document.querySelector("#dashboard-health");
+const dashboardRuntime = document.querySelector("#dashboard-runtime");
+const dashboardMemories = document.querySelector("#dashboard-memories");
+const dashboardIntentions = document.querySelector("#dashboard-intentions");
+const dashboardCost = document.querySelector("#dashboard-cost");
+const dashboardCostDetail = document.querySelector("#dashboard-cost-detail");
+const dashboardModel = document.querySelector("#dashboard-model");
+const dashboardWechat = document.querySelector("#dashboard-wechat");
+const dashboardWechatDetail = document.querySelector("#dashboard-wechat-detail");
+const dashboardAutonomy = document.querySelector("#dashboard-autonomy");
+const dashboardLearning = document.querySelector("#dashboard-learning");
+const dashboardProactive = document.querySelector("#dashboard-proactive");
 
 const conversationId = "primary";
 let csrfToken = null;
@@ -122,7 +135,7 @@ function showChat() {
   const phoneAdmin = window.matchMedia("(max-width: 680px), (display-mode: standalone)").matches;
   setWorkspace(phoneAdmin ? "admin" : "chat");
   void loadCognition();
-  messageInput.focus({ preventScroll: true });
+  if (!phoneAdmin) messageInput.focus({ preventScroll: true });
 }
 
 window.addEventListener("beforeinstallprompt", (event) => {
@@ -136,7 +149,9 @@ window.addEventListener("appinstalled", () => {
   installAppButton.hidden = true;
 });
 
-if (/iPhone|iPad|iPod/i.test(navigator.userAgent)
+const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+  || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+if (isAppleMobile
   && !window.matchMedia("(display-mode: standalone)").matches) {
   installAppButton.hidden = false;
 }
@@ -1097,6 +1112,68 @@ function renderAdminBudget(budget) {
   adminBudgets.append(item);
 }
 
+function formatRuntime(seconds) {
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (days) return `${days}天 ${hours}小时`;
+  if (hours) return `${hours}小时 ${minutes}分钟`;
+  if (minutes) return `${minutes}分钟`;
+  return seconds > 0 ? "不足 1 分钟" : "刚启动";
+}
+
+function renderManagementDashboard(overview) {
+  const status = overview.management;
+  const monthly = overview.budgets.find((item) => item.period_type === "month");
+  dashboardRuntime.textContent = formatRuntime(status.runtime_seconds);
+  dashboardMemories.textContent = status.active_memory_count.toLocaleString("zh-CN");
+  dashboardIntentions.textContent = status.active_intention_count.toLocaleString("zh-CN");
+  if (monthly) {
+    const money = (microCny) => new Intl.NumberFormat("zh-CN", {
+      style: "currency", currency: "CNY", minimumFractionDigits: 2, maximumFractionDigits: 2,
+    }).format(microCny / 1_000_000);
+    dashboardCost.textContent = money(monthly.used_micro);
+    dashboardCostDetail.textContent = `未知 ${money(monthly.uncertain_micro)} · 预留 ${money(monthly.reserved_micro)}`;
+  } else {
+    dashboardCost.textContent = "—";
+    dashboardCostDetail.textContent = "暂无本月预算记录";
+  }
+
+  dashboardSignal.classList.toggle("is-ready", overview.status === "ready" && !status.autonomy_quarantined);
+  dashboardSignal.classList.toggle("is-error", overview.status !== "ready" || status.autonomy_quarantined);
+  dashboardHealth.textContent = status.autonomy_quarantined
+    ? "恢复隔离中"
+    : overview.status === "ready" ? "服务就绪" : "服务降级";
+  dashboardModel.textContent = `${status.model_provider === "deepseek" ? "DeepSeek" : "本地 Mock"} · ${status.model_id}`;
+
+  if (!status.wechat_enabled) {
+    dashboardWechat.textContent = "通道已关闭";
+    dashboardWechatDetail.textContent = "开启后才会建立微信连接";
+  } else if (status.wechat_connected) {
+    dashboardWechat.textContent = "当前已连接";
+    dashboardWechatDetail.textContent = status.wechat_credentials_file_present
+      ? "长轮询已确认在线 · 凭据内容不展示"
+      : "适配器报告在线 · 未读取凭据文件";
+  } else if (status.wechat_credentials_file_present) {
+    dashboardWechat.textContent = "已配置，未确认在线";
+    dashboardWechatDetail.textContent = "凭据文件存在；当前没有成功轮询信号";
+  } else {
+    dashboardWechat.textContent = "等待扫码绑定";
+    dashboardWechatDetail.textContent = "尚未发现本机凭据文件";
+  }
+
+  dashboardAutonomy.textContent = status.autonomy_quarantined
+    ? "恢复隔离，保持停止"
+    : !status.autonomy_configured ? "配置已关闭"
+      : status.autonomy_worker_running ? "后台循环运行中"
+        : status.autonomy_enabled ? "已启用，当前未运行" : "运行门控已关闭";
+  dashboardLearning.textContent = `学习执行：${status.learning_enabled ? "配置已启用" : "配置已关闭"}`;
+  dashboardProactive.textContent = !status.wechat_enabled || !status.wechat_proactive_enabled
+    ? "外发开关已关闭"
+    : !status.wechat_credentials_file_present ? "外发已开 · 等待绑定"
+      : "外发已开 · 送达另行核验";
+}
+
 function renderAdminAudit(entry) {
   const item = document.createElement("li");
   item.className = "admin-record";
@@ -1116,6 +1193,7 @@ async function loadAdmin() {
       memoryRequest("/v1/admin/overview"),
       memoryRequest("/v1/admin/audit?limit=50"),
     ]);
+    renderManagementDashboard(overview);
     adminStatus.textContent = `服务${overview.status === "ready" ? "就绪" : "降级"} · schema v${overview.schema_version}${overview.restore_quarantined ? " · 恢复隔离中，自主调度保持关闭" : ""}`;
     adminStatus.classList.toggle("is-error", overview.status !== "ready" || overview.restore_quarantined);
     appendAdminFacts(adminWorkers, overview.workers);
@@ -1137,7 +1215,14 @@ async function loadAdmin() {
     adminNotice.textContent = "";
     adminNotice.hidden = true;
   } catch (error) {
-    adminNotice.textContent = error.message || "无法读取管理状态。";
+    dashboardSignal.classList.remove("is-ready");
+    dashboardSignal.classList.add("is-error");
+    dashboardHealth.textContent = "刷新失败";
+    adminStatus.textContent = "状态读取失败；若下方仍有指标，它们来自上一次成功读取。";
+    adminStatus.classList.add("is-error");
+    adminNotice.textContent = error instanceof TypeError
+      ? "无法连接管理服务器；上方会注明页面是否保留上次读取的数据。"
+      : error.message || "无法读取管理状态。";
     adminNotice.hidden = false;
     adminNotice.classList.add("is-error");
   } finally {
@@ -1719,6 +1804,9 @@ stateTab.addEventListener("click", () => setWorkspace("state"));
 cognitionTab.addEventListener("click", () => setWorkspace("cognition"));
 growthTab.addEventListener("click", () => setWorkspace("growth"));
 adminTab.addEventListener("click", () => setWorkspace("admin"));
+document.querySelectorAll("[data-workspace]").forEach((button) => {
+  button.addEventListener("click", () => setWorkspace(button.dataset.workspace));
+});
 refreshMemoriesButton.addEventListener("click", () => void loadMemories());
 refreshStateButton.addEventListener("click", () => void loadWorldState());
 refreshCognitionButton.addEventListener("click", () => void loadCognition());
@@ -1805,7 +1893,9 @@ async function boot() {
     showChat();
     await loadHistory();
   } catch (error) {
-    showLogin(error.message || "本机服务尚未就绪，请先完成数据库迁移和管理员初始化。");
+    showLogin(error instanceof TypeError
+      ? "无法连接管理服务器。请检查网络或 VPN 后重试。"
+      : error.message || "管理服务尚未就绪，请检查数据库迁移和管理员初始化状态。");
   }
 }
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import time
 
 from fastapi import FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -29,12 +30,38 @@ def register_admin_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> No
                 "chat": bool(chat_task is not None and not chat_task.done()),
                 "autonomy": bool(autonomy_task is not None and not autonomy_task.done()),
             }
+            settings = request.app.state.settings
+            channel_adapter = request.app.state.wechat_channel
+            credentials_path = getattr(channel_adapter, "credentials_path", None)
+            try:
+                credentials_file_present = bool(
+                    credentials_path is not None and Path(credentials_path).is_file()
+                )
+            except OSError:
+                credentials_file_present = False
+            management_status = {
+                "runtime_seconds": max(
+                    0, int(time.monotonic() - request.app.state.started_monotonic)
+                ),
+                "model_provider": settings.model.provider,
+                "model_id": settings.model.model_id or "mock-v1",
+                "autonomy_configured": settings.autonomy.enabled,
+                "autonomy_enabled": bool(request.app.state.autonomy_worker.enabled),
+                "autonomy_worker_running": worker_status["autonomy"],
+                "autonomy_quarantined": bool(request.app.state.restore_quarantined),
+                "learning_enabled": settings.learning.enabled,
+                "wechat_enabled": settings.channels.wechat_enabled,
+                "wechat_credentials_file_present": credentials_file_present,
+                "wechat_connected": bool(getattr(channel_adapter, "connected", False)),
+                "wechat_proactive_enabled": settings.channels.wechat_proactive_enabled,
+            }
             result = get_overview(
                 connection,
                 now=clock.now(),
                 timezone_name=request.app.state.settings.identity.timezone,
                 worker_status=worker_status,
                 autonomy_required=autonomy_required,
+                management_status=management_status,
             )
         finally:
             connection.close()

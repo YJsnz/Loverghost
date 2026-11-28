@@ -17,6 +17,11 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert "明确说“记住”才会生成候选" in page.text
     assert '<link rel="manifest" href="/manifest.webmanifest">' in page.text
     assert 'id="install-app-button"' in page.text
+    assert 'id="dashboard-runtime"' in page.text
+    assert 'id="dashboard-memories"' in page.text
+    assert 'id="dashboard-intentions"' in page.text
+    assert 'id="dashboard-cost"' in page.text
+    assert "个人数据由服务器提供" in page.text
 
     manifest = client.get("/manifest.webmanifest")
     assert manifest.status_code == 200

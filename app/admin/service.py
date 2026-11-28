@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 
@@ -64,8 +64,10 @@ def get_overview(
     timezone_name: str,
     worker_status: dict[str, bool],
     autonomy_required: bool,
+    management_status: dict[str, object],
 ) -> dict[str, object]:
     local_now = now.astimezone(ZoneInfo(timezone_name))
+    utc_now = now.astimezone(timezone.utc).isoformat(timespec="microseconds")
     periods = (("day", local_now.date().isoformat()), ("month", local_now.strftime("%Y-%m")))
     budgets: list[dict[str, object]] = []
     for period_type, period_key in periods:
@@ -89,6 +91,20 @@ def get_overview(
     healthy = worker_status.get("chat", False) and (
         not autonomy_required or worker_status.get("autonomy", False)
     )
+    management = {
+        **management_status,
+        "active_memory_count": connection.execute(
+            "SELECT COUNT(*) FROM memories WHERE status='active' "
+            "AND (expires_at IS NULL OR expires_at>?) "
+            "AND (valid_from IS NULL OR valid_from<=?) "
+            "AND (valid_to IS NULL OR valid_to>?)",
+            (utc_now, utc_now, utc_now),
+        ).fetchone()[0],
+        "active_intention_count": connection.execute(
+            "SELECT COUNT(*) FROM intentions WHERE status IN "
+            "('proposed','ready','running','waiting','blocked','paused')"
+        ).fetchone()[0],
+    }
     return {
         "status": "ready" if healthy else "degraded",
         "schema_version": int(migration_row[0] or 0),
@@ -99,6 +115,7 @@ def get_overview(
         "outbox": _status_counts(connection, "outbox"),
         "tool_runs": _status_counts(connection, "tool_runs"),
         "model_calls": _status_counts(connection, "model_calls"),
+        "management": management,
     }
 
 

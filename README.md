@@ -58,7 +58,7 @@ $env:LIFEAGENT_WECHAT_CREDENTIALS = '.\data\weixin-account.json'
 
 `init-admin` 会通过隐藏交互输入初始化管理员密码（至少 12 个字符），仅保存 scrypt 摘要，不接受命令行密码参数，并且不能覆盖已初始化的管理员。请先执行迁移再初始化。
 
-管理员可在“管理”页面查看真实 worker/readiness、日/月预算、事件与投递队列、工具/模型状态和脱敏审计摘要，并生成包含个人数据表、不含管理员口令摘要、会话令牌或 provider request ID 的 JSON 导出（最大 25 MiB）。数据库备份使用 SQLite online backup API 获取一致性快照，随后以 AES-256-GCM 加密；密钥从隐藏输入的备份口令经 scrypt 派生，口令至少 12 个字符，不会写入配置或命令行。备份与恢复均在本地执行：
+管理员可在“管理”页面查看真实 worker/readiness、日/月预算、事件与投递队列、工具/模型状态和脱敏审计摘要，并生成包含个人数据表、不含管理员口令摘要、会话令牌或 provider request ID 的 JSON 导出（最大 25 MiB）。手机管理首页显示当前进程时长、有效记忆与意图数量、本月已计量模型费用，以及当前模型配置、微信轮询状态、自主循环与主动外发开关。模型状态只显示配置，不发送探测请求；微信凭据只显示文件存在状态，绝不显示内容。数据库备份使用 SQLite online backup API 获取一致性快照，随后以 AES-256-GCM 加密；密钥从隐藏输入的备份口令经 scrypt 派生，口令至少 12 个字符，不会写入配置或命令行。备份与恢复均在本地执行：
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.cli backup --db .\data\loverghost.db --output .\data\loverghost-backup.lgb

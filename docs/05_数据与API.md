@@ -39,7 +39,7 @@
 
 当记忆删除选择同时删除来源时，预览将列出来源事件、消息、关联生活事件和相关更正版本；确认在同一 SQLite 事务中删除正文、脱敏来源事件并把生活事件改为不含原文/日期/证据的墓碑。只删记忆时，来源对话与独立生活安排保留；删除抑制标记阻止从原对话重新生成该类记忆。每次确认删除另将只含对象 ID 的标记 fsync 到 `<数据库路径>.deletions.jsonl`，来源资料删除也会记录 tool_run ID；该日志可与加密备份中的快照合并，以防较旧备份恢复出已删除内容。备份仅保存在用户指定本地路径；不自动上传或排程。
 
-运维接口包括 `GET /readyz`、`GET /v1/admin/overview`、`GET /v1/admin/audit` 和 `GET /v1/admin/export`。overview 只返回 worker、预算整数、事件/outbox/tool/model 状态计数、迁移版本和恢复隔离标记；audit 不含聊天正文；export 最大 25 MiB，包含个人数据表但排除管理员摘要、会话表与 provider request ID。备份 CLI 使用 AES-256-GCM 与 scrypt 口令派生；恢复只写新路径、先验证 GCM 标签和 SQLite 完整性、重放删除、撤销会话/审批、取消 pending 投递并将 sending 置为 unknown，随后强制进入恢复隔离。完整全库删除仍需逐项审视依赖表和未来新表，不能仅凭已有删除日志宣称无遗漏。
+运维接口包括 `GET /readyz`、`GET /v1/admin/overview`、`GET /v1/admin/audit` 和 `GET /v1/admin/export`。overview 只返回 worker、预算整数、事件/outbox/tool/model 状态计数、迁移版本、恢复隔离标记，以及不含内容的管理快照：本进程运行秒数、当前有效已确认记忆数、未结项意图数、模型路由 ID、微信开关/凭据文件存在标志/实际轮询连接状态、自主和学习开关。该快照不展示路径、密钥或消息，不对模型做健康探测；响应 `Cache-Control: no-store`。audit 不含聊天正文；export 最大 25 MiB，包含个人数据表但排除管理员摘要、会话表与 provider request ID。备份 CLI 使用 AES-256-GCM 与 scrypt 口令派生；恢复只写新路径、先验证 GCM 标签和 SQLite 完整性、重放删除、撤销会话/审批、取消 pending 投递并将 sending 置为 unknown，随后强制进入恢复隔离。完整全库删除仍需逐项审视依赖表和未来新表，不能仅凭已有删除日志宣称无遗漏。
 
 ## 9. 当前本地公开资料、学习与技能接口
 

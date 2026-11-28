@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#edf1ed">
-    <meta name="description" content="LoverGhost 本地数字伙伴">
+    <meta name="theme-color" content="#f5f7f3">
+    <meta name="description" content="LoverGhost 数字伙伴手机管理端">
     <link rel="icon" href="/static/loverghost-logo.png" type="image/png">
     <link rel="manifest" href="/manifest.webmanifest">
     <meta name="mobile-web-app-capable" content="yes">
@@ -35,7 +35,7 @@
             <p class="eyebrow"><span class="eyebrow-line"></span>一个只属于你的空间</p>
             <h1 id="login-title">把今天的想法，<br>交给一个可靠的伙伴。</h1>
             <p class="lead">从一段对话开始。只有你明确提出并确认留下的记忆，才会用于后续交流。</p>
-            <p class="local-note"><span class="note-symbol" aria-hidden="true">◉</span> 当前使用本地 Mock 回复，对话保存在这台设备上。</p>
+            <p class="local-note"><span class="note-symbol" aria-hidden="true">◉</span> 这里是手机管理与调试入口；主要聊天通道为个人微信。个人数据由服务器提供。</p>
           </div>
           <form class="login-form" id="login-form">
             <label for="password-input">管理员密码</label>
@@ -349,6 +349,39 @@
             </div>
             <p class="memory-notice" id="admin-status" role="status" aria-live="polite"></p>
             <p class="memory-notice" id="admin-notice" role="status" aria-live="polite" hidden></p>
+            <section class="management-dashboard" aria-labelledby="dashboard-title">
+              <header class="dashboard-heading">
+                <div>
+                  <p class="dashboard-kicker">LOVERGHOST · CONTROL CENTER</p>
+                  <h3 id="dashboard-title">她的状态，随时可查。</h3>
+                  <p>数据来自当前服务器；读取状态不会触发模型调用或微信消息。</p>
+                </div>
+                <div class="dashboard-signal" id="dashboard-signal" aria-label="服务状态">
+                  <span class="signal-dot" aria-hidden="true"></span>
+                  <span id="dashboard-health">读取中</span>
+                </div>
+                <svg class="dashboard-pulse" viewBox="0 0 260 58" aria-hidden="true">
+                  <path d="M1 30h72l14-1 9-12 11 29 14-42 14 27 10-1h114" />
+                </svg>
+              </header>
+              <dl class="dashboard-metrics">
+                <div><dt>本次运行</dt><dd id="dashboard-runtime">—</dd><small>当前进程时长</small></div>
+                <div><dt>有效记忆</dt><dd id="dashboard-memories">—</dd><small>已确认且仍有效</small></div>
+                <div><dt>持续意图</dt><dd id="dashboard-intentions">—</dd><small>待处理与进行中</small></div>
+                <div><dt>本月模型用量</dt><dd id="dashboard-cost">—</dd><small id="dashboard-cost-detail">当前计量周期</small></div>
+              </dl>
+              <dl class="dashboard-connections">
+                <div><dt>模型路由</dt><dd id="dashboard-model">读取中</dd><small>显示配置，不发探测请求</small></div>
+                <div><dt>个人微信</dt><dd id="dashboard-wechat">读取中</dd><small id="dashboard-wechat-detail">凭据内容不会展示</small></div>
+                <div><dt>自主循环</dt><dd id="dashboard-autonomy">读取中</dd><small id="dashboard-learning">学习执行：读取中</small></div>
+                <div><dt>主动微信</dt><dd id="dashboard-proactive">读取中</dd><small>配置开关；实际投递另行记录</small></div>
+              </dl>
+              <nav class="dashboard-shortcuts" aria-label="管理快捷入口">
+                <button type="button" data-workspace="cognition">查看思绪与研究 <span aria-hidden="true">↗</span></button>
+                <button type="button" data-workspace="state">管理日程与目标 <span aria-hidden="true">↗</span></button>
+                <button type="button" data-workspace="memory">审核长期记忆 <span aria-hidden="true">↗</span></button>
+              </nav>
+            </section>
             <div class="admin-grid">
               <section class="admin-card" aria-labelledby="admin-workers-title">
                 <h3 id="admin-workers-title">服务与数据</h3>
@@ -378,7 +411,7 @@
 
       <footer class="page-footer">
         <span>LoverGhost</span>
-        <span>本机运行 · 外部发送已关闭</span>
+        <span>手机管理控制台 · 聊天主入口为个人微信</span>
       </footer>
     </div>
     <dialog class="install-dialog" id="install-dialog" aria-labelledby="install-dialog-title">

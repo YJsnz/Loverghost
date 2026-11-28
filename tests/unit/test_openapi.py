@@ -96,6 +96,7 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "LearningTaskRecord" in contract["components"]["schemas"]
     assert "SkillRecord" in contract["components"]["schemas"]
     assert "AdminOverview" in contract["components"]["schemas"]
+    assert "ManagementSnapshot" in contract["components"]["schemas"]
     assert "AuditList" in contract["components"]["schemas"]
     assert "PersonalDataExport" in contract["components"]["schemas"]
     assert any(

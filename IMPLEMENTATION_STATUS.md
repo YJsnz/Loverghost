@@ -297,6 +297,15 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - 验收：`.venv\Scripts\python.exe -m pytest tests\unit\test_web.py -q` → **1 passed in 0.84s**；`node --check app\web\static\app.js`、`node --check app\web\service-worker.js`、`git diff --check` 均退出码 0。测试核对 manifest、图标 PNG 实际尺寸、根作用域及 API 不缓存规则。
 - 未验证：真实 Android/iOS 安装提示、HTTPS 服务器、离线启动及版本更新；离线下 API 不可用是预期行为。未改数据库、未接入外部服务。
 
+### 手机管理首页真实状态卡片交付
+
+- 管理员总览增加 `management` 只读快照：本进程运行秒数、按当前有效时间过滤的已确认记忆数、未结项意图数、模型配置 ID、自主/学习运行门、恢复隔离、微信启用/凭据文件存在标志/长轮询在线状态和外发开关。查询不载入或返回密钥、路径、聊天正文，也不对 DeepSeek 发探测调用。
+- 手机/独立窗口认证后默认到管理首页。首页展示服务状态、当前进程运行时长、真实记忆和意图计数、本月已计量与不确定/预留预算，并明确模型是“配置路由”而非在线探测。快捷入口链接至现有认知、生活日程和记忆页。登录页同步明确聊天主入口是个人微信、数据由服务器提供。
+- 需求映射：P0 手机运维首页；代码 `app/admin/{api.py,service.py,schemas.py}`、`app/main.py`、`app/web/{index.html,static/app.js,static/app.css}`；契约 `spec/openapi.yaml`、说明 `docs/05_数据与API.md`、`docs/11_V4_持续认知与自主发展目标.md`；测试 `tests/unit/test_admin_api.py`、`tests/unit/test_web.py`、`tests/unit/test_openapi.py`。
+- 定向验收：`.venv\Scripts\python.exe -m pytest tests\unit\test_admin_api.py tests\unit\test_web.py -q --tb=short` → **5 passed in 2.95s**；`node --check` app.js 与 service-worker.js、Python `py_compile`、`git diff --check` 通过。用合成 SQLite 精确验证过滤/计数、身份认证、`no-store`、模拟微信凭据状态且不泄露文件内容。
+- 回归：在当前 PowerShell 子进程临时移除模型/微信/数据库覆盖变量后，`.venv\Scripts\python.exe -m pytest -q --tb=short` → **169 passed in 39.83s**，无跳过；环境变量只在测试子进程移除，没有改用户环境。
+- 外部条件：尚未在手机浏览器做视觉/操作验收；运行时长只指当前进程，不跨重启累计；模型路由没有健康探测；微信凭据“文件存在”不证明 token 有效。没有 DB 迁移、模型调用、微信消息或部署。
+
 
 ## 自主认知后续交付（本地管理闭环已实现；长期与外部验收未完成）
 
