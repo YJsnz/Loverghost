@@ -86,6 +86,17 @@ $env:LIFEAGENT_WECHAT_CREDENTIALS = '.\data\weixin-account.json'
 
 模型请求会将本轮正文和选中的记忆/生活状态发送到 DeepSeek API；缓存命中可能降低重复前缀费用，但不能阻止数据传输。Live DeepSeek 请求需要单独配置密钥、价格及预算并经用户授权；仓库测试只注入合成响应，不会调用供应商。
 
+### 本机填写 DeepSeek API Key
+
+本机已将数据库位置、模型 ID `deepseek-flash`、思考强度 `low` 和价格上限写入 Windows 当前用户环境变量；仓库默认仍使用 Mock。运行下面脚本并在隐藏提示中输入 API Key 后，脚本会将 provider 切换为 DeepSeek，当前 PowerShell 进程即可启动应用：
+
+```powershell
+.\scripts\configure-deepseek.ps1
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+脚本只保存环境变量，不验证密钥、不调用 API。输入 key 即启用真实模型；模型请求会发送本轮聊天和选中的记忆/生活状态到 DeepSeek，并可能产生费用。预算仍受配置的日/月上限门控。输入/输出单价上限为 3,000,000 / 12,000,000 微元人民币每百万 token，按 10 元/美元预留余量；DeepSeek 官方当前峰值未命中输入价为 $0.30、输出价为 $1.20/百万 token，价格可能调整，启用前应复核[官方价格页](https://api-docs.deepseek.com/quick_start/pricing/)。
+
 ## M6 本地验收
 
 固定回放使用独立临时 SQLite 与 FakeClock，生成 30 天合成聊天，评估 10 条记忆事实问答和 20 条生活事件日期/精度记录；它不调用模型，也不代表真人理解质量。Mock soak 同样只使用临时 SQLite，报告 RSS、延迟、错误和重复计数。Windows 短测只能验证工具运行；T18 必须在 Linux、内存上限不超过 2 GiB 的环境连续运行 72 小时才可通过。

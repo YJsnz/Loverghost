@@ -214,3 +214,10 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - 幂等与保护规则：已有稳定 ID 不覆盖；删除日志 tombstone 和记忆抑制优先；与现存 active/proposed 同谓词事实冲突的新记录降为 proposed；种子内部冲突组中的 active 记录也降为 proposed。导入时间由 UTC 时钟生成，保留显式日期字段，导入条目统一 `source_event_id=NULL`、`explicit=0` 和原 sensitivity。
 - 本机 dry-run 后执行导入：总计 **58** 条，**52 active / 6 proposed**；均为隐式历史来源，FTS 58 条，已写入 1 条不含正文的导入审计。既有 **2 条消息、1 条事件** 保持不变，未生成 outbox、生活事件、意图或经验。导入时尚无条目过期；检索过滤过期条目由合成数据测试验证。导入器专项 **8 passed**，全量回归 **140 passed in 24.89s**。
 - 需求/测试映射：`app/memory/seed_import.py`、`app/cli.py`、`tests/unit/test_memory_seed_import.py`。
+
+## 本机 DeepSeek 环境变量准备（2026-11-28）
+
+- 已写入 Windows 当前用户环境：`LIFEAGENT_DB` 指向本仓库被忽略的 SQLite 数据库；`DEEPSEEK_MODEL_ID=deepseek-flash`、`LIFEAGENT_REASONING_EFFORT=low`、`LIFEAGENT_MODEL_PRICES_VERIFIED=true`、输入/输出单价上限分别为 3,000,000 / 12,000,000 微元人民币每百万 token。当前配置校验通过，预算仍为每日 500,000、每月 15,000,000 微元人民币。
+- `LIFEAGENT_PROVIDER` 当前明确为 `mock`，用户环境中未设置 `DEEPSEEK_API_KEY`。`scripts/configure-deepseek.ps1` 使用隐藏输入保存 key 并同时切换当前用户/进程 provider；只做了 PowerShell AST 语法检查，未输入密钥、未调用 API、未产生费用。运行时配置尚未真实验收，保持 `BLOCKED_EXTERNAL`。
+- 价格上限按 10 元/美元为 DeepSeek 官方峰值未命中价保留缓冲（Flash 输入 $0.30、输出 $1.20/百万 token）；该汇率是本项目的保守预算假设，不是实时报价。来源：[DeepSeek 官方价格页](https://api-docs.deepseek.com/quick_start/pricing/)。
+- 路径：`scripts/configure-deepseek.ps1`、`README.md`。
