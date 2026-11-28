@@ -17,6 +17,8 @@ const chatPanel = document.querySelector("#chat-panel");
 const memoryPanel = document.querySelector("#memory-panel");
 const chatTab = document.querySelector("#chat-tab");
 const memoryTab = document.querySelector("#memory-tab");
+const stateTab = document.querySelector("#state-tab");
+const statePanel = document.querySelector("#state-panel");
 const memoryList = document.querySelector("#memory-list");
 const memoryEmpty = document.querySelector("#memory-empty");
 const memoryCount = document.querySelector("#memory-count");
@@ -24,6 +26,22 @@ const memorySearch = document.querySelector("#memory-search");
 const memoryNotice = document.querySelector("#memory-notice");
 const memoryCreateForm = document.querySelector("#memory-create-form");
 const refreshMemoriesButton = document.querySelector("#refresh-memories");
+const refreshStateButton = document.querySelector("#refresh-state");
+const stateNotice = document.querySelector("#state-notice");
+const stateIdentity = document.querySelector("#state-identity");
+const stateCapabilities = document.querySelector("#state-capabilities");
+const stateLimitations = document.querySelector("#state-limitations");
+const stateIntentions = document.querySelector("#state-intentions");
+const intentionsEmpty = document.querySelector("#intentions-empty");
+const stateActivities = document.querySelector("#state-activities");
+const activitiesEmpty = document.querySelector("#activities-empty");
+const worldEventList = document.querySelector("#world-event-list");
+const worldEventsEmpty = document.querySelector("#world-events-empty");
+const worldEventCount = document.querySelector("#world-event-count");
+const worldEventForm = document.querySelector("#world-event-form");
+const worldStartInput = document.querySelector("#world-start");
+const worldEndInput = document.querySelector("#world-end");
+const worldPrecisionInput = document.querySelector("#world-precision");
 
 const conversationId = "primary";
 let csrfToken = null;
@@ -31,6 +49,7 @@ let nextCursor = null;
 let pendingSubmission = null;
 let activeWatchId = null;
 let memorySearchTimer = null;
+let pendingWorldEvent = null;
 
 function showLogin(message = "") {
   csrfToken = null;
@@ -51,13 +70,18 @@ function showChat() {
 
 function setWorkspace(tab) {
   const showMemories = tab === "memory";
-  chatPanel.hidden = showMemories;
+  const showState = tab === "state";
+  chatPanel.hidden = showMemories || showState;
   memoryPanel.hidden = !showMemories;
-  chatTab.classList.toggle("is-active", !showMemories);
+  statePanel.hidden = !showState;
+  chatTab.classList.toggle("is-active", !showMemories && !showState);
   memoryTab.classList.toggle("is-active", showMemories);
-  chatTab.setAttribute("aria-selected", String(!showMemories));
+  stateTab.classList.toggle("is-active", showState);
+  chatTab.setAttribute("aria-selected", String(!showMemories && !showState));
   memoryTab.setAttribute("aria-selected", String(showMemories));
+  stateTab.setAttribute("aria-selected", String(showState));
   if (showMemories) void loadMemories();
+  if (showState) void loadWorldState();
 }
 
 function setMemoryNotice(message, kind = "normal") {
@@ -163,6 +187,193 @@ async function loadMemories() {
   }
 }
 
+function setStateNotice(message, kind = "normal") {
+  stateNotice.textContent = message;
+  stateNotice.hidden = !message;
+  stateNotice.classList.toggle("is-error", kind === "error");
+}
+
+function appendStateFact(list, value) {
+  const item = document.createElement("li");
+  item.textContent = value;
+  list.append(item);
+}
+
+function worldEventStatus(event) {
+  if (event.status === "cancelled") return "已取消";
+  if (event.status === "completed") return "已完成";
+  if (event.status === "ongoing") return "进行中";
+  if (event.status === "unknown") return "状态未知";
+  return "计划中";
+}
+
+function renderWorldEvent(event) {
+  const item = document.createElement("li");
+  item.className = "world-event-card";
+  const top = document.createElement("div");
+  top.className = "world-event-top";
+  const title = document.createElement("p");
+  title.className = "world-event-title";
+  title.textContent = event.title;
+  const status = document.createElement("span");
+  status.className = `world-event-status${event.overdue ? " overdue" : ""}`;
+  status.textContent = event.overdue ? `${worldEventStatus(event)} · 日期已过` : worldEventStatus(event);
+  top.append(title, status);
+  item.append(top);
+
+  const date = event.start_at || (event.time_precision === "unknown" ? "日期尚未确定" : "日期未指定");
+  const dateDetail = event.time_precision === "month" ? `${date}（仅精确到月份）` : date;
+  const range = event.end_at && event.end_at !== event.start_at ? ` 至 ${event.end_at}` : "";
+  const meta = document.createElement("p");
+  meta.className = "world-event-meta";
+  meta.textContent = `${dateDetail}${range} · ${event.timezone}`;
+  item.append(meta);
+
+  const source = event.evidence?.find((evidence) => evidence.source_event_id)?.source_event_id;
+  if (source) {
+    const evidence = document.createElement("p");
+    evidence.className = "world-event-meta";
+    evidence.textContent = `来源对话 ${source.slice(0, 8)}`;
+    item.append(evidence);
+  }
+  const actions = document.createElement("div");
+  actions.className = "world-event-actions";
+  if (event.status === "planned") {
+    addWorldStatusButton(actions, event, "进行中", "ongoing");
+    addWorldStatusButton(actions, event, "标记完成", "completed");
+    addWorldStatusButton(actions, event, "取消安排", "cancelled");
+  } else if (event.status === "ongoing") {
+    addWorldStatusButton(actions, event, "标记完成", "completed");
+    addWorldStatusButton(actions, event, "取消安排", "cancelled");
+  } else if (event.status === "unknown") {
+    addWorldStatusButton(actions, event, "恢复为计划中", "planned");
+    addWorldStatusButton(actions, event, "取消安排", "cancelled");
+  } else if (event.status === "completed" || (event.status === "cancelled" && !event.superseded_by)) {
+    addWorldStatusButton(actions, event, "恢复为计划中", "planned");
+  }
+  if (actions.childElementCount) item.append(actions);
+  worldEventList.append(item);
+}
+
+function addWorldStatusButton(container, worldEvent, label, status) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  const requestKey = idempotencyKey();
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      await memoryRequest(`/v1/world/events/${encodeURIComponent(worldEvent.id)}`, {
+        method: "PATCH",
+        headers: { "Idempotency-Key": requestKey },
+        body: JSON.stringify({ revision: worldEvent.revision, status }),
+      });
+      setStateNotice(`安排状态已更新为“${worldEventStatus({status})}”。`);
+      await loadWorldState();
+    } catch (error) {
+      setStateNotice(error.message || "安排状态更新失败；请刷新后重试。", "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
+  container.append(button);
+}
+
+function syncWorldDatePrecision() {
+  const dateKnown = worldPrecisionInput.value !== "unknown";
+  worldStartInput.required = dateKnown;
+  worldStartInput.disabled = !dateKnown;
+  worldEndInput.disabled = !dateKnown;
+  if (!dateKnown) {
+    worldStartInput.value = "";
+    worldEndInput.value = "";
+  }
+}
+
+function renderVerifiedActivity(activity) {
+  const item = document.createElement("li");
+  item.className = "state-activity";
+  const summary = document.createElement("p");
+  summary.textContent = `${activity.tool_name} · ${activity.tool_version}`;
+  const evidence = document.createElement("p");
+  evidence.className = "state-activity-meta";
+  evidence.textContent = `证据：${activity.evidence_ids.join("、")} · ${activity.verified_at}`;
+  item.append(summary, evidence);
+  stateActivities.append(item);
+}
+
+function renderIntention(intention) {
+  const item = document.createElement("li");
+  const status = ({ proposed: "待确认", ready: "待执行", running: "执行中", waiting: "等待中", blocked: "受阻", paused: "已暂停" })[intention.status] || intention.status;
+  item.textContent = `${intention.title} · ${status}${intention.due_at ? ` · 截止 ${intention.due_at}` : ""}`;
+  stateIntentions.append(item);
+}
+
+async function loadWorldState() {
+  refreshStateButton.disabled = true;
+  try {
+    const [state, events] = await Promise.all([
+      memoryRequest("/v1/state"),
+      memoryRequest("/v1/world/events?limit=100"),
+    ]);
+    stateIdentity.textContent = `${state.identity_id} · ${state.persona_version} · 修订 ${state.revision}`;
+    stateCapabilities.replaceChildren();
+    for (const capability of state.capabilities) appendStateFact(stateCapabilities, capability);
+    stateLimitations.replaceChildren();
+    for (const limitation of state.known_limitations) appendStateFact(stateLimitations, limitation);
+    stateIntentions.replaceChildren();
+    for (const intention of state.active_intentions) renderIntention(intention);
+    intentionsEmpty.hidden = state.active_intentions.length > 0;
+    stateActivities.replaceChildren();
+    for (const activity of state.recent_verified_activities) renderVerifiedActivity(activity);
+    activitiesEmpty.hidden = state.recent_verified_activities.length > 0;
+    worldEventList.replaceChildren();
+    for (const event of events.events) renderWorldEvent(event);
+    worldEventCount.textContent = `${events.events.length} 项`;
+    worldEventsEmpty.hidden = events.events.length > 0;
+    setStateNotice("");
+  } catch (error) {
+    if (csrfToken !== null) setStateNotice(error.message || "无法读取生活状态。", "error");
+  } finally {
+    refreshStateButton.disabled = false;
+  }
+}
+
+async function submitWorldEvent() {
+  if (!pendingWorldEvent) {
+    const form = new FormData(worldEventForm);
+    const precision = String(form.get("time_precision"));
+    pendingWorldEvent = {
+      key: idempotencyKey(),
+      body: {
+        title: String(form.get("title") || "").trim(),
+        start_at: precision === "unknown" ? null : String(form.get("start_at") || "").trim(),
+        end_at: precision === "unknown" ? null : String(form.get("end_at") || "").trim() || null,
+        time_precision: precision,
+        timezone: String(form.get("timezone") || "").trim(),
+        source_event_id: null,
+      },
+    };
+  }
+  const submitButton = worldEventForm.querySelector("button[type='submit']");
+  submitButton.disabled = true;
+  try {
+    await memoryRequest("/v1/world/events", {
+      method: "POST",
+      headers: { "Idempotency-Key": pendingWorldEvent.key },
+      body: JSON.stringify(pendingWorldEvent.body),
+    });
+    pendingWorldEvent = null;
+    worldEventForm.reset();
+    setStateNotice("安排已保存。日期精度和时区会按表单内容保留。 ");
+    await loadWorldState();
+  } catch (error) {
+    setStateNotice(`${error.message || "保存安排失败"}；如结果未知，保持表单内容重试会复用同一请求键。`, "error");
+  } finally {
+    submitButton.disabled = false;
+  }
+}
+
 async function changeMemory(memory, action, object = undefined) {
   try {
     const payload = { revision: memory.revision, action };
@@ -208,7 +419,7 @@ function showDeletionReview(card, memory) {
   const includeSources = document.createElement("input");
   includeSources.type = "checkbox";
   const labelText = document.createElement("span");
-  labelText.textContent = "同时删除原对话和回复（会从历史中移除）";
+  labelText.textContent = "同时删除原对话、回复及关联生活安排（会从历史中移除）";
   label.append(includeSources, labelText);
   const summary = document.createElement("p");
   summary.className = "delete-summary";
@@ -252,7 +463,7 @@ function showDeletionReview(card, memory) {
       previewToken = result.preview_token;
       confirmationKey = idempotencyKey();
       const count = result.counts;
-      summary.textContent = `范围：${count.memories} 条记忆${includeSources.checked ? `、${count.source_events} 个来源事件、${count.messages} 条对话消息` : "；原始对话保留，并阻止从来源事件重新提取"}。校验摘要 ${result.scope_hash.slice(0, 12)}…`;
+      summary.textContent = `范围：${count.memories} 条记忆${includeSources.checked ? `、${count.source_events} 个来源事件、${count.messages} 条对话消息、${count.world_events} 项生活安排及相关更正版本` : "；原始对话和相关生活安排保留，并阻止从来源事件重新提取记忆"}。校验摘要 ${result.scope_hash.slice(0, 12)}…`;
       confirmButton.hidden = false;
     } catch (error) {
       summary.textContent = error.message || "无法生成删除预览。";
@@ -564,7 +775,9 @@ loadOlderButton.addEventListener("click", async () => {
 
 chatTab.addEventListener("click", () => setWorkspace("chat"));
 memoryTab.addEventListener("click", () => setWorkspace("memory"));
+stateTab.addEventListener("click", () => setWorkspace("state"));
 refreshMemoriesButton.addEventListener("click", () => void loadMemories());
+refreshStateButton.addEventListener("click", () => void loadWorldState());
 memorySearch.addEventListener("input", () => {
   window.clearTimeout(memorySearchTimer);
   memorySearchTimer = window.setTimeout(() => void loadMemories(), 220);
@@ -592,6 +805,17 @@ memoryCreateForm.addEventListener("submit", async (event) => {
     setMemoryNotice(error.message || "记忆候选保存失败。", "error");
   }
 });
+worldEventForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void submitWorldEvent();
+});
+worldEventForm.addEventListener("input", () => {
+  pendingWorldEvent = null;
+});
+worldEventForm.addEventListener("change", () => {
+  pendingWorldEvent = null;
+});
+worldPrecisionInput.addEventListener("change", syncWorldDatePrecision);
 
 async function boot() {
   try {

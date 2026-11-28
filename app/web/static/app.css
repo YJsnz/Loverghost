@@ -134,6 +134,7 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 .workspace-tab.is-active::after { position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; background: var(--pine); content: ""; }
 #chat-panel { flex: 1; display: flex; flex-direction: column; }
 .memory-panel { padding: 27px 0 30px; }
+.state-panel { padding: 27px 0 30px; }
 .memory-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
 .memory-heading .eyebrow { margin-bottom: 10px; }
 .memory-heading h2 { margin: 0; font: 500 clamp(24px, 3.6vw, 31px)/1.35 var(--display); letter-spacing: -.025em; }
@@ -173,6 +174,29 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 .memory-add input, .memory-add select, .memory-add textarea { width: 100%; border: 1px solid var(--line); border-radius: 3px; padding: 9px 10px; background: var(--surface); color: var(--ink); font-size: 12px; }
 .memory-add textarea { resize: vertical; }
 .memory-add .primary-button { min-height: 40px; margin-top: 4px; }
+.state-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 18px 0 29px; }
+.state-card { min-width: 0; border: 1px solid var(--line); border-radius: 4px; padding: 15px 16px; background: rgba(251, 252, 249, .8); }
+.state-card h3, .world-heading h3 { margin: 0; font: 500 17px/1.5 var(--display); }
+.state-card h4 { margin: 15px 0 6px; color: var(--muted); font-size: 10px; font-weight: 600; }
+.state-identity { margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
+.state-facts { display: grid; gap: 5px; margin: 0; padding-left: 17px; color: var(--ink); font-size: 11px; line-height: 1.7; }
+.state-activity-list, .world-event-list { display: grid; gap: 9px; margin: 12px 0 0; padding: 0; list-style: none; }
+.state-activity, .world-event-card { border: 1px solid var(--line); border-radius: 4px; padding: 12px 13px; background: rgba(251, 252, 249, .8); }
+.state-activity p, .world-event-card p { margin: 0; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.state-activity-meta, .world-event-meta { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 6px !important; color: var(--muted); font: 10px/1.6 var(--utility); }
+.state-empty { margin: 12px 0 24px; color: var(--muted); font-size: 11px; line-height: 1.7; }
+.world-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-top: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.world-heading p { margin: 5px 0 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
+.world-event-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.world-event-title { font-size: 13px !important; font-weight: 600; }
+.world-event-status { flex: 0 0 auto; border-radius: 2px; padding: 3px 6px; background: #e7eee8; color: var(--pine); font-size: 9px; }
+.world-event-status.overdue { background: #f4eadb; color: #805629; }
+.world-event-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 9px; }
+.world-event-actions button { border: 0; padding: 3px 0; background: transparent; color: var(--pine); cursor: pointer; font-size: 10px; text-decoration: underline; text-underline-offset: 2px; }
+.world-event-actions button:disabled { opacity: .55; cursor: wait; }
+.state-add { margin-top: 16px; }
+.state-add form { grid-template-columns: 1fr; }
+.state-form-hint { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
 .page-footer { display: flex; justify-content: space-between; gap: 10px; padding: 16px clamp(20px, 5.5vw, 84px) calc(16px + env(safe-area-inset-bottom)); color: #87938d; font: 10px/1.4 var(--utility); letter-spacing: .02em; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 
@@ -210,6 +234,8 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
   .memory-count { font-size: 9px; }
   .memory-card { padding: 12px; }
   .memory-inline-form { flex-direction: column; }
+  .state-grid { grid-template-columns: 1fr; }
+  .state-card { padding: 13px 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

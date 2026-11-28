@@ -43,4 +43,4 @@ uv sync --locked --extra test --no-install-project
 
 `init-admin` 会通过隐藏交互输入初始化管理员密码（至少 12 个字符），仅保存 scrypt 摘要，不接受命令行密码参数，并且不能覆盖已初始化的管理员。请先执行迁移再初始化。
 
-当前只接受 Mock provider，真实模型调用、真实渠道发送与远程部署均未启用。预算以整数微元在 SQLite 中按用户时区原子预留和结算；Mock 调用记录零费用。聊天中明确使用“记住：我喜欢/目标/计划……”可提出候选，确认后才进入后续上下文；可在“记忆”页搜索、更正或通过双步预览删除。运行 `\.venv\Scripts\python.exe -m pytest` 可复现本机测试，最近一次结果为 **53 passed in 9.84s**（Python 3.12.16）。独立 Uvicorn、手机聊天和记忆管理流程已通过本机合成数据冒烟；真实外部能力仍标记为 `BLOCKED_EXTERNAL`。
+当前只接受 Mock provider，真实模型调用、真实渠道发送与远程部署均未启用。预算以整数微元在 SQLite 中按用户时区原子预留和结算；Mock 调用记录零费用。聊天中明确使用“记住：我喜欢/目标/计划……”可提出候选，确认后才进入后续上下文；“记住：我的考试日期还没定”会保存为未知日期，不会猜测具体时间。“记忆”页支持搜索、更正与双步预览删除；“生活状态”页展示能力边界、持久意图、已核实活动和生活安排，并支持安排状态维护。来源删除会清理关联消息和生活事件更正链。运行 `\.venv\Scripts\python.exe -m pytest` 可复现本机测试；完整测试报告与阶段状态见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)。真实外部能力仍标记为 `BLOCKED_EXTERNAL`。
