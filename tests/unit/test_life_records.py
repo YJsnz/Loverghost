@@ -235,3 +235,52 @@ def test_life_record_conversation_use_is_explicit_versioned_and_idempotent(tmp_p
         assert legacy_client_update.status_code == 200
         assert legacy_client_update.json()["conversation_use_enabled"] is False
 
+
+def test_conversation_retrieval_uses_only_relevant_authorized_records(tmp_path) -> None:
+    from app.life_records import retrieve_conversation_life_records
+
+    database = tmp_path / "life-record-retrieval.db"
+    connection = open_database(database)
+    try:
+        migrate(connection)
+        records = [
+            ("allowed-match", "2026-11-29", "Asia/Shanghai", "考试安排", "操作系统考试安排在十二月五日。", 1),
+            ("denied-match", "2026-11-29", "Asia/Shanghai", "考试安排", "另一门考试安排在十二月六日。", 0),
+            ("allowed-unrelated", "2026-11-28", "Asia/Shanghai", "晚餐", "周末打算和朋友吃火锅。", 1),
+            ("allowed-older", "2026-11-27", "Asia/Shanghai", "学习目标", "本周复习数据结构。", 1),
+        ]
+        connection.executemany(
+            "INSERT INTO life_records(id,entry_date,timezone,title,content,conversation_use_enabled,"
+            "revision,created_at,updated_at) VALUES (?,?,?,?,?,?,1,?,?)",
+            [
+                (*record, NOW.isoformat(), NOW.isoformat())
+                for record in records
+            ],
+        )
+
+        relevant = retrieve_conversation_life_records(
+            connection,
+            query="操作系统考试安排是什么时候",
+        )
+        assert [item["source_id"] for item in relevant] == ["allowed-match"]
+        assert "十二月五日" in relevant[0]["content"]
+        assert "denied-match" not in {item["source_id"] for item in relevant}
+        assert "allowed-unrelated" not in {item["source_id"] for item in relevant}
+
+        recalled = retrieve_conversation_life_records(
+            connection,
+            query="你记得我吗",
+            max_hits=2,
+        )
+        assert [item["source_id"] for item in recalled] == [
+            "allowed-match",
+            "allowed-unrelated",
+        ]
+        assert retrieve_conversation_life_records(
+            connection,
+            query="操作系统考试安排是什么时候",
+            max_characters=10,
+        ) == []
+    finally:
+        connection.close()
+

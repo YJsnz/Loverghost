@@ -8,7 +8,7 @@ from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.memory.store import utc_text
+from app.memory.store import _is_memory_recall_query, _search_tokens, utc_text
 from app.storage.deletion_journal import (
     append_record,
     journal_path_for_connection,
@@ -16,6 +16,27 @@ from app.storage.deletion_journal import (
 )
 
 _REDACTED_REQUEST_HASH = "0" * 64
+_LIFE_RECORD_QUERY_STOPWORDS = {
+    "今天",
+    "昨天",
+    "最近",
+    "之前",
+    "现在",
+    "刚才",
+    "什么",
+    "怎么",
+    "为什么",
+    "记得",
+    "告诉",
+    "关于",
+    "事情",
+    "一下",
+    "可以",
+    "能不能",
+    "我最近",
+    "你记",
+    "记得我",
+}
 
 
 class LifeRecordNotFound(LookupError):
@@ -153,6 +174,66 @@ def get_life_record(connection: sqlite3.Connection, *, record_id: str) -> dict[s
     if row is None:
         raise LifeRecordNotFound(record_id)
     return _public(row)
+
+
+def retrieve_conversation_life_records(
+    connection: sqlite3.Connection,
+    *,
+    query: str,
+    max_hits: int = 3,
+    max_characters: int = 2400,
+) -> list[dict[str, str]]:
+    """Return a small, relevant subset of records explicitly approved for chat use."""
+    if not 1 <= max_hits <= 10 or max_characters < 1:
+        raise ValueError("invalid conversation record limits")
+    if not isinstance(query, str) or not query.strip():
+        return []
+
+    recall_query = _is_memory_recall_query(query)
+    query_tokens = {
+        token
+        for token in _search_tokens(query)
+        if len(token) > 1 and token not in _LIFE_RECORD_QUERY_STOPWORDS
+    }
+    if not query_tokens and not recall_query:
+        return []
+
+    rows = list(
+        connection.execute(
+            "SELECT id,entry_date,title,content,updated_at FROM life_records "
+            "WHERE conversation_use_enabled=1 "
+            "ORDER BY entry_date DESC,updated_at DESC,id DESC LIMIT 100"
+        )
+    )
+    if not recall_query:
+        ranked: list[tuple[float, str, str, str, sqlite3.Row]] = []
+        for row in rows:
+            record_tokens = set(_search_tokens(f"{row['title']} {row['content']}"))
+            matches = query_tokens & record_tokens
+            if matches:
+                relevance = len(matches) / len(query_tokens)
+                ranked.append(
+                    (relevance, row["entry_date"], row["updated_at"], row["id"], row)
+                )
+        rows = [item[4] for item in sorted(ranked, reverse=True)[:max_hits]]
+    else:
+        rows = rows[:max_hits]
+
+    selected: list[dict[str, str]] = []
+    used_characters = 0
+    for row in rows:
+        item = {
+            "source_id": row["id"],
+            "entry_date": row["entry_date"],
+            "title": row["title"],
+            "content": row["content"],
+        }
+        size = len(_canonical(item))
+        if used_characters + size > max_characters:
+            continue
+        selected.append(item)
+        used_characters += size
+    return selected
 
 
 def create_life_record(

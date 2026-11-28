@@ -628,6 +628,90 @@ def test_user_daily_records_are_not_added_to_chat_model_context(tmp_path) -> Non
     assert "不应上传到任何聊天模型的私密日常正文" not in serialized_messages
 
 
+def test_chat_context_includes_only_relevant_authorized_life_records(tmp_path) -> None:
+    database = tmp_path / "life-record-authorized-context.db"
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    connection = open_database(database)
+    try:
+        migrate(connection)
+        connection.executemany(
+            "INSERT INTO life_records(id,entry_date,timezone,title,content,conversation_use_enabled,"
+            "revision,created_at,updated_at) VALUES (?,?,?,?,?,?,1,?,?)",
+            [
+                (
+                    "approved-exam",
+                    "2026-01-01",
+                    "Asia/Shanghai",
+                    "考试安排",
+                    "操作系统考试安排在十二月五日。",
+                    1,
+                    now.isoformat(),
+                    now.isoformat(),
+                ),
+                (
+                    "private-exam",
+                    "2026-01-01",
+                    "Asia/Shanghai",
+                    "考试安排",
+                    "不应使用的未授权考试记录。",
+                    0,
+                    now.isoformat(),
+                    now.isoformat(),
+                ),
+                (
+                    "approved-unrelated",
+                    "2026-01-01",
+                    "晚餐",
+                    "周末和朋友吃火锅。",
+                    "准备去吃火锅。",
+                    1,
+                    now.isoformat(),
+                    now.isoformat(),
+                ),
+            ],
+        )
+    finally:
+        connection.close()
+
+    _enqueue(
+        database,
+        now,
+        key="authorized-life-context",
+        text="操作系统考试安排是什么时候",
+    )
+    provider = CapturingProvider()
+    worker = ChatWorker(database, FakeClock(now), provider=provider)
+    assert asyncio.run(worker.run_once()) is True
+    assert provider.request is not None
+    serialized_messages = "\n".join(message.content for message in provider.request.messages)
+    assert '"user_life_records"' in serialized_messages
+    assert '"source_id":"approved-exam"' in serialized_messages
+    assert "十二月五日" in serialized_messages
+    assert "不应使用的未授权考试记录" not in serialized_messages
+    assert "准备去吃火锅" not in serialized_messages
+
+    connection = open_database(database)
+    try:
+        connection.execute(
+            "UPDATE life_records SET conversation_use_enabled=0,revision=revision+1 "
+            "WHERE id='approved-exam'"
+        )
+    finally:
+        connection.close()
+    _enqueue(
+        database,
+        now,
+        key="revoked-life-context",
+        text="操作系统考试安排是什么时候",
+    )
+    next_provider = CapturingProvider()
+    next_worker = ChatWorker(database, FakeClock(now), provider=next_provider)
+    assert asyncio.run(next_worker.run_once()) is True
+    assert next_provider.request is not None
+    next_request = "\n".join(message.content for message in next_provider.request.messages)
+    assert "十二月五日" not in next_request
+
+
 def test_recent_turns_are_isolated_and_deleted_content_is_excluded(tmp_path):
     from app.chat.worker import recent_conversation
     from datetime import timedelta

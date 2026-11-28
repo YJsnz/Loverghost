@@ -24,6 +24,7 @@ from app.budget.service import (
 from app.cognition.thought_pool import list_thoughts
 from app.autonomy.preferences import get_autonomy_profile
 from app.clock import Clock
+from app.life_records import retrieve_conversation_life_records
 from app.memory.extraction import propose_from_chat
 from app.memory.store import retrieve_active_context
 from app.providers.base import ChatMessage, ModelProvider, ModelRequest, ModelResult
@@ -321,6 +322,10 @@ class ChatWorker:
                     query=payload.text,
                     now=started_at,
                 )
+                user_life_records = retrieve_conversation_life_records(
+                    connection,
+                    query=payload.text,
+                )
                 world_context = retrieve_world_context(connection, now=started_at)
                 cognitive_tasks = list_thoughts(connection, now=started_at)[:4]
                 self_state = get_self_state(connection, now=started_at)
@@ -341,6 +346,7 @@ class ChatWorker:
             ]
             context_data = {
                 "memories": memory_context,
+                "user_life_records": user_life_records,
                 "internal_tasks": cognitive_tasks,
                 "planned_events": world_context,
                 "active_intentions": self_state["active_intentions"],
