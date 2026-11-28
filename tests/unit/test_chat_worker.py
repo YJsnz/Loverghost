@@ -466,3 +466,25 @@ def test_untrusted_chat_cannot_change_persona_security_or_grant_permissions(tmp_
         assert connection.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] == 0
     finally:
         connection.close()
+
+
+def test_recent_turns_are_isolated_and_deleted_content_is_excluded(tmp_path):
+    from app.chat.worker import recent_conversation
+    from datetime import timedelta
+    database = tmp_path / 'history.db'
+    now = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    first = _enqueue(database, now, key='first', text='合成计划')
+    provider = CapturingProvider()
+    worker = ChatWorker(database, FakeClock(now), provider)
+    asyncio.run(worker.run_once())
+    second = _enqueue(database, now + timedelta(seconds=1), key='second', text='继续')
+    connection = open_database(database)
+    try:
+        turns = recent_conversation(connection, conversation_id='primary', event_id=second.event_id)
+        assert [m.role for m in turns] == ['user', 'assistant']
+        assert turns[0].content == '合成计划'
+        assert recent_conversation(connection, conversation_id='other', event_id=second.event_id) == []
+        connection.execute("UPDATE messages SET deleted_at='deleted' WHERE event_id=?", (first.event_id,))
+        assert recent_conversation(connection, conversation_id='primary', event_id=second.event_id) == []
+    finally:
+        connection.close()

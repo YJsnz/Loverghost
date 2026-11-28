@@ -303,6 +303,8 @@ class ChatWorker:
                 )
                 world_context = retrieve_world_context(connection, now=started_at)
                 self_state = get_self_state(connection, now=started_at)
+                history = recent_conversation(connection, conversation_id=payload.conversation_id,
+                                              event_id=job.event_id)
             finally:
                 connection.close()
             self_state["runtime_model_provider"] = self.provider_name
@@ -327,7 +329,7 @@ class ChatWorker:
             request = ModelRequest(
                 request_id=UUID(job.event_id),
                 purpose="chat",
-                messages=[*messages, ChatMessage(role="user", content=payload.text)],
+                messages=[*messages, *history, ChatMessage(role="user", content=payload.text)],
                 max_output_tokens=self.max_output_tokens,
                 deadline=started_at + timedelta(seconds=self.timeout_seconds),
             )
@@ -445,3 +447,26 @@ class ChatWorker:
                 await asyncio.wait_for(stop.wait(), timeout=self.poll_interval_seconds)
             except TimeoutError:
                 pass
+
+
+def recent_conversation(connection, *, conversation_id: str, event_id: str) -> list[ChatMessage]:
+    """Completed prior turns, bounded by bytes and isolated by conversation."""
+    rows = connection.execute(
+        "SELECT m.role,m.content FROM messages m JOIN events e ON e.id=m.event_id "
+        "WHERE m.conversation_id=? AND m.deleted_at IS NULL AND e.status='done' "
+        "AND e.received_at < (SELECT received_at FROM events WHERE id=?) "
+        "ORDER BY m.created_at DESC,m.rowid DESC LIMIT 12",
+        (conversation_id, event_id),
+    ).fetchall()
+    selected = []
+    used = 0
+    for row in rows:
+        size = len(row['content'].encode('utf-8'))
+        if used + size > 2400:
+            break
+        selected.append(ChatMessage(role=row['role'], content=row['content']))
+        used += size
+    selected.reverse()
+    while selected and selected[0].role != 'user':
+        selected.pop(0)
+    return selected
