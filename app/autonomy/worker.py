@@ -5,6 +5,7 @@ import contextlib
 from pathlib import Path
 
 from app.autonomy.intentions import deliver_pending_web_outbox, process_due_intentions
+from app.autonomy.motivation import refresh_motivated_intentions
 from app.clock import Clock
 from app.storage.db import open_database
 
@@ -55,6 +56,10 @@ class AutonomyWorker:
                 "budget_available_micro": self.budget_available_micro,
                 "notify_threshold": self.notify_threshold,
             }
+            refresh_motivated_intentions(
+                connection, now=self.clock.now(), enabled=self.enabled,
+                allowed_categories=self.allowed_categories,
+            )
             delivered = deliver_pending_web_outbox(
                 connection,
                 now=self.clock.now(),
