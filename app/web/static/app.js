@@ -55,6 +55,21 @@ const stateLimitations = document.querySelector("#state-limitations");
 const stateIntentions = document.querySelector("#state-intentions");
 const intentionsEmpty = document.querySelector("#intentions-empty");
 const intentionForm = document.querySelector("#intention-form");
+const lifeReviewForm = document.querySelector("#life-review-form");
+const lifeReviewStart = document.querySelector("#life-review-start");
+const lifeReviewEnd = document.querySelector("#life-review-end");
+const lifeReviewTimezone = document.querySelector("#life-review-timezone");
+const lifeReviewTodayButton = document.querySelector("#life-review-today");
+const lifeReviewWeekButton = document.querySelector("#life-review-week");
+const lifeReviewSubmit = document.querySelector("#life-review-submit");
+const lifeReviewNotice = document.querySelector("#life-review-notice");
+const lifeReviewResults = document.querySelector("#life-review-results");
+const lifeReviewMethod = document.querySelector("#life-review-method");
+const lifeReviewFacts = document.querySelector("#life-review-facts");
+const lifeReviewFactsEmpty = document.querySelector("#life-review-facts-empty");
+const lifeReviewSuggestions = document.querySelector("#life-review-suggestions");
+const lifeReviewSuggestionsEmpty = document.querySelector("#life-review-suggestions-empty");
+const lifeReviewLimitations = document.querySelector("#life-review-limitations");
 const stateActivities = document.querySelector("#state-activities");
 const activitiesEmpty = document.querySelector("#activities-empty");
 const worldEventList = document.querySelector("#world-event-list");
@@ -354,6 +369,8 @@ function worldEventStatus(event) {
 function renderWorldEvent(event) {
   const item = document.createElement("li");
   item.className = "world-event-card";
+  item.dataset.lifeReviewSourceType = "world_event";
+  item.dataset.lifeReviewSourceId = event.id;
   const top = document.createElement("div");
   top.className = "world-event-top";
   const title = document.createElement("p");
@@ -610,6 +627,8 @@ function syncWorldDatePrecision() {
 function renderVerifiedActivity(activity) {
   const item = document.createElement("li");
   item.className = "state-activity";
+  item.dataset.lifeReviewSourceType = "tool_run";
+  item.dataset.lifeReviewSourceId = activity.activity_id;
   const summary = document.createElement("p");
   summary.textContent = `${activity.tool_name} · ${activity.tool_version}`;
   const evidence = document.createElement("p");
@@ -622,6 +641,8 @@ function renderVerifiedActivity(activity) {
 function renderIntention(intention) {
   const item = document.createElement("li");
   item.className = "intention-record";
+  item.dataset.lifeReviewSourceType = "intention";
+  item.dataset.lifeReviewSourceId = intention.id;
   const status = ({ proposed: "待确认", ready: "待执行", running: "执行中", waiting: "等待你处理", blocked: "受阻", paused: "已暂停" })[intention.status] || intention.status;
   const owner = document.createElement("p");
   owner.className = "intention-record-origin";
@@ -1765,6 +1786,142 @@ async function submitIntention() {
   }
 }
 
+function calendarDateValue(value) {
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+}
+
+function setLifeReviewRange(days) {
+  const end = new Date();
+  const start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - days + 1);
+  lifeReviewStart.value = calendarDateValue(start);
+  lifeReviewEnd.value = calendarDateValue(end);
+  if (!lifeReviewTimezone.value) {
+    lifeReviewTimezone.value = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
+  }
+  lifeReviewResults.hidden = true;
+  setLifeReviewNotice("");
+}
+
+function lifeReviewSourceLabel(sourceType) {
+  return ({
+    world_event: "生活安排",
+    intention: "待办 / 目标",
+    tool_run: "已核实后台活动",
+  })[sourceType] || sourceType;
+}
+
+function focusLifeReviewSource(sourceType, sourceId) {
+  const target = Array.from(document.querySelectorAll("[data-life-review-source-id]"))
+    .find((item) => item.dataset.lifeReviewSourceType === sourceType
+      && item.dataset.lifeReviewSourceId === sourceId);
+  if (!target) {
+    setLifeReviewNotice(`来源记录 ${sourceId} 当前不在可见列表中；请刷新页面后核对记录编号。`, "error");
+    return;
+  }
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  target.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "center" });
+  target.classList.add("life-review-source-focus");
+  window.setTimeout(() => target.classList.remove("life-review-source-focus"), 2400);
+}
+
+function appendLifeReviewSource(container, sourceType, sourceId) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "life-review-source";
+  button.textContent = `查看来源：${lifeReviewSourceLabel(sourceType)} · ${sourceId}`;
+  button.addEventListener("click", () => focusLifeReviewSource(sourceType, sourceId));
+  container.append(button);
+}
+
+function renderLifeReview(review) {
+  lifeReviewResults.hidden = false;
+  lifeReviewMethod.textContent = `本地规则归纳 · ${review.start_date} 至 ${review.end_date} · ${review.timezone} · 生成于 ${review.generated_at} · 未调用模型`;
+  lifeReviewFacts.replaceChildren();
+  const sourceTypesById = new Map();
+  for (const fact of review.facts) {
+    sourceTypesById.set(fact.source_id, fact.source_type);
+    const item = document.createElement("li");
+    item.className = "life-review-fact";
+    const summary = document.createElement("p");
+    summary.textContent = fact.summary;
+    item.append(summary);
+    appendLifeReviewSource(item, fact.source_type, fact.source_id);
+    if (fact.evidence_ids.length) {
+      const evidence = document.createElement("p");
+      evidence.className = "life-review-method";
+      evidence.textContent = `证据编号：${fact.evidence_ids.join("、")}`;
+      item.append(evidence);
+    }
+    lifeReviewFacts.append(item);
+  }
+  lifeReviewFactsEmpty.hidden = review.facts.length > 0;
+
+  lifeReviewSuggestions.replaceChildren();
+  for (const suggestion of review.suggestions) {
+    const item = document.createElement("li");
+    item.className = "life-review-suggestion";
+    const text = document.createElement("p");
+    text.textContent = suggestion.text;
+    item.append(text);
+    for (const sourceId of suggestion.source_ids.slice(0, 8)) {
+      const sourceType = sourceTypesById.get(sourceId);
+      if (sourceType) appendLifeReviewSource(item, sourceType, sourceId);
+    }
+    if (suggestion.source_ids.length > 8) {
+      const more = document.createElement("p");
+      more.className = "life-review-method";
+      more.textContent = `另关联 ${suggestion.source_ids.length - 8} 条事实来源，请在上方事实列表中查看。`;
+      item.append(more);
+    }
+    lifeReviewSuggestions.append(item);
+  }
+  lifeReviewSuggestionsEmpty.hidden = review.suggestions.length > 0;
+
+  lifeReviewLimitations.replaceChildren();
+  for (const limitation of review.limitations) {
+    const item = document.createElement("li");
+    item.textContent = limitation;
+    lifeReviewLimitations.append(item);
+  }
+}
+
+function setLifeReviewNotice(message, kind = "normal") {
+  lifeReviewNotice.textContent = message;
+  lifeReviewNotice.hidden = !message;
+  lifeReviewNotice.classList.toggle("is-error", kind === "error");
+}
+
+async function submitLifeReview(event) {
+  event.preventDefault();
+  lifeReviewResults.hidden = true;
+  const sources = Array.from(
+    lifeReviewForm.querySelectorAll('input[name="source"]:checked'),
+    (input) => input.value,
+  );
+  if (!sources.length) {
+    setLifeReviewNotice("至少选择一种资料来源。", "error");
+    return;
+  }
+  lifeReviewSubmit.disabled = true;
+  try {
+    const review = await memoryRequest("/v1/life-review", {
+      method: "POST",
+      body: JSON.stringify({
+        start_date: lifeReviewStart.value,
+        end_date: lifeReviewEnd.value,
+        timezone: lifeReviewTimezone.value.trim(),
+        sources,
+      }),
+    });
+    renderLifeReview(review);
+    setLifeReviewNotice("回顾已生成。报告不会保存副本；你可以更正来源后重新生成。");
+  } catch (error) {
+    setLifeReviewNotice(error.message || "无法生成生活回顾。", "error");
+  } finally {
+    lifeReviewSubmit.disabled = false;
+  }
+}
+
 async function submitIntentionEdit(intention, form, button, controls) {
   if (!pendingIntentionUpdates.has(intention.id)) {
     const dueValue = controls.due_at.value;
@@ -2368,9 +2525,21 @@ intentionForm.addEventListener("input", () => {
 intentionForm.addEventListener("change", () => {
   pendingIntention = null;
 });
+lifeReviewForm.addEventListener("submit", (event) => void submitLifeReview(event));
+lifeReviewForm.addEventListener("input", () => {
+  lifeReviewResults.hidden = true;
+  setLifeReviewNotice("");
+});
+lifeReviewForm.addEventListener("change", () => {
+  lifeReviewResults.hidden = true;
+  setLifeReviewNotice("");
+});
+lifeReviewTodayButton.addEventListener("click", () => setLifeReviewRange(1));
+lifeReviewWeekButton.addEventListener("click", () => setLifeReviewRange(7));
 worldPrecisionInput.addEventListener("change", syncWorldDatePrecision);
 
 async function boot() {
+  setLifeReviewRange(1);
   try {
     const response = await fetch("/v1/auth/session", { credentials: "same-origin" });
     if (response.status === 401) {

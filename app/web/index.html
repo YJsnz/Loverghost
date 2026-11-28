@@ -216,6 +216,44 @@
                 <button class="primary-button" type="submit">保存安排</button>
               </form>
             </details>
+            <section class="life-review" aria-labelledby="life-review-title">
+              <div class="world-heading life-review-heading">
+                <div>
+                  <h3 id="life-review-title">生活回顾</h3>
+                  <p>选择日期和记录来源。仅汇总本地资料，不读取完整聊天，也不调用模型。</p>
+                </div>
+                <div class="life-review-presets">
+                  <button class="quiet-button" id="life-review-today" type="button">今天</button>
+                  <button class="quiet-button" id="life-review-week" type="button">近 7 天</button>
+                </div>
+              </div>
+              <p class="memory-notice" id="life-review-notice" role="status" aria-live="polite" hidden></p>
+              <form class="life-review-form" id="life-review-form">
+                <label for="life-review-start">开始日期</label>
+                <input id="life-review-start" name="start_date" type="date" required>
+                <label for="life-review-end">结束日期</label>
+                <input id="life-review-end" name="end_date" type="date" required>
+                <label for="life-review-timezone">统计时区</label>
+                <input id="life-review-timezone" name="timezone" maxlength="80" required>
+                <fieldset class="life-review-sources">
+                  <legend>纳入哪些资料</legend>
+                  <label><input name="source" type="checkbox" value="world_events" checked> 日程安排</label>
+                  <label><input name="source" type="checkbox" value="intentions" checked> 待办与目标</label>
+                  <label><input name="source" type="checkbox" value="verified_activities" checked> 已核实后台活动</label>
+                </fieldset>
+                <button class="primary-button" id="life-review-submit" type="submit">生成回顾</button>
+              </form>
+              <div class="life-review-results" id="life-review-results" hidden>
+                <p class="life-review-method" id="life-review-method"></p>
+                <h4>记录事实</h4>
+                <ol class="life-review-facts" id="life-review-facts"></ol>
+                <p class="state-empty" id="life-review-facts-empty" hidden>所选范围内没有符合来源条件的记录。</p>
+                <h4>可选的核对建议</h4>
+                <ol class="life-review-suggestions" id="life-review-suggestions"></ol>
+                <p class="state-empty" id="life-review-suggestions-empty" hidden>当前记录没有触发规则提示。</p>
+                <ul class="life-review-limitations" id="life-review-limitations"></ul>
+              </div>
+            </section>
           </section>
 
           <section class="cognition-panel" id="cognition-panel" aria-labelledby="cognition-title" hidden>

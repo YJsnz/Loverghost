@@ -35,6 +35,11 @@
 ## 8. 当前本地意图与反馈接口
 `GET /v1/intentions` 读取持久意图；`POST /v1/intentions` 创建 `proposed` 意图并要求 CSRF、幂等键；`PUT /v1/intentions/{id}` 允许编辑 `origin=user` 且状态为 `proposed`/`ready`/`paused` 的待办或目标，更新标题、目标、到期时间、有效期和优先级。该接口必须带当前 revision、CSRF 和幂等键；过期 revision 返回 409，重复请求返回原结果。更改时间或内容时，同一事务内撤销该事项尚未发送的提醒及对应 pending/prepared action；暂停事项保持暂停。自主生成、执行中及终态事项拒绝编辑。`POST /v1/intentions/{id}/transition` 通过 revision 执行 start/pause/resume/complete/cancel。complete 仅记录用户明确完成确认，不声称工具执行。启用服务器总开关与个人 profile 中的类别授权后，FakeClock 可验证的 scheduler 在到期时排入 outbox；个人微信 outbox dispatcher 已接入程序，但真实主动推送仍未验收。普通聊天回复已通过原生 iLink 适配器投递，但默认关闭，仅在 `LIFEAGENT_WECHAT_ENABLED=true` 且本地完成扫码后启动。`POST /v1/feedback` 接受对现有 action 的显式 helpful/irrelevant/disturbing/stop 反馈；stop 会持久禁用该类别，并取消尚未发送的同类 outbox。其他显式反馈按类别/用户时段更新持久 Beta 统计，样本达到 10 才以不超过 0.1 的幅度调整分数，静默不产生样本；通知入队和本地投递各自复核阈值。通知策略确定性门拒绝全局关闭、未授权类别、stop 类别、静默时段、超频、过期及未知/不足预算。默认 profile 和主动微信推送均关闭。
 
+## 9. 按范围生成生活回顾
+`POST /v1/life-review` 要求管理员会话和 CSRF token。请求明确给出最多 31 天的日期范围、IANA 时区，以及 `world_events`、`intentions`、`verified_activities` 中至少一个数据源。服务只查询勾选的本地表；不读取聊天正文、不调用模型、不写报告或审计副本，响应设置 `Cache-Control: no-store`。未来日期、反向范围、无效时区/数据源及过量匹配记录被拒绝。
+
+响应把事实和规则性建议分开。每条事实包含来源类型、对象 ID 和证据编号；建议附对应生活事件或意图 ID。生活事件按记录自身的日期精度与事件时区解释；意图状态明确标为生成时的当前状态，因为数据库没有完整的历史状态快照。规则仅提示同日多项安排、过期未结安排和到期未结待办，不能据此推断心理或健康状况。手机端可点击来源跳转到可见记录；更正/删除通过已有源记录维护接口完成，之后重新生成报告。
+
 个人微信配置由 `python -m app.cli weixin-login` 在交互终端中通过二维码完成，并写入本地忽略目录的凭据文件；适配器长轮询仅接受扫码账号 owner 的私聊，使用稳定的 provider event 摘要去重，回复沿用原消息上下文。原始微信账号 ID 和上下文 token 不写入聊天表或日志。iLink 目前由腾讯 OpenClaw 插件协议实现参考，没有独立 Python SDK 保证；真实兼容性需通过本机收发验收。
 
 当记忆删除选择同时删除来源时，预览将列出来源事件、消息、关联生活事件和相关更正版本；确认在同一 SQLite 事务中删除正文、脱敏来源事件并把生活事件改为不含原文/日期/证据的墓碑。只删记忆时，来源对话与独立生活安排保留；删除抑制标记阻止从原对话重新生成该类记忆。每次确认删除另将只含对象 ID 的标记 fsync 到 `<数据库路径>.deletions.jsonl`，来源资料删除也会记录 tool_run ID；该日志可与加密备份中的快照合并，以防较旧备份恢复出已删除内容。备份仅保存在用户指定本地路径；不自动上传或排程。

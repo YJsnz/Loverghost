@@ -23,6 +23,8 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert 'id="dashboard-cost"' in page.text
     assert "个人数据由服务器提供" in page.text
     assert "待办、目标与自主跟进" in page.text
+    assert 'id="life-review-form"' in page.text
+    assert "选择日期和记录来源" in page.text
 
     manifest = client.get("/manifest.webmanifest")
     assert manifest.status_code == 200
@@ -58,4 +60,6 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert 'method: "PUT"' in script.text
     assert "我的待办 / 目标" in script.text
     assert "LoverGhost 自主跟进" in script.text
+    assert '"/v1/life-review"' in script.text
+    assert 'method: "POST"' in script.text
     assert ".intention-edit-form" in stylesheet.text

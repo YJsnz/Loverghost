@@ -6,15 +6,15 @@
 ## 当前权威结论（V4.0 目标基线，按用户最新愿景修订）
 
 - **产品目标：** 以个人微信为主要日常交流入口，在用户控制的服务器上运行；中文对话要自然连贯，记忆用户明确分享的生活与计划，基于真实活动形成话题，在授权范围内协助日程、目标、复盘与学习。手机 PWA 是状态和权限控制台，不替代微信聊天。完整愿景与分期验收见 `docs/11_V4_持续认知与自主发展目标.md`。
-- **本地验证：** 最新全量回归 **187 passed in 47.68s**；待办/目标编辑、本地意图、OpenAPI 与 Web 定向回归 **17 passed in 7.60s**；人格/聊天定向回归 **16 passed in 2.42s**；个人日/月预算上一轮定向回归 **49 passed in 12.86s**。测试子进程清除了继承的 `LIFEAGENT_*` / `DEEPSEEK_*` 环境变量以验证 Mock 默认值，未改动用户环境。Python `compileall`、JS/Service Worker 语法检查、验收 JSON 与 OpenAPI YAML 解析、`git diff --check` 均通过；契约测试验证 FastAPI 路由集合。所有测试使用 Mock/临时数据库，未触发 DeepSeek、外网研究、微信外发、用户数据库迁移或部署。
+- **本地验证：** 最新全量回归 **191 passed in 56.54s**；生活回顾/世界事件/OpenAPI/Web 定向回归 **14 passed in 6.99s**；待办/目标编辑回归 **17 passed in 7.60s**、人格/聊天回归 **16 passed in 2.42s**、个人日/月预算上一轮回归 **49 passed in 12.86s**。测试子进程清除了继承的 `LIFEAGENT_*` / `DEEPSEEK_*` 环境变量以验证 Mock 默认值，未改动用户环境。Python `compileall`、JS/Service Worker 语法检查、验收 JSON 与 OpenAPI YAML 解析、`git diff --check` 均通过；契约测试验证 FastAPI 路由集合。所有测试使用 Mock/临时数据库，未触发 DeepSeek、外网研究、微信外发、用户数据库迁移或部署。
 - **P0 运行、微信与手机入口：** Python 3.12.16、锁依赖、SQLite/WAL、个人微信原生 iLink owner 私聊回复和重启恢复曾在本机验证；响应式 PWA 静态壳和真实管理指标已实现。Linux 服务器、HTTPS、当前账号再验收、真实手机安装及 2 GiB/72h 长测仍未完成。
 - **P1 人格、记忆与生活模型：** 有稳定风格提示、近期会话窗口、来源化长期记忆、更正/删除、自我状态、日程/生活事件和意图。人格参数现已映射为有限的对话表达指导，短回合/不强制追问/严肃场景/用户纠正规则均进入 provider system prompt；俏皮温暖和真实自然度仍需真人评测，生活事件覆盖和自然语义理解未达到产品验收。
 - **P2 持续自主认知：** 有持久思绪/动机、有限词项关联、意图调度、研究流程、显式反馈策略和认知页面。手机自主偏好已覆盖总开关、服务器 allowlist 类别、主动频率、个人日/月模型预算和微信授权；有 session/CSRF/revision、能力指纹、审计、硬上限和待发撤销。模型预算预留同时约束聊天和后台研究；本地验证，不代表真实账单对账。持续自发思考、复杂行为竞争与长期自然度仍未完成。
 - **P3 数字生活与主动交流：** 有人工确认 URL 的只读研究、摘要证据、候选分享和微信 outbox dispatcher；真实自主学习质量、自然主动话题和主动微信送达未验收。发送默认关闭。
-- **P4 生活管理与发展：** 手机端已有日程新增、状态维护和保留历史版本的改期；用户自建的待确认、待执行、暂停事项可改名称、描述、时间和优先级，含 revision/幂等、权限限制和旧提醒撤销。课程和受限 DSL 技能为原型。自由目标层级、日/周生活回顾、依据可查的生活建议、经独立测试证明的技能成长尚未实现。
+- **P4 生活管理与发展：** 手机端已有日程新增、状态维护和保留历史版本的改期；用户自建的待确认、待执行、暂停事项可改名称、描述、时间和优先级，含 revision/幂等、权限限制和旧提醒撤销。按日期/时区/来源生成的规则型生活回顾已有本地首版。周期趋势、个性化分析建议、自由目标层级、经独立测试证明的技能成长仍未实现。
 - **模型与基础设施：** Mock 默认、DeepSeek 可选并有预算/密钥门；真实 API 与账单未验收。SQLite 加密备份、恢复隔离和删除重放有本地测试；生产密钥、Linux 部署及长期运行仍是外部验收项。
 - **整体判断：** 目前是具备通道、记忆、自主认知和管理控制基础的本地原型，不是已完成的数字伙伴。未来工作按“自然对话与生活记忆 → 可控持续认知 → 有真实经历的学习/主动交流 → 周期回顾与成长 → 服务器及手机实机验收”推进，不用模拟活动冒充真实能力。
-- **目标路线本次修订：** `docs/11_V4_持续认知与自主发展目标.md` 已补入用户关心的六类体验验收目标（自然微信交流、生活记忆、持续学习、主动交流、生活管理、手机管理台），并将手机截图作为信息架构参考而非运行数据。首版沿用 PWA；后续行动顺序为自然对话与人格、手机生活管理、持续认知与行为竞争、有经历的自主学习、自然主动交流、服务器及手机实机验收。该修订只更新目标，没有改变代码或外部服务状态。
+- **目标路线本次修订：** `docs/11_V4_持续认知与自主发展目标.md` 将主动性验收明确为“调度维护状态、证据触发候选、用户策略决定行动”，心跳本身不得直接发送；同时区分工程 M0–M6 门与用户能力 P0–P5 目标。手机截图只作为信息架构参考，首版沿用 PWA。后续顺序为窄屏生活管理/自然对话评估、统一认知行为竞争、可复核的授权学习、主动交流和服务器/手机实机验收。
 
 ## DeepSeek 接入实施计划（2026-11-28）
 
@@ -95,10 +95,10 @@
 | R20 | T15（本地部分） | DNS 混合私有地址与 metadata 重定向拒绝已覆盖；真实公网连接、日程/GitHub/搜索 provider 均为 `BLOCKED_EXTERNAL` |
 | R21 | T16、`tests/unit/test_backup.py`、`tests/unit/test_cli_backup.py` | AES-GCM 备份、隔离恢复、较新删除日志重放、session 清除、pending 取消、sending unknown、错误口令/篡改拒绝均通过；异机/生产恢复为外部环境待验 |
 | R24 | `tests/unit/test_admin_api.py`、`tests/unit/test_web.py`、`tests/unit/test_openapi.py` | 手机默认管理页、PWA manifest/静态壳、真实服务指标和敏感字段保护有本地验证；真实手机安装、HTTPS 与服务器连接未验收 |
-| R25 | T04/T20/T23/T24、`tests/unit/test_world.py`、`tests/unit/test_autonomy.py` | 生活事件新增、状态、带历史版本的改期；用户自建意图的名称/描述/到期时间/优先级编辑和旧提醒撤销均由来源/时区/revision/幂等测试覆盖；分层目标、日/周生活回顾和分析建议尚未实现 |
+| R25 | T04/T20/T23/T24、`tests/unit/test_world.py`、`tests/unit/test_autonomy.py` | 生活事件新增、状态、带历史版本的改期；用户自建意图的名称/描述/到期时间/优先级编辑和旧提醒撤销均由来源/时区/revision/幂等测试覆盖；分层目标与个性化生活分析仍未实现；日期回顾首版由 R27 覆盖 |
 | R26 | `tests/unit/test_autonomy_preferences.py`、`tests/unit/test_research.py`、`tests/unit/test_openapi.py` | 手机 profile 的开关/类别/日频率/间隔/微信授权、服务器硬上限、能力变化失效、旧页面拒绝保存、调度/研究 revision 复核、CSRF/审计和 pending 撤销已本地覆盖；个人静默时间仍未开放，主动微信实发未验收 |
 | R28 / T21 | `tests/unit/test_autonomy_preferences.py`、`tests/unit/test_budget.py`、`tests/unit/test_chat_worker.py`、`tests/unit/test_research.py`、`tests/unit/test_admin_api.py` | 个人日/月费用上限不能超过服务器 cap；聊天与后台研究根据 profile revision 预留模型预算，旧 revision 不得建立新预留；管理总览显示有效上限。Mock/合成 provider 测试覆盖，不代表真实价格或账单对账 |
-| R27 | 无 | 用户选择时间与来源的生活解析/建议界面和评估尚未实现；不能把通用研究摘要当生活回顾 |
+| R27 | T25、`tests/unit/test_life_review.py`、`tests/unit/test_openapi.py`、`tests/unit/test_web.py` | 用户可选择日期/时区和日程、意图、已核实活动；事实携带来源/证据、规则提示有依据，明确不读聊天正文/不调用模型/不持久化报告。仅为规则型首版，不具备个性化深度生活分析 |
 | R22、R23 | 无 | P2，当前不纳入交付；另立范围与验收 |
 
 ## 行动计划与阶段门
@@ -353,3 +353,11 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - **一致性与撤销：** `PUT /v1/intentions/{id}` 要求管理员会话、CSRF、当前 revision 和幂等键。旧 revision、重复键异参、自主生成、执行中及终态事项被拒绝。保存和审计在 SQLite 事务内完成；执行中的事项保持暂停，待执行事项按新到期时间更新调度点，同步取消旧版本 pending outbox 和 pending/prepared actions。没有数据库 schema 变化。
 - **验证：** `tests/unit/test_autonomy.py tests/unit/test_openapi.py tests/unit/test_web.py` → **17 passed in 7.60s**；全量回归 → **187 passed in 47.68s**。已验证未登录/CSRF、幂等重放/键冲突、revision 冲突、时区归一、ready 重排、paused 编辑、旧提醒撤销、自主/运行事项拒绝和审计记录；T24 已加入验收目录。JS/Service Worker 语法、Python compileall、OpenAPI YAML、验收 JSON 和 `git diff --check` 通过。
 - **限制：** 自动化验证未覆盖真实手机触控与窄屏视觉；事项仍复用 intention 状态机，没有分层项目/子任务，也没有日/周复盘、生活分析建议或自由编辑自主事项。没有真实模型调用、外发、数据库迁移或部署。
+
+## 按范围生成来源化生活回顾（2026-11-29）
+
+- **需求与实现：** R27 / T25。手机生活状态页新增“生活回顾”，可选择今天/近 7 天快捷范围或手动日期范围、设备 IANA 时区，以及日程、待办/目标、已核实后台活动来源。API 对范围限制为过去日期内最多 31 天；不允许空来源、无效时区、未来日期或过量结果。
+- **证据与建议：** 报告分开列事实与规则提示；事实带源表/对象 ID，后台活动还需成功状态、非空结果引用及 evidence IDs。规则只提示同日多项安排、已过期但未结束的安排、截止日期内仍未结束的待办，并附相关记录 ID。事件月精度不伪装成具体日期；待办状态标为报告生成时的当前状态。
+- **隐私边界：** 只查询用户勾选的 SQLite 表，不读聊天正文、不调用模型、不写报告或审计副本，API 响应 no-store。手机端可尝试跳转到当前可见源卡片；修改/删除来源通过已有生活事件、待办和目标接口完成后重新生成。报告本身是一次性页面结果。
+- **验证：** `.venv\Scripts\python.exe -c "import os, pytest; [os.environ.pop(k, None) for k in list(os.environ) if k.startswith(('LIFEAGENT_', 'DEEPSEEK_'))]; raise SystemExit(pytest.main(['-q', '--tb=short', 'tests/unit/test_life_review.py', 'tests/unit/test_world.py', 'tests/unit/test_openapi.py', 'tests/unit/test_web.py']))"` → **14 passed in 6.99s**；同样清理测试子进程中的配置覆盖后执行全量 `pytest -q` → **191 passed in 56.54s**，无跳过。`node --check app\web\static\app.js`、Service Worker 语法检查、Python compileall、OpenAPI YAML/验收 JSON 解析及 `git diff --check` 均通过。
+- **限制：** 这是可审计的规则型回顾原型，不是对话模型生成的深度个性化分析；数据库缺少历史状态快照，不能复原任务过去每天的状态。未覆盖真实手机触控、回顾长期准确性或用户体验；无数据库迁移、真实模型调用、外发或部署。

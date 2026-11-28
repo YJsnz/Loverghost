@@ -1,0 +1,287 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+
+from fastapi.testclient import TestClient
+
+from app.auth.admin import initialize_admin
+from app.chat.store import enqueue_message
+from app.clock import FakeClock
+from app.life_review import build_life_review
+from app.life_review_schemas import LifeReviewRequest
+from app.main import create_app
+from app.memory.store import utc_text
+from app.storage.db import migrate, open_database
+from app.world import create_world_event
+
+
+PASSWORD = "合成测试密码-生活回顾abc"
+NOW = datetime(2026, 5, 1, 12, tzinfo=timezone.utc)
+
+
+def _database(path) -> None:
+    connection = open_database(path)
+    try:
+        migrate(connection)
+        initialize_admin(connection, PASSWORD)
+    finally:
+        connection.close()
+
+
+def _create_event(
+    connection,
+    *,
+    title: str,
+    start_at: str | None,
+    precision: str = "date",
+    key: str,
+    end_at: str | None = None,
+    source_event_id: str | None = None,
+    timezone_name: str = "Asia/Shanghai",
+) -> dict:
+    return create_world_event(
+        connection,
+        title=title,
+        start_at=start_at,
+        end_at=end_at,
+        time_precision=precision,
+        timezone_name=timezone_name,
+        source_event_id=source_event_id,
+        idempotency_key=key,
+        now=NOW,
+    )
+
+
+def _create_intention(connection, *, key: str, due_at: str | None, created_at=NOW) -> dict:
+    from app.autonomy.intentions import create_intention
+
+    return create_intention(
+        connection,
+        title="复习考试",
+        goal="完成两章复习并复查错题",
+        scope={"kind": "local_reminder"},
+        due_at=due_at,
+        expires_at=None,
+        priority=3,
+        idempotency_key=key,
+        now=created_at,
+    )
+
+
+def _request(*, sources=("world_events", "intentions", "verified_activities"), **overrides):
+    return LifeReviewRequest.model_validate(
+        {
+            "start_date": "2026-04-27",
+            "end_date": "2026-05-01",
+            "timezone": "Asia/Shanghai",
+            "sources": list(sources),
+            **overrides,
+        }
+    )
+
+
+def test_life_review_uses_selected_evidenced_records_and_rule_based_suggestions(tmp_path) -> None:
+    database = tmp_path / "life-review.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        private_message = enqueue_message(
+            connection,
+            conversation_id="primary",
+            text="这段私人聊天不应进入回顾报告",
+            idempotency_key="life-review-private-chat",
+            now=NOW - timedelta(days=1),
+        )
+        exam = _create_event(
+            connection,
+            title="期末考试",
+            start_at="2026-04-30",
+            key="life-review-exam",
+            source_event_id=private_message.event_id,
+        )
+        _create_event(
+            connection,
+            title="学习小组",
+            start_at="2026-04-30",
+            key="life-review-study-group",
+        )
+        _create_event(
+            connection,
+            title="跨月课程",
+            start_at="2026-04",
+            precision="month",
+            key="life-review-month",
+        )
+        month_id = connection.execute(
+            "SELECT id FROM world_events WHERE title='跨月课程'"
+        ).fetchone()[0]
+        _create_event(
+            connection,
+            title="三月旧安排",
+            start_at="2026-03-20",
+            key="life-review-outside",
+        )
+        _create_event(
+            connection,
+            title="日期未定的想法",
+            start_at=None,
+            precision="unknown",
+            key="life-review-unknown",
+        )
+        intention = _create_intention(
+            connection,
+            key="life-review-intention",
+            due_at="2026-04-30T09:00:00+08:00",
+        )
+        _create_intention(
+            connection,
+            key="life-review-intention-outside",
+            due_at="2026-05-10T09:00:00+08:00",
+            created_at=NOW - timedelta(days=40),
+        )
+        connection.execute(
+            "INSERT INTO tool_runs(id,tool_name,tool_version,args_hash,status,result_ref,evidence_json,started_at,finished_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                "review-tool-success",
+                "public.read",
+                "1",
+                "synthetic-hash",
+                "succeeded",
+                "private-result-reference",
+                json.dumps({"evidence_ids": ["evidence-article-7"]}),
+                utc_text(NOW - timedelta(days=1)),
+                utc_text(NOW - timedelta(days=1)),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO tool_runs(id,tool_name,tool_version,args_hash,status,result_ref,evidence_json,started_at,finished_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                "review-tool-no-evidence",
+                "public.read",
+                "1",
+                "synthetic-hash-2",
+                "succeeded",
+                "private-result-reference-2",
+                "[]",
+                utc_text(NOW - timedelta(days=1)),
+                utc_text(NOW - timedelta(days=1)),
+            ),
+        )
+        before_audit = connection.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
+
+        report = build_life_review(connection, request=_request(), now=NOW)
+        assert report["method"] == "deterministic_rules"
+        assert {item["source_id"] for item in report["facts"]} == {
+            exam["id"],
+            connection.execute(
+                "SELECT id FROM world_events WHERE title='学习小组'"
+            ).fetchone()[0],
+            month_id,
+            intention["id"],
+            "review-tool-success",
+        }
+        month_fact = next(item for item in report["facts"] if item["source_id"] == month_id)
+        assert "跨月课程" in month_fact["summary"]
+        assert "（仅精确到月份）" in month_fact["summary"]
+        exam_fact = next(item for item in report["facts"] if item["source_id"] == exam["id"])
+        assert exam_fact["evidence_ids"] == [private_message.event_id]
+        assert "这段私人聊天不应进入回顾报告" not in json.dumps(report, ensure_ascii=False)
+        assert "private-result-reference" not in json.dumps(report, ensure_ascii=False)
+        assert {item["kind"] for item in report["suggestions"]} == {
+            "schedule_check",
+            "intention_follow_up",
+        }
+        assert connection.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == before_audit
+        assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
+
+        schedules_only = build_life_review(
+            connection,
+            request=_request(sources=("world_events",)),
+            now=NOW,
+        )
+        assert all(item["category"] == "schedule" for item in schedules_only["facts"])
+        assert intention["id"] not in [item["source_id"] for item in schedules_only["facts"]]
+    finally:
+        connection.close()
+
+
+def test_life_review_observes_selected_timezone_and_excludes_unverified_tool_runs(tmp_path) -> None:
+    database = tmp_path / "life-review-timezone.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        connection.execute(
+            "INSERT INTO tool_runs(id,tool_name,tool_version,args_hash,status,result_ref,evidence_json,started_at,finished_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                "boundary-activity",
+                "local.study",
+                "1",
+                "hash",
+                "succeeded",
+                "private-result",
+                '["proof-1"]',
+                "2026-05-01T00:30:00+00:00",
+                "2026-05-01T00:30:00+00:00",
+            ),
+        )
+        report = build_life_review(
+            connection,
+            request=_request(
+                sources=("verified_activities",),
+                start_date="2026-04-30",
+                end_date="2026-04-30",
+            ),
+            now=NOW,
+        )
+        assert report["facts"] == []  # 00:30 UTC is May 1 in Asia/Shanghai.
+    finally:
+        connection.close()
+
+
+def test_life_review_api_requires_session_csrf_and_rejects_future_period(tmp_path) -> None:
+    database = tmp_path / "life-review-api.db"
+    _database(database)
+    with TestClient(create_app(db_path=database, clock=FakeClock(NOW))) as client:
+        body = {
+            "start_date": "2026-05-01",
+            "end_date": "2026-05-01",
+            "timezone": "Asia/Shanghai",
+            "sources": ["world_events"],
+        }
+        assert client.post("/v1/life-review", json=body).status_code == 401
+        login = client.post("/v1/auth/login", json={"password": PASSWORD})
+        assert login.status_code == 200
+        csrf = login.json()["csrf_token"]
+        assert client.post(
+            "/v1/life-review", json=body, headers={"X-CSRF-Token": "invalid"}
+        ).status_code == 403
+        response = client.post(
+            "/v1/life-review", json=body, headers={"X-CSRF-Token": csrf}
+        )
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json()["facts"] == []
+        future = client.post(
+            "/v1/life-review",
+            json={**body, "start_date": "2026-05-02", "end_date": "2026-05-02"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert future.status_code == 400
+
+
+def test_life_review_rejects_invalid_range_sources_and_timezone() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        _request(start_date="2026-05-01", end_date="2026-04-30")
+    with pytest.raises(ValidationError):
+        _request(start_date="2026-03-01", end_date="2026-05-01")
+    with pytest.raises(ValidationError):
+        _request(sources=())
+    with pytest.raises(ValidationError):
+        _request(timezone="Mars/NoSuchPlace")

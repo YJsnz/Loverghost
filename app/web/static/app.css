@@ -212,6 +212,27 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 .world-event-history-version > p:first-child { margin: 0; color: var(--ink); font-size: 11px; line-height: 1.6; }
 .world-event-history-older { margin-top: 5px; border: 0; padding: 4px 0; background: transparent; color: var(--pine); cursor: pointer; font-size: 10px; text-decoration: underline; text-underline-offset: 2px; }
 .world-event-history-older:disabled { opacity: .55; cursor: wait; }
+.life-review { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 4px; }
+.life-review-heading { align-items: center; }
+.life-review-presets { display: flex; flex: 0 0 auto; gap: 7px; }
+.life-review-presets .quiet-button { min-height: 32px; padding: 6px 9px; font-size: 10px; }
+.life-review-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 11px; margin: 14px 0; }
+.life-review-form > label { align-self: end; color: var(--ink); font-size: 10px; }
+.life-review-form > input { width: 100%; min-width: 0; min-height: 38px; border: 1px solid var(--line); border-radius: 3px; padding: 7px 9px; background: var(--surface); color: var(--ink); font: inherit; font-size: 12px; }
+.life-review-sources { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 9px 15px; min-width: 0; margin: 3px 0; border: 1px solid var(--line); border-radius: 3px; padding: 9px 11px; }
+.life-review-sources legend { padding: 0 4px; color: var(--muted); font-size: 10px; }
+.life-review-sources label { display: flex; align-items: center; gap: 5px; color: var(--ink); font-size: 10px; }
+.life-review-sources input { margin: 0; accent-color: var(--pine); }
+.life-review-form .primary-button { grid-column: 1 / -1; justify-self: start; min-height: 37px; }
+.life-review-results { margin: 16px 0 10px; border-top: 1px solid var(--line); padding-top: 12px; }
+.life-review-results h4 { margin: 17px 0 7px; color: var(--ink); font: 500 14px/1.5 var(--display); }
+.life-review-method { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
+.life-review-facts, .life-review-suggestions { display: grid; gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
+.life-review-fact, .life-review-suggestion { border: 1px solid var(--line); border-radius: 3px; padding: 10px 11px; background: var(--surface); }
+.life-review-fact p, .life-review-suggestion p { margin: 0; color: var(--ink); font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
+.life-review-source { margin-top: 6px; border: 0; padding: 0; background: transparent; color: var(--pine); cursor: pointer; font: 9px/1.6 var(--utility); text-align: left; overflow-wrap: anywhere; }
+.life-review-limitations { display: grid; gap: 4px; margin: 14px 0 0; padding-left: 17px; color: var(--muted); font-size: 9px; line-height: 1.6; }
+.life-review-source-focus { outline: 2px solid var(--ochre); outline-offset: 3px; }
 .state-add { margin-top: 16px; }
 .state-add form { grid-template-columns: 1fr; }
 .state-form-hint { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
@@ -391,6 +412,9 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
   .memory-card { padding: 12px; }
   .memory-inline-form { flex-direction: column; }
   .state-grid { grid-template-columns: 1fr; }
+  .life-review-heading { align-items: flex-start; flex-direction: column; }
+  .life-review-form { grid-template-columns: 1fr; }
+  .life-review-sources, .life-review-form .primary-button { grid-column: auto; }
   .cognition-grid { grid-template-columns: 1fr; }
   .cognition-card-wide { grid-column: auto; }
   .state-card { padding: 13px 12px; }
