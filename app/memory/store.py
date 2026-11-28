@@ -322,6 +322,11 @@ def retrieve_active_context(
             "predicate": item["predicate"],
             "object": item["object"],
             "source_event_id": item["source_event_id"],
+            "type": item["type"],
+            "explicit": item["explicit"],
+            "confidence": item["confidence"],
+            "valid_from": item["valid_from"],
+            "valid_to": item["valid_to"],
         }
         encoded = _json_object(context_item)
         if used + len(encoded) > max_characters:
