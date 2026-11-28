@@ -28,6 +28,7 @@ class LifeRecordCreateRequest(StrictModel):
     timezone: str = Field(min_length=1, max_length=80)
     title: str = Field(default="", max_length=120)
     content: str = Field(min_length=1, max_length=2000)
+    conversation_use_enabled: bool = False
 
     @field_validator("entry_date")
     @classmethod
@@ -55,6 +56,7 @@ class LifeRecordCreateRequest(StrictModel):
 
 class LifeRecordUpdateRequest(LifeRecordCreateRequest):
     revision: int = Field(ge=1)
+    conversation_use_enabled: bool | None = None
 
 
 class LifeRecordRecord(StrictModel):
@@ -63,6 +65,7 @@ class LifeRecordRecord(StrictModel):
     timezone: str
     title: str
     content: str
+    conversation_use_enabled: bool
     revision: int = Field(ge=1)
     created_at: str
     updated_at: str

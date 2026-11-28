@@ -104,6 +104,7 @@ def register_life_record_routes(app: FastAPI, db_path: str | Path, clock: Clock)
                 timezone_name=payload.timezone,
                 title=payload.title,
                 content=payload.content,
+                conversation_use_enabled=payload.conversation_use_enabled,
                 idempotency_key=idempotency_key,
                 now=clock.now(),
             )
@@ -147,6 +148,7 @@ def register_life_record_routes(app: FastAPI, db_path: str | Path, clock: Clock)
                 content=payload.content,
                 idempotency_key=idempotency_key,
                 now=clock.now(),
+                conversation_use_enabled=payload.conversation_use_enabled,
             )
         except LifeRecordNotFound:
             return error_response(404, "not_found", "未找到日常记录")

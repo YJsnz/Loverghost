@@ -14,7 +14,7 @@ def test_migration_is_repeatable_and_enables_wal(tmp_path) -> None:
         assert migrate(connection) is False
         assert connection.execute(
             "SELECT MAX(version) AS version FROM schema_migrations"
-        ).fetchone()["version"] == 16
+        ).fetchone()["version"] == 17
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='auth_sessions'"
         ).fetchone() is not None
@@ -95,7 +95,7 @@ def test_migration_upgrades_existing_schema_version(tmp_path) -> None:
         assert migrate(connection) is True
         assert connection.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 16
+        ).fetchone()[0] == 17
     finally:
         connection.close()
 
@@ -110,11 +110,31 @@ def test_migration_upgrades_version_8_runtime_controls(tmp_path) -> None:
         assert migrate(connection) is True
         assert connection.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 16
+        ).fetchone()[0] == 17
         assert connection.execute(
             "SELECT restore_quarantined,restore_source FROM runtime_controls WHERE id=1"
         ).fetchone()[:] == (0, None)
         assert migrate(connection) is False
+    finally:
+        connection.close()
+
+
+def test_life_record_chat_consent_migration_defaults_existing_records_to_denied(tmp_path) -> None:
+    connection = open_database(tmp_path / "life-record-consent-migration.db")
+    try:
+        migrate(connection, target_version=16)
+        connection.execute(
+            "INSERT INTO life_records(id,entry_date,timezone,title,content,revision,created_at,updated_at) "
+            "VALUES ('legacy-record','2026-11-29','Asia/Hong_Kong','旧记录','合成正文',1,?,?)",
+            ("2026-11-29T00:00:00+00:00", "2026-11-29T00:00:00+00:00"),
+        )
+        assert migrate(connection) is True
+        assert connection.execute(
+            "SELECT conversation_use_enabled FROM life_records WHERE id='legacy-record'"
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT MAX(version) FROM schema_migrations"
+        ).fetchone()[0] == 17
     finally:
         connection.close()
 

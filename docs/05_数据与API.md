@@ -8,7 +8,7 @@
 |---|---|
 | events/messages | 原始入站、聊天、去重、处理租约 |
 | memories/memory_fts/dependencies | 记忆及来源、检索、派生追踪 |
-| state_snapshots/world_events/life_status_history/life_records | 认知状态、生活事件、状态变化与用户日常记录；状态历史从 schema v15 安装观察点开始，旧状态不回填伪历史；日常记录 schema v16 开始写入 |
+| state_snapshots/world_events/life_status_history/life_records | 认知状态、生活事件、状态变化与用户日常记录；状态历史从 schema v15 安装观察点开始，旧状态不回填伪历史；日常记录 schema v16 开始写入，schema v17 增加默认关闭的聊天用途授权 |
 | intentions/actions/outbox | 持久意图、策略依据、出站发送状态 |
 | public_sources/tool_runs/growth_requests | 只读公开资料摘录、真实结果证据、读取幂等与中断状态 |
 | learning_task_attempts/growth_mutation_requests | 有证据的学习尝试、成长写请求幂等 |
@@ -58,7 +58,7 @@
 
 ## 11. 用户日常记录（R34 本地流程已实现）
 
-schema v16 新增 `life_records`（日期、记录时区、可选标题、正文和 revision）与 `life_record_requests`（幂等键摘要、请求摘要和记录 ID，不复制正文）。接口为 `GET/POST /v1/life-records`、`GET/PUT/DELETE /v1/life-records/{record_id}`；写入要求管理员 session、CSRF、`Idempotency-Key`，更新和删除校验 revision。`GET` 使用 no-store；审计只记操作和对象 ID。
+schema v16 新增 `life_records`（日期、记录时区、可选标题、正文和 revision）与 `life_record_requests`（幂等键摘要、请求摘要和记录 ID，不复制正文）；schema v17 增加 `conversation_use_enabled`，既有记录迁移后默认关闭。接口为 `GET/POST /v1/life-records`、`GET/PUT/DELETE /v1/life-records/{record_id}`；写入要求管理员 session、CSRF、`Idempotency-Key`，更新和删除校验 revision。`GET` 使用 no-store；审计只记操作和对象 ID。用途授权此阶段仅为后端字段，尚未接入手机界面或聊天上下文。
 
 手机 PWA 提供日期、时区、可选标题和正文的新增、查看、更正及删除；表单默认填入设备本地日期和 IANA 时区。记录正文不会被聊天或模型读取。只有用户每次明确勾选“我的日常记录”来源时，选定日期范围内的记录才作为事实出现在本次回顾响应；回顾结果不另存，也不形成自动记忆。点击来源可返回并更正/删除原记录；更改来源后必须重新生成回顾。
 

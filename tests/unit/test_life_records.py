@@ -60,6 +60,7 @@ def test_life_record_api_requires_session_csrf_and_is_idempotent(tmp_path) -> No
         record = first.json()
         assert replay.json()["id"] == record["id"]
         assert record["content"] == body["content"]
+        assert record["conversation_use_enabled"] is False
         assert record["revision"] == 1
 
         conflicting_replay = client.post(
@@ -110,6 +111,7 @@ def test_life_record_update_revision_audit_and_delete_are_private(tmp_path) -> N
         assert updated.status_code == 200
         assert updated.json()["revision"] == 2
         assert updated.json()["content"] == "更正后的私人记录正文"
+        assert updated.json()["conversation_use_enabled"] is False
         assert client.put(
             f"/v1/life-records/{record_id}",
             json=update_body,
@@ -194,4 +196,42 @@ def test_life_record_validation_and_date_filter_limits(tmp_path) -> None:
         assert invalid_timezone.status_code == 400
         partial_range = client.get("/v1/life-records?start_date=2026-11-29")
         assert partial_range.status_code == 400
+
+
+def test_life_record_conversation_use_is_explicit_versioned_and_idempotent(tmp_path) -> None:
+    database = tmp_path / "life-record-consent.db"
+    _database(database)
+    with TestClient(create_app(db_path=database, clock=FakeClock(NOW))) as client:
+        csrf = client.post("/v1/auth/login", json={"password": PASSWORD}).json()["csrf_token"]
+        record = client.post(
+            "/v1/life-records",
+            json=_payload(conversation_use_enabled=True),
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "consent-create"},
+        )
+        assert record.status_code == 201
+        assert record.json()["conversation_use_enabled"] is True
+
+        opt_out_body = {
+            **_payload(content="授权已撤销"),
+            "revision": record.json()["revision"],
+            "conversation_use_enabled": False,
+        }
+        headers = {"X-CSRF-Token": csrf, "Idempotency-Key": "consent-revoke"}
+        revoked = client.put(
+            f"/v1/life-records/{record.json()['id']}", json=opt_out_body, headers=headers
+        )
+        assert revoked.status_code == 200
+        assert revoked.json()["conversation_use_enabled"] is False
+        assert revoked.json()["revision"] == 2
+        assert client.put(
+            f"/v1/life-records/{record.json()['id']}", json=opt_out_body, headers=headers
+        ).json() == revoked.json()
+
+        legacy_client_update = client.put(
+            f"/v1/life-records/{record.json()['id']}",
+            json={**_payload(content="旧客户端更正"), "revision": 2},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "consent-legacy-update"},
+        )
+        assert legacy_client_update.status_code == 200
+        assert legacy_client_update.json()["conversation_use_enabled"] is False
 

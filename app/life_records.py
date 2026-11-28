@@ -37,6 +37,7 @@ def _public(row: sqlite3.Row) -> dict[str, Any]:
         "timezone": row["timezone"],
         "title": row["title"],
         "content": row["content"],
+        "conversation_use_enabled": bool(row["conversation_use_enabled"]),
         "revision": row["revision"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -161,9 +162,12 @@ def create_life_record(
     timezone_name: str,
     title: str,
     content: str,
+    conversation_use_enabled: bool = False,
     idempotency_key: str,
     now: datetime,
 ) -> dict[str, Any]:
+    if type(conversation_use_enabled) is not bool:
+        raise ValueError("conversation_use_enabled must be a boolean")
     entry_date, timezone_name, title, content = _validate_entry(
         entry_date=entry_date, timezone_name=timezone_name, title=title, content=content
     )
@@ -175,6 +179,7 @@ def create_life_record(
         "timezone": timezone_name,
         "title": title,
         "content": content,
+        "conversation_use_enabled": conversation_use_enabled,
     })
     now_text = utc_text(now)
     connection.execute("BEGIN IMMEDIATE")
@@ -190,9 +195,18 @@ def create_life_record(
             return replay
         record_id = str(uuid4())
         connection.execute(
-            "INSERT INTO life_records(id,entry_date,timezone,title,content,revision,created_at,updated_at) "
-            "VALUES (?,?,?,?,?,1,?,?)",
-            (record_id, entry_date, timezone_name, title, content, now_text, now_text),
+            "INSERT INTO life_records(id,entry_date,timezone,title,content,conversation_use_enabled,"
+            "revision,created_at,updated_at) VALUES (?,?,?,?,?,?,1,?,?)",
+            (
+                record_id,
+                entry_date,
+                timezone_name,
+                title,
+                content,
+                int(conversation_use_enabled),
+                now_text,
+                now_text,
+            ),
         )
         _record_request(
             connection,
@@ -227,12 +241,15 @@ def update_life_record(
     content: str,
     idempotency_key: str,
     now: datetime,
+    conversation_use_enabled: bool | None = None,
 ) -> dict[str, Any]:
     if revision < 1 or now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("invalid revision or clock")
     entry_date, timezone_name, title, content = _validate_entry(
         entry_date=entry_date, timezone_name=timezone_name, title=title, content=content
     )
+    if conversation_use_enabled is not None and type(conversation_use_enabled) is not bool:
+        raise ValueError("conversation_use_enabled must be a boolean")
     key_hash = _key_hash(idempotency_key)
     request_hash = _request_hash({
         "id": record_id,
@@ -241,6 +258,7 @@ def update_life_record(
         "timezone": timezone_name,
         "title": title,
         "content": content,
+        "conversation_use_enabled": conversation_use_enabled,
     })
     now_text = utc_text(now)
     connection.execute("BEGIN IMMEDIATE")
@@ -256,16 +274,28 @@ def update_life_record(
             connection.commit()
             return replay
         row = connection.execute(
-            "SELECT revision FROM life_records WHERE id=?", (record_id,)
+            "SELECT revision,conversation_use_enabled FROM life_records WHERE id=?",
+            (record_id,),
         ).fetchone()
         if row is None:
             raise LifeRecordNotFound(record_id)
         if row["revision"] != revision:
             raise LifeRecordConflict("life record revision changed")
         connection.execute(
-            "UPDATE life_records SET entry_date=?,timezone=?,title=?,content=?,revision=revision+1,updated_at=? "
-            "WHERE id=? AND revision=?",
-            (entry_date, timezone_name, title, content, now_text, record_id, revision),
+            "UPDATE life_records SET entry_date=?,timezone=?,title=?,content=?,conversation_use_enabled=?,"
+            "revision=revision+1,updated_at=? WHERE id=? AND revision=?",
+            (
+                entry_date,
+                timezone_name,
+                title,
+                content,
+                int(row["conversation_use_enabled"])
+                if conversation_use_enabled is None
+                else int(conversation_use_enabled),
+                now_text,
+                record_id,
+                revision,
+            ),
         )
         _record_request(
             connection,

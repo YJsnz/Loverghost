@@ -6,7 +6,7 @@
 ## 当前权威结论（V4.0 目标基线，按用户最新愿景修订）
 
 - **产品目标：** 以个人微信为主要日常交流入口，在用户控制的服务器上运行；中文对话要自然连贯，记忆用户明确分享的生活与计划，基于真实活动形成话题，在授权范围内协助日程、目标、复盘与学习。手机 PWA 是状态和权限控制台，不替代微信聊天。完整愿景与分期验收见 `docs/11_V4_持续认知与自主发展目标.md`。
-- **本地验证：** R35 对话场景回归后的最新完整 pytest **223 passed in 68.15s**；R35/聊天 worker 定向回归 **16 passed in 2.42s**；R34 补充更新/删除 CSRF 拒绝断言后的相关模块 **28 passed in 11.89s**。更早的状态历史/回顾/迁移/删除/备份/导出相关定向回归 **56 passed in 20.94s**；后台研究配额 **59 passed in 17.15s**；个人静默策略 **37 passed in 13.28s**；到期待办候选竞争 **37 passed in 11.26s**；证据化分享候选竞争 **57 passed in 13.49s**；任务精确绑定 **36 passed in 8.68s**；待办/目标编辑 **17 passed in 7.60s**、人格/聊天 **16 passed in 2.42s**、个人日/月预算 **49 passed in 12.86s**。测试子进程清除了继承的 `LIFEAGENT_*` / `DEEPSEEK_*` 环境变量以验证 Mock 默认值，未改动用户环境。Python compileall、JS/Service Worker 语法、对话场景/验收 JSON/OpenAPI YAML 解析和 `git diff --check` 均通过。所有测试使用 Mock/临时数据库，未触发 DeepSeek、外网研究、微信外发、真实用户数据库迁移或部署。
+- **本地验证：** R35 对话场景回归后的最新完整 pytest **223 passed in 68.15s**；R36 后端授权字段定向回归 **29 passed in 12.41s**；R35/聊天 worker 定向回归 **16 passed in 2.42s**；R34 补充更新/删除 CSRF 拒绝断言后的相关模块 **28 passed in 11.89s**。更早的状态历史/回顾/迁移/删除/备份/导出相关定向回归 **56 passed in 20.94s**；后台研究配额 **59 passed in 17.15s**；个人静默策略 **37 passed in 13.28s**；到期待办候选竞争 **37 passed in 11.26s**；证据化分享候选竞争 **57 passed in 13.49s**；任务精确绑定 **36 passed in 8.68s**；待办/目标编辑 **17 passed in 7.60s**、人格/聊天 **16 passed in 2.42s**、个人日/月预算 **49 passed in 12.86s**。测试子进程清除了继承的 `LIFEAGENT_*` / `DEEPSEEK_*` 环境变量以验证 Mock 默认值，未改动用户环境。Python compileall、JS/Service Worker 语法、对话场景/验收 JSON/OpenAPI YAML 解析和 `git diff --check` 均通过。所有测试使用 Mock/临时数据库，未触发 DeepSeek、外网研究、微信外发、真实用户数据库迁移或部署。
 - **P0 运行、微信与手机入口：** Python 3.12.16、锁依赖、SQLite/WAL、个人微信原生 iLink owner 私聊回复和重启恢复曾在本机验证；响应式 PWA 静态壳和真实管理指标已实现。Linux 服务器、HTTPS、当前账号再验收、真实手机安装及 2 GiB/72h 长测仍未完成。
 - **P1 人格、记忆与生活模型：** 有稳定风格提示、近期会话窗口、来源化长期记忆、更正/删除、自我状态、日程/生活事件和意图。新增八个中文合成多轮场景，已本地验证上下文传递、人格表达约束和事实不确定性提示；俏皮温暖和真实自然度仍需真人评测，生活事件覆盖和自然语义理解未达到产品验收。
 - **P2 持续自主认知：** 有持久思绪/动机、有限词项关联、意图调度、研究流程、显式反馈策略和认知页面。反思、联想、获准研究、已完成证据化分享与到期待办提醒已有首版确定性竞争；获选研究/分享/提醒 ID 和用户策略修订会精确传给对应执行器，权限撤销与来源失效有门控。手机自主偏好覆盖总开关、服务器 allowlist 类别、主动频率、个人静默时间、后台研究每日模型调用上限、日/月模型预算和微信授权；模型预算预留同时约束聊天和后台研究。本地验证不代表真实账单对账；长期生活跟进、课程/技能练习未进入统一候选池，长期自然度仍未完成。
@@ -107,7 +107,7 @@
 | R33 | T30、`migrations/0015_life_status_history.sql`、`tests/unit/test_storage.py`、`tests/unit/test_world.py`、`tests/unit/test_autonomy.py`、`tests/unit/test_memory.py`、`tests/unit/test_backup.py`、`tests/unit/test_life_review.py` | 新增生活事项状态历史；既有行只标记迁移时首次观察到的 baseline，之后插入/状态变化记时间和修订；生活回顾可按范围列出变化并回链来源；来源删除及备份删除重放清理派生历史，个人数据导出包含有效历史 |
 | R34 | T31、`migrations/0016_user_life_records.sql`、`tests/unit/test_life_records.py`、`tests/unit/test_life_review.py`、`tests/unit/test_backup.py`、`tests/unit/test_admin_api.py`、`tests/unit/test_web.py`、`tests/unit/test_chat_worker.py` | P4 用户亲自录入的日常记录已覆盖手机端增查改删、CSRF/revision/幂等/审计/隐私保护；选择后才进入规则型回顾并回链来源；个人导出含有效记录；单项删除及备份删除重放清除正文/请求摘要；模型上下文隔离有捕获请求测试。T31 本地测试与全量回归通过；真实手机设备体验、生产数据迁移和服务器验收仍未完成 |
 | R35 | T32、`app/state/self_model.py`、`app/chat/worker.py`、`spec/conversation_scenarios.json`、`tests/unit/test_conversation_quality.py` | **本地基线已通过**：8 个合成多轮场景验证历史上下文顺序、人格系统规则和不确定性边界；Mock 不评自然度；真人盲评和 DeepSeek 效果未验收 |
-| R36 | T33（规划）、`app/life_records.py`、`app/memory/store.py`、`app/chat/worker.py`、`tests/unit/test_life_records.py`、`tests/unit/test_memory_recall.py`、`tests/unit/test_chat_worker.py` | **未实现**：生活记录当前不进入聊天；需实现默认关闭的用途授权、来源绑定、撤销即时生效和更正/删除传播 |
+| R36 | T33（规划）、`migrations/0017_life_record_chat_consent.sql`、`app/life_records.py`、`app/memory/store.py`、`app/chat/worker.py`、`tests/unit/test_life_records.py`、`tests/unit/test_memory_recall.py`、`tests/unit/test_chat_worker.py` | **部分实现**：schema v17/API 已支持按记录显式授权，旧记录默认拒绝，revision/幂等写入可撤销；手机开关、聊天相关检索、来源提示和删除/撤销时的模型上下文隔离仍待实现 |
 | R37 | T34（规划）、`app/cognition/loop.py`、`app/autonomy/worker.py`、`app/growth/learning.py`、`tests/unit/test_cognition.py`、`tests/unit/test_autonomy.py`、`tests/unit/test_growth_learning.py` | **部分已有、目标未完成**：当前 R29 候选覆盖有限；生活跟进、课程/技能练习和整理尚未统一竞争 |
 | R38 | T35（规划）、`app/growth/sources.py`、`app/growth/learning.py`、`app/growth/skills.py`、`tests/unit/test_growth_sources.py`、`tests/unit/test_growth_learning.py`、`tests/unit/test_growth_skills.py` | **部分已有、目标未完成**：有课程和技能原型；真实授权资料读取、可重复学习结果与长期能力变化未验收 |
 | R39 | T36（规划）、`app/life_review.py`、`app/world.py`、`app/web/static/app.js`、`tests/unit/test_life_review.py`、`tests/unit/test_world.py`、`tests/unit/test_web.py`、`tests/unit/test_backup.py` | **部分已有、目标未完成**：有实时状态、有限历史和用户记录；周期快照、趋势、目标回顾与可执行建议未实现 |
@@ -445,3 +445,9 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - **提示词修正：** 首轮回归发现事实不确定性只在部分人格档位中出现；将“事实、日期或当前状态不确定时保留不确定，不把推测改写为确定事实”提升为始终生效的系统规则，并测试幽默偏好变化不会移除严肃话题边界。
 - **验证：** `tests/unit/test_conversation_quality.py tests/unit/test_chat_worker.py` → **16 passed in 2.42s**；全量 pytest → **223 passed in 68.15s**；Python compileall、JS/Service Worker 语法、对话场景/验收 JSON 解析和 `git diff --check` 通过。
 - **边界：** 全部由本地 Mock/临时 SQLite 验证，未调用 DeepSeek 或微信。没有真人自然度评分，因此“像常人一样自然”仍未通过产品验收。
+
+## 增加日常记录对话用途授权字段（2026-11-29）
+
+- **需求与实现：** R36 子项。schema v17 新增 `life_records.conversation_use_enabled`，迁移旧记录一律默认关闭；create 可显式授权，update 可撤销，旧客户端省略字段时保留现有值。API 响应和 OpenAPI 契约暴露布尔值；授权随记录 revision 和幂等请求一起保存。
+- **验证：** `tests/unit/test_life_records.py tests/unit/test_storage.py tests/unit/test_openapi.py tests/unit/test_admin_api.py tests/unit/test_backup.py tests/unit/test_life_review.py` → **29 passed in 12.41s**。覆盖旧记录拒绝默认、明确授权/撤销、幂等回放、旧客户端部分更新兼容和 schema 版本 17。
+- **边界：** 仅在临时 SQLite 上验证迁移；手机授权控件与聊天上下文读取尚未实现，未触及真实用户数据库。
