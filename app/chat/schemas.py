@@ -33,6 +33,9 @@ class ChatMessageItem(BaseModel):
     content: str
     created_at: str
     delivery_status: str
+    event_id: str | None
+    event_status: str | None
+    error_code: str | None
 
 
 class ChatHistory(BaseModel):

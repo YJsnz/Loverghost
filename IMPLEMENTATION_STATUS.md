@@ -105,7 +105,7 @@ readiness、Web 聊天、登录和 Mock E2E 尚未完成，属于后续阶段。
 - 迁移器现检查版本历史连续性，避免数据库带有缺失迁移记录时静默跳过版本。
 - 代码与测试路径：`app/storage/db.py`、`migrations/0002_auth_sessions.sql`、`tests/unit/test_storage.py`。
 - 验证命令：`.\.venv\Scripts\python.exe -m pytest`。
-- 验证结果：Python 3.12.16 / pytest 8.4.2，全套 **34 passed in 5.31s**，无警告；覆盖认证/CSRF、幂等入队、Mock E2E、重启后历史恢复、过期租约恢复、provider schema 拒绝和有界重试。
+- 验证结果：Python 3.12.16 / pytest 8.4.2，全套 **34 passed in 5.25s**，无警告；覆盖认证/CSRF、幂等入队、Mock E2E、重启后历史与事件状态恢复、过期租约恢复、provider schema 拒绝和有界重试。
 - 代码与测试路径：`app/auth/`、`app/chat/`、`app/cli.py`、`app/main.py`、`spec/openapi.yaml`、`tests/unit/test_auth.py`、`tests/unit/test_auth_api.py`、`tests/unit/test_chat_api.py`、`tests/unit/test_chat_store.py`、`tests/unit/test_chat_worker.py`、`tests/unit/test_sessions.py`、`tests/unit/test_openapi.py`。
 - 阶段状态：数据库认证基础和本地管理员初始化通过；M1 整体仍未完成。
 - 下一步：实现手机可用聊天界面、用户可见错误/状态，并以真实 Uvicorn 子进程完成按 README 启动和 Mock E2E 验证。

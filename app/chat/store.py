@@ -131,14 +131,20 @@ def list_messages(
     cursor_clause = ""
     if cursor:
         created_at, message_id = _decode_cursor(cursor)
-        cursor_clause = "AND (created_at < ? OR (created_at = ? AND id < ?))"
+        cursor_clause = (
+            "AND (messages.created_at < ? OR "
+            "(messages.created_at = ? AND messages.id < ?))"
+        )
         parameters.extend([created_at, created_at, message_id])
     parameters.append(limit + 1)
     rows = list(
         connection.execute(
-            "SELECT id,role,content,created_at,delivery_status FROM messages "
-            "WHERE conversation_id=? AND deleted_at IS NULL "
-            f"{cursor_clause} ORDER BY created_at DESC,id DESC LIMIT ?",
+            "SELECT messages.id,messages.role,messages.content,messages.created_at,"
+            "messages.delivery_status,messages.event_id,events.status AS event_status,"
+            "events.error_code FROM messages LEFT JOIN events ON events.id=messages.event_id "
+            "WHERE messages.conversation_id=? AND messages.deleted_at IS NULL "
+            f"{cursor_clause} "
+            "ORDER BY messages.created_at DESC,messages.id DESC LIMIT ?",
             parameters,
         )
     )
@@ -152,6 +158,9 @@ def list_messages(
             "content": row["content"],
             "created_at": row["created_at"],
             "delivery_status": row["delivery_status"],
+            "event_id": row["event_id"],
+            "event_status": row["event_status"],
+            "error_code": row["error_code"],
         }
         for row in reversed(page)
     ]

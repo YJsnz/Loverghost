@@ -958,7 +958,15 @@ components:
         delivery_status:
           type: string
           enum: [received, available]
-      required: [id, role, content, created_at, delivery_status]
+        event_id:
+          type: [string, 'null']
+          format: uuid
+        event_status:
+          type: [string, 'null']
+          enum: [pending, processing, done, dead, null]
+        error_code:
+          type: [string, 'null']
+      required: [id, role, content, created_at, delivery_status, event_id, event_status, error_code]
     ChatHistory:
       type: object
       additionalProperties: false

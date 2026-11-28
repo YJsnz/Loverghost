@@ -106,6 +106,7 @@ def test_mock_chat_e2e_is_idempotent_visible_and_persistent(tmp_path) -> None:
         )
         assert history.status_code == 200
         assert [item["role"] for item in history.json()["messages"]] == ["user", "assistant"]
+        assert all(item["event_status"] == "done" for item in history.json()["messages"])
         assert history.json()["messages"][1]["content"] == "[Mock 回复] 已收到：请回复这条合成消息"
         saved_cookies = {
             name: first.cookies.get(name)
