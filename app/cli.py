@@ -66,6 +66,19 @@ def main(argv: list[str] | None = None) -> int:
     duration.add_argument("--duration-hours", type=float)
     duration.add_argument("--duration-seconds", type=float)
     soak_command.add_argument("--interval-seconds", type=float, default=60)
+    weixin_login_command = commands.add_parser(
+        "weixin-login", help="connect a local Weixin AI Bot account with a QR code"
+    )
+    weixin_login_command.add_argument(
+        "--credentials",
+        default=os.environ.get("LIFEAGENT_WECHAT_CREDENTIALS", "./data/weixin-account.json"),
+        help="local credential file path (default: LIFEAGENT_WECHAT_CREDENTIALS or ./data/weixin-account.json)",
+    )
+    weixin_login_command.add_argument(
+        "--qr-output",
+        default=".local/weixin-login.svg",
+        help="temporary local SVG path for scanning (default: .local/weixin-login.svg)",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "migrate":
@@ -192,6 +205,57 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         if report["status"] == "FAIL":
             return 1
+        return 0
+
+    if args.command == "weixin-login":
+        from app.channels.weixin import WeixinError, login_weixin
+
+        if not sys.stdin.isatty():
+            print("interactive_terminal_required", file=sys.stderr)
+            return 2
+
+        def display_qr(value: str) -> None:
+            try:
+                import qrcode
+                from qrcode.image.svg import SvgPathImage
+            except ImportError:
+                print("qrcode_dependency_missing", file=sys.stderr)
+                raise
+            code = qrcode.QRCode(border=1)
+            code.add_data(value)
+            code.make(fit=True)
+            if args.qr_output:
+                qr_path = Path(args.qr_output).expanduser()
+                qr_path.parent.mkdir(parents=True, exist_ok=True)
+                code.make_image(image_factory=SvgPathImage).save(str(qr_path))
+                print("请使用微信扫描本机二维码；登录信息不会显示在终端。")
+                print(f"weixin_qr_saved={qr_path.resolve()}")
+            else:
+                print("请使用微信扫描本机二维码；登录信息不会显示在终端。")
+                code.print_ascii(out=sys.stdout, invert=True)
+
+        def prompt_verify_code() -> str:
+            return getpass.getpass("请输入微信页面显示的验证码：").strip()
+
+        qr_path = Path(args.qr_output).expanduser() if args.qr_output else None
+        try:
+            asyncio.run(
+                login_weixin(
+                    args.credentials,
+                    display_qr=display_qr,
+                    prompt_verify_code=prompt_verify_code,
+                )
+            )
+        except (WeixinError, OSError, ValueError) as exc:
+            print(f"weixin_login_failed: {exc}", file=sys.stderr)
+            return 2
+        finally:
+            if qr_path is not None:
+                try:
+                    qr_path.unlink(missing_ok=True)
+                except OSError:
+                    print("weixin_qr_cleanup_failed", file=sys.stderr)
+        print("weixin_login_succeeded credentials_saved_locally=true owner_allowlist=true")
         return 0
 
     raise AssertionError("argparse accepted an unknown command")

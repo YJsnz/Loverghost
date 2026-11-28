@@ -6,6 +6,7 @@ import sqlite3
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import AsyncIterator
+from uuid import UUID
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
@@ -15,7 +16,21 @@ from app.admin.api import register_admin_routes
 from app.autonomy.api import register_autonomy_routes
 from app.autonomy.worker import AutonomyWorker
 from app.auth.api import register_auth_routes
+from app.channels.base import ChannelAdapter, InboundMessage, OutboundMessage
+from app.channels.weixin import (
+    OWNER_CONVERSATION_ID,
+    WeixinChannelAdapter,
+    default_credentials_path,
+)
 from app.chat.api import register_chat_routes
+from app.chat.store import (
+    IdempotencyConflict,
+    enqueue_message,
+    get_assistant_reply,
+    get_event_status,
+    recover_unknown_deliveries,
+    update_delivery_status,
+)
 from app.chat.worker import ChatWorker
 from app.clock import Clock, SystemClock
 from app.memory.api import register_memory_routes
@@ -31,10 +46,12 @@ def create_app(
     db_path: str | Path | None = None,
     clock: Clock | None = None,
     secure_cookies: bool | None = None,
+    wechat_channel: ChannelAdapter | None = None,
 ) -> FastAPI:
     app_settings = settings or load_settings()
     database_path = db_path or os.environ.get("LIFEAGENT_DB", "./data/lifeagent.db")
     app_clock = clock or SystemClock()
+    channel_adapter = wechat_channel or WeixinChannelAdapter(default_credentials_path())
     worker = ChatWorker(
         database_path,
         app_clock,
@@ -66,6 +83,7 @@ def create_app(
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         connection = open_database(database_path)
         try:
+            recover_unknown_deliveries(connection, channel="personal_wechat")
             quarantine = bool(
                 connection.execute(
                     "SELECT restore_quarantined FROM runtime_controls WHERE id=1"
@@ -86,10 +104,94 @@ def create_app(
                 autonomy_worker.serve(stop), name="lifeagent-autonomy-worker"
             )
         _app.state.autonomy_worker_task = autonomy_task
+        wechat_started = False
+
+        async def handle_wechat_inbound(message: InboundMessage) -> None:
+            connection = open_database(database_path)
+            try:
+                try:
+                    enqueued = enqueue_message(
+                        connection,
+                        conversation_id=OWNER_CONVERSATION_ID,
+                        text=message.text,
+                        idempotency_key=message.provider_event_id,
+                        now=app_clock.now(),
+                        source="personal_wechat",
+                        channel="personal_wechat",
+                        sender_ref="owner",
+                    )
+                except IdempotencyConflict:
+                    return
+            finally:
+                connection.close()
+
+            for _ in range(600):
+                connection = open_database(database_path)
+                try:
+                    event = get_event_status(
+                        connection,
+                        enqueued.event_id,
+                        source="personal_wechat",
+                    )
+                    if event is None or event["status"] == "dead":
+                        return
+                    if event["status"] == "done":
+                        reply = get_assistant_reply(
+                            connection,
+                            enqueued.event_id,
+                            source="personal_wechat",
+                        )
+                        if reply is None or reply["delivery_status"] != "available":
+                            return
+                        if not update_delivery_status(
+                            connection,
+                            reply["message_id"],
+                            status="sending",
+                        ):
+                            return
+                        break
+                finally:
+                    connection.close()
+                await asyncio.sleep(0.1)
+            else:
+                return
+
+            try:
+                delivery = await channel_adapter.send(
+                    OutboundMessage(
+                        message_id=UUID(reply["message_id"]),
+                        channel="personal_wechat",
+                        target_ref="owner",
+                        text=reply["content"],
+                    ),
+                    message.provider_event_id,
+                )
+                delivery_status = delivery.status
+            except asyncio.CancelledError:
+                delivery_status = "unknown"
+                raise
+            except Exception:
+                delivery_status = "unknown"
+            finally:
+                connection = open_database(database_path)
+                try:
+                    update_delivery_status(
+                        connection,
+                        reply["message_id"],
+                        status=delivery_status,
+                    )
+                finally:
+                    connection.close()
+
         try:
+            if app_settings.channels.wechat_enabled and not quarantine:
+                await channel_adapter.start(handle_wechat_inbound)
+                wechat_started = True
             yield
         finally:
             stop.set()
+            if wechat_started:
+                await channel_adapter.close()
             worker_task.cancel()
             with suppress(asyncio.CancelledError):
                 await worker_task
@@ -111,6 +213,7 @@ def create_app(
     app.state.clock = app_clock
     app.state.chat_worker = worker
     app.state.autonomy_worker = autonomy_worker
+    app.state.wechat_channel = channel_adapter
     app.state.chat_worker_task = None
     app.state.autonomy_worker_task = None
     app.state.restore_quarantined = False

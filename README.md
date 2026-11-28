@@ -2,7 +2,7 @@
 
 交付基线：设计 V3.0 / 工程规范 1.0 · 2026-11-28
 
-LifeAgent 是单用户、中文优先的数字伙伴工程。**产品主聊天入口要求绑定个人微信；当前版本尚未实现个人微信适配器，因此产品整体尚未完成。** 仓库此前完成的是本机 Web/Mock 阶段闭环：来源可追溯记忆与生活状态、持久意图、Mock 本地提醒、显式反馈、默认关闭的受限公开资料读取、课程登记及有哈希审批的技能注册、运维总览、个人数据导出、加密 SQLite 备份与隔离恢复。Web 页面目前仅可作为本机管理/开发调试入口，不能替代个人微信聊天或证明消息已送达。Linux 2GB/72 小时 soak 和个人微信真实绑定仍标记 `BLOCKED_EXTERNAL`。模型仍使用 Mock，技能/生成代码运行、真实主动外发与生产部署均未启用。LifeAgent 是暂定工程名，可配置显示名称，默认时区 Asia/Shanghai（可配置）。不包含模型训练、真实意识或实体机器人。
+LifeAgent 是单用户、中文优先的数字伙伴工程。产品主聊天入口是个人微信；LifeAgent 现已实现基于腾讯 iLink Bot 协议的原生 Python 适配器，不需要安装或运行 OpenClaw。当前代码、Mock 闭环和协议模拟测试已完成；**真实账号扫码绑定、微信消息收发与重连仍待本机验收，因此产品整体尚未完成**。Web 页面仅作为本机管理/开发调试入口，不能替代个人微信聊天或证明消息已送达。Linux 2GB/72 小时 soak 仍标记 `BLOCKED_EXTERNAL`。模型仍使用 Mock，通道只在收到 owner 私聊后回复，不做主动推送；技能/生成代码运行、真实模型调用与生产部署均未启用。LifeAgent 是暂定工程名，可配置显示名称，默认时区 Asia/Shanghai（可配置）。不包含模型训练、真实意识或实体机器人。
 
 ## 给编码 Agent 的阅读顺序
 
@@ -19,7 +19,7 @@ LifeAgent 是单用户、中文优先的数字伙伴工程。**产品主聊天�
 
 ## 快速移交
 
-将整个目录解压到新仓库根目录，保留文件路径。将 `AGENTS.md` 放在根目录，向编码 Agent 发送 `START_AGENT.md` 内容。先用 Mock 验证本地处理闭环；Web 只供管理/调试。个人微信适配是产品必需项，真实绑定、消息收发和远程部署分开验证。不要把真实密钥、私人聊天记录或服务器凭据放进仓库。
+将整个目录解压到新仓库根目录，保留文件路径。将 `AGENTS.md` 放在根目录，向编码 Agent 发送 `START_AGENT.md` 内容。先用 Mock 验证本地处理闭环；Web 只供管理/调试。个人微信通过本地 `weixin-login` 命令扫码绑定，再单独验证收发和重连。不要把真实密钥、私人聊天记录或服务器凭据放进仓库。
 
 ## 规范优先级
 
@@ -27,7 +27,7 @@ LifeAgent 是单用户、中文优先的数字伙伴工程。**产品主聊天�
 
 ## 本地开发与运行
 
-当前本机原型提供单管理员认证、CSRF 防护、Web/Mock 调试聊天、日/月预算账本、中文生活状态与意图管理、资料与成长页面、运维总览和个人数据导出。**聊天产品入口尚未接入个人微信，提醒也只在 Mock/本机环境验证，不是真实微信投递。** 公开 HTTPS 读取默认关闭；启用后只读取显式提交的匿名公共地址，且保存证据与内容哈希。本地搜索仅搜索已保存摘录，不接真实搜索 provider。课程需显式登记并引用已完成工具记录；技能仅允许受限 DSL，固定评估和人工审批不会开启生产执行。持久意图有明确确认、暂停/恢复/取消和用户完成确认；生产提醒目标为个人微信；真实适配器完成前，管理页面状态不能记作用户已收到消息。项目固定使用 CPython 3.12.16，`.venv` 与 uv 管理的 `.python` 运行时都位于项目目录；`.venv/`、`.python/` 不提交到 Git。首次设置需先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv：
+当前本机原型提供单管理员认证、CSRF 防护、Web/Mock 调试聊天、日/月预算账本、中文生活状态与意图管理、资料与成长页面、运维总览和个人数据导出。个人微信适配器已实现二维码绑定流程、owner 私聊白名单、长轮询、持久事件去重和原消息上下文回复；真实微信收发尚未验收。默认 `LIFEAGENT_WECHAT_ENABLED=false`，不会启动微信轮询或产生外部副作用。公开 HTTPS 读取默认关闭；启用后只读取显式提交的匿名公共地址，且保存证据与内容哈希。本地搜索仅搜索已保存摘录，不接真实搜索 provider。课程需显式登记并引用已完成工具记录；技能仅允许受限 DSL，固定评估和人工审批不会开启生产执行。提醒仍由 Mock/本机环境验证，主动微信推送未实现。项目固定使用 CPython 3.12.16，`.venv` 与 uv 管理的 `.python` 运行时都位于项目目录；`.venv/`、`.python/` 不提交到 Git。首次设置需先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv：
 
 ```powershell
 $env:UV_PYTHON_INSTALL_DIR = Join-Path (Get-Location) '.python'
@@ -40,6 +40,19 @@ uv sync --locked --extra test --no-install-project
 ```
 
 启动后在浏览器打开 `http://127.0.0.1:8000`，使用初始化的管理员密码登录；本机页面只用于管理/开发调试，Mock 回复不代表已绑定个人微信。完整产品验收须通过个人微信真实通道 T19。
+
+### 连接个人微信 AI Bot
+
+在本机交互式终端运行扫码命令，LifeAgent 会把临时二维码写到 `.local/weixin-login.svg`，扫码成功后凭据保存在被 Git 忽略的 `data/weixin-account.json`。Windows 下凭据与同步游标文件的 ACL 限制为当前账户；其他系统使用文件模式 `0600`。该账号只接受扫码 owner 的私聊，群聊和其他发送者会被忽略：
+
+```powershell
+.\.venv\Scripts\python.exe -m app.cli weixin-login
+$env:LIFEAGENT_WECHAT_ENABLED = 'true'
+$env:LIFEAGENT_WECHAT_CREDENTIALS = '.\data\weixin-account.json'
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+真实通道回复目前使用 Mock 模型，返回内容不会冒充真实模型能力；只在 owner 发来消息后按原会话回复，不支持主动推送。未扫码前不要开启 `LIFEAGENT_WECHAT_ENABLED`。腾讯 iLink 独立协议不是腾讯提供的 Python SDK，协议兼容性和实际账号能力须以本机扫码、收发及重连验收为准。
 
 `init-admin` 会通过隐藏交互输入初始化管理员密码（至少 12 个字符），仅保存 scrypt 摘要，不接受命令行密码参数，并且不能覆盖已初始化的管理员。请先执行迁移再初始化。
 

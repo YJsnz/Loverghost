@@ -155,4 +155,18 @@ def load_settings(path: str | Path = DEFAULT_SETTINGS_PATH) -> Settings:
     if provider:
         values = dict(values)
         values["model"] = {**model_values, "provider": provider}
+    wechat_enabled = os.environ.get("LIFEAGENT_WECHAT_ENABLED")
+    if wechat_enabled is not None:
+        enabled_values = {"1": True, "true": True, "0": False, "false": False}
+        normalized = wechat_enabled.strip().lower()
+        if normalized not in enabled_values:
+            raise ValueError("LIFEAGENT_WECHAT_ENABLED must be true or false")
+        values = dict(values)
+        channel_values = values.get("channels")
+        if not isinstance(channel_values, dict):
+            raise ValueError("settings file must contain a channels mapping")
+        values["channels"] = {
+            **channel_values,
+            "wechat_enabled": enabled_values[normalized],
+        }
     return Settings.model_validate(values)

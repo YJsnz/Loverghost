@@ -10,6 +10,7 @@ from app.chat.store import (
     get_assistant_reply,
     get_event_status,
     list_messages,
+    recover_unknown_deliveries,
     update_delivery_status,
 )
 from app.storage.db import migrate, open_database
@@ -171,5 +172,25 @@ def test_message_history_rejects_invalid_cursor(tmp_path) -> None:
                 conversation_id="primary",
                 cursor="not-a-valid-cursor",
             )
+    finally:
+        connection.close()
+
+
+def test_interrupted_personal_wechat_sends_recover_as_unknown(tmp_path) -> None:
+    connection = open_database(tmp_path / "lifeagent.db")
+    try:
+        migrate(connection)
+        connection.execute(
+            "INSERT INTO messages(id,conversation_id,role,channel,content,created_at,"
+            "delivery_status) VALUES ('reply-id','personal-wechat','assistant',"
+            "'personal_wechat','合成回复','2026-01-01T00:00:00+00:00','sending')"
+        )
+        connection.commit()
+
+        assert recover_unknown_deliveries(connection, channel="personal_wechat") == 1
+        status = connection.execute(
+            "SELECT delivery_status FROM messages WHERE id='reply-id'"
+        ).fetchone()[0]
+        assert status == "unknown"
     finally:
         connection.close()

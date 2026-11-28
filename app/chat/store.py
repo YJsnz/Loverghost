@@ -233,3 +233,17 @@ def update_delivery_status(
     )
     connection.commit()
     return cursor.rowcount == 1
+
+
+def recover_unknown_deliveries(
+    connection: sqlite3.Connection,
+    *,
+    channel: str,
+) -> int:
+    cursor = connection.execute(
+        "UPDATE messages SET delivery_status='unknown' "
+        "WHERE role='assistant' AND channel=? AND delivery_status='sending'",
+        (channel,),
+    )
+    connection.commit()
+    return cursor.rowcount

@@ -17,6 +17,21 @@ def test_default_settings_keep_external_actions_off() -> None:
     assert settings.channels.wechat_enabled is False
 
 
+def test_wechat_channel_requires_an_explicit_environment_override(monkeypatch) -> None:
+    monkeypatch.delenv("LIFEAGENT_WECHAT_ENABLED", raising=False)
+    assert load_settings().channels.wechat_enabled is False
+
+    monkeypatch.setenv("LIFEAGENT_WECHAT_ENABLED", "1")
+    assert load_settings().channels.wechat_enabled is True
+
+    monkeypatch.setenv("LIFEAGENT_WECHAT_ENABLED", "false")
+    assert load_settings().channels.wechat_enabled is False
+
+    monkeypatch.setenv("LIFEAGENT_WECHAT_ENABLED", "yes")
+    with pytest.raises(ValueError, match="LIFEAGENT_WECHAT_ENABLED"):
+        load_settings()
+
+
 def test_settings_reject_unknown_fields() -> None:
     values = load_settings().model_dump()
     values["unrecognized"] = True
