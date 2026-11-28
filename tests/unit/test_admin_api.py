@@ -47,7 +47,7 @@ def test_admin_overview_is_authenticated_and_reports_real_database_state(tmp_pat
         report = overview.json()
         assert report["status"] == "ready"
         assert report["workers"] == {"chat": True, "autonomy": False}
-        assert report["schema_version"] == 9
+        assert report["schema_version"] == 10
         assert report["restore_quarantined"] is False
         assert report["budgets"][0] == {
             "period_type": "day",

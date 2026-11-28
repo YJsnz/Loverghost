@@ -7,6 +7,10 @@ from zoneinfo import ZoneInfo
 
 
 EXPORT_TABLES = (
+    "thought_pool",
+    "thought_associations",
+    "cognitive_drives",
+    "cognitive_decisions",
     "events",
     "messages",
     "memories",
