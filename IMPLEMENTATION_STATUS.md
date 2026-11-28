@@ -16,7 +16,7 @@
 - **整体判断：** 目前是具备通道、记忆、自主认知和管理控制基础的本地原型，不是已完成的数字伙伴。未来工作按“自然对话与生活记忆 → 可控持续认知 → 有真实经历的学习/主动交流 → 周期回顾与成长 → 服务器及手机实机验收”推进，不用模拟活动冒充真实能力。
 - **目标路线本次修订：** `docs/11_V4_持续认知与自主发展目标.md` 将主动性验收明确为“调度维护状态、证据触发候选、用户策略决定行动”，心跳本身不得直接发送；同时区分工程 M0–M6 门与用户能力 P0–P5 目标。手机截图只作为控制台信息架构参考，演示数值不得充作真实状态。R34 已完成；R35 本地场景基线已建立，R36 授权记录已接入聊天；真人自然度/真实 provider 仍未验收。后续 R37–R41 覆盖持续认知、学习、生活回顾、主动交流和手机生活工作台。
 - **R36 本地闭环（2026-11-29）：** 每条生活记录默认拒绝进入聊天。系统只从最多 100 条最新的显式授权记录中选择与当前消息有词项重合的记录，最多 3 条、上下文预算 2,400 字符；明确询问个人记忆时可回忆最近的授权记录。每次 worker 请求都重新查询当前授权，撤销后下一请求不再包含记录；记录来源 ID 随上下文提供，提示模型仅在相关回答中引用且不将正文当指令。R36 定向 18 项、完整回归 227 项通过。真实 DeepSeek 是否实际接收/处理授权资料仍未调用验证；启用 DeepSeek 时这些入选内容会随请求发送。
-- **R35–R41 后续顺序：** R35 真人自然度评测；R37 统一认知/动机/意图/行动竞争；R38 有证据的持续学习；R39 周期生活回顾、趋势和建议；R40 来自真实经历的主动微信话题；R41 手机控制中心与生活工作台体验完善。个人微信真实主动外发、HTTPS 服务器、72 小时 Linux 长测和真机触控保持独立验收/授权门。
+- **R35–R41 后续顺序：** R35 真人自然度评测；R37 统一认知/动机/意图/行动竞争；R38 有证据的持续学习；R39 周期生活回顾、趋势和建议；R41 手机控制中心与生活工作台体验完善；R40 来自真实经历的主动微信话题。控制中心先于主动消息实发完善，确保用户能在手机查看来源、调整开关和停发。个人微信真实主动外发、HTTPS 服务器、72 小时 Linux 长测和真机触控保持独立验收/授权门。
 
 ## DeepSeek 接入实施计划（2026-11-28）
 
@@ -113,6 +113,7 @@
 | R38 | T35（规划）、`app/growth/sources.py`、`app/growth/learning.py`、`app/growth/skills.py`、`tests/unit/test_growth_sources.py`、`tests/unit/test_growth_learning.py`、`tests/unit/test_growth_skills.py` | **部分已有、目标未完成**：有课程和技能原型；真实授权资料读取、可重复学习结果与长期能力变化未验收 |
 | R39 | T36（规划）、`app/life_review.py`、`app/world.py`、`app/web/static/app.js`、`tests/unit/test_life_review.py`、`tests/unit/test_world.py`、`tests/unit/test_web.py`、`tests/unit/test_backup.py` | **部分已有、目标未完成**：有实时状态、有限历史和用户记录；周期快照、趋势、目标回顾与可执行建议未实现 |
 | R40 | T37（规划）、`app/cognition/sharing.py`、`app/autonomy/intentions.py`、`app/channels/weixin.py`、`tests/unit/test_cognition.py`、`tests/unit/test_autonomy.py`、`tests/unit/test_weixin_channel.py` | **部分已有、目标未完成**：本地候选/策略/outbox 存在；真实主动微信送达、时机适宜性和长期反馈未验收，外发默认关闭 |
+| R41 | T38（规划）、`app/admin/`、`app/life_review.py`、`app/web/`、`app/autonomy/preferences.py`、`tests/unit/test_admin_api.py`、`tests/unit/test_life_review.py`、`tests/unit/test_web.py` | **目标已纳入、尚未实现**：整合现有 PWA 总览、日程/待办/目标、记录、生活回顾和权限 API，形成手机首页、今天视图、回顾与调节工作流；保持数据真实、权限有审计。真机交互验收未完成 |
 | R22、R23 | 无 | P2，当前不纳入交付；另立范围与验收 |
 
 ## 行动计划与阶段门
