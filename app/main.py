@@ -34,6 +34,9 @@ def create_app(
         timeout_seconds=app_settings.model.timeout_seconds,
         max_retries=app_settings.model.max_retries,
         max_output_tokens=app_settings.model.max_output_tokens,
+        daily_budget_micro=app_settings.budget.daily_micro,
+        monthly_budget_micro=app_settings.budget.monthly_micro,
+        budget_timezone=app_settings.identity.timezone,
     )
 
     @asynccontextmanager

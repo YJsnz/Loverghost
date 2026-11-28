@@ -25,9 +25,9 @@
 
 安全与权限硬约束 > AGENTS.md > 需求与验收 > 接口与数据规范 > 算法建议。发现矛盾写入 ADR 并更新相关测试，不得静默改变契约。SQL、JSON Schema、OpenAPI 为初始契约；实际实现需经过迁移和测试。所有性能、费用和时间均为目标，非实测。
 
-## M0 本地开发入口
+## 本地开发与运行
 
-当前代码只提供基础配置校验、SQLite 初始化、liveness 检查、UTC/FakeClock 和 Mock 适配器；聊天闭环和受保护的 readiness 检查尚未实现。项目固定使用 CPython 3.12.16，`.venv` 与 uv 管理的 `.python` 运行时都位于项目目录；`.venv/`、`.python/` 不提交到 Git。首次设置需先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv：
+当前版本提供单管理员认证、CSRF 防护、持久化 Web 聊天、事件工作器、Mock 回复、日/月预算账本及中文移动端页面。项目固定使用 CPython 3.12.16，`.venv` 与 uv 管理的 `.python` 运行时都位于项目目录；`.venv/`、`.python/` 不提交到 Git。首次设置需先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv：
 
 ```powershell
 $env:UV_PYTHON_INSTALL_DIR = Join-Path (Get-Location) '.python'
@@ -43,4 +43,4 @@ uv sync --locked --extra test --no-install-project
 
 `init-admin` 会通过隐藏交互输入初始化管理员密码（至少 12 个字符），仅保存 scrypt 摘要，不接受命令行密码参数，并且不能覆盖已初始化的管理员。请先执行迁移再初始化。
 
-目前仅接受 Mock provider；真实模型和渠道尚未实现。认证数据库迁移、`init-admin`、HTTP 登录/登出与 CSRF 校验，以及持久化幂等聊天 API、事件工作器、Mock 回复和历史恢复均已实现；当前 Python 3.12 测试集为 34 项且全部通过。手机聊天页面和独立 Uvicorn 进程启动尚未验证。
+当前只接受 Mock provider，真实模型调用、真实渠道发送与远程部署均未启用。预算以整数微元在 SQLite 中按用户时区原子预留和结算；Mock 调用记录零费用。运行 `\.venv\Scripts\python.exe -m pytest` 可复现本机测试，最近一次结果为 **44 passed in 6.50s**（Python 3.12.16）。独立 Uvicorn 与手机浏览器聊天、历史重载已通过本机合成数据冒烟；真实外部能力仍标记为 `BLOCKED_EXTERNAL`。

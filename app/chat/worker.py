@@ -12,6 +12,14 @@ from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.budget.service import (
+    BudgetExceeded,
+    Reservation,
+    cancel_model_call,
+    mark_model_call_uncertain,
+    reserve_model_call,
+    settle_model_call,
+)
 from app.clock import Clock
 from app.providers.base import ChatMessage, ModelProvider, ModelRequest, ModelResult
 from app.providers.mock import MockProvider
@@ -63,6 +71,9 @@ class ChatWorker:
         max_output_tokens: int = 600,
         lease_seconds: int = 60,
         poll_interval_seconds: float = 0.2,
+        daily_budget_micro: int = 500_000,
+        monthly_budget_micro: int = 15_000_000,
+        budget_timezone: str = "Asia/Shanghai",
     ) -> None:
         if timeout_seconds <= 0 or max_retries < 0 or lease_seconds <= timeout_seconds:
             raise ValueError("worker timeout and lease settings are invalid")
@@ -74,6 +85,9 @@ class ChatWorker:
         self.max_output_tokens = max_output_tokens
         self.lease_seconds = lease_seconds
         self.poll_interval_seconds = poll_interval_seconds
+        self.daily_budget_micro = daily_budget_micro
+        self.monthly_budget_micro = monthly_budget_micro
+        self.budget_timezone = budget_timezone
 
     def _claim(self) -> ClaimedEvent | None:
         now = self.clock.now()
@@ -156,21 +170,11 @@ class ChatWorker:
         self,
         job: ClaimedEvent,
         payload: ChatEventPayload,
-        result: ModelResult,
         reply: ChatReply,
-        started_at: datetime,
     ) -> bool:
         finished_at = self.clock.now()
         timestamp = _utc_text(finished_at)
         assistant_message_id = str(uuid5(ASSISTANT_MESSAGE_NAMESPACE, job.event_id))
-        model_call_id = str(uuid5(MODEL_CALL_NAMESPACE, f"{job.event_id}:{job.attempts}"))
-        day_key = started_at.astimezone(timezone.utc).date().isoformat()
-        month_key = started_at.astimezone(timezone.utc).strftime("%Y-%m")
-        usage_json = json.dumps(
-            {**result.usage, "cost_micro": 0, "mode": "mock"},
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
         connection = open_database(self.db_path)
         try:
             connection.execute("BEGIN IMMEDIATE")
@@ -198,25 +202,6 @@ class ChatWorker:
                     timestamp,
                 ),
             )
-            connection.execute(
-                "INSERT OR IGNORE INTO model_calls(id,event_id,provider,model,purpose,"
-                "day_key,month_key,status,reserved_micro,actual_micro,usage_json,"
-                "provider_request_id,price_version,started_at,finished_at) "
-                "VALUES (?, ?, ?, ?, 'chat', ?, ?, 'settled', 0, 0, ?, ?, ?, ?, ?)",
-                (
-                    model_call_id,
-                    job.event_id,
-                    result.provider,
-                    result.model,
-                    day_key,
-                    month_key,
-                    usage_json,
-                    result.provider_request_id,
-                    "mock-v1" if result.provider == "mock" else "unpriced",
-                    _utc_text(started_at),
-                    timestamp,
-                ),
-            )
             cursor = connection.execute(
                 "UPDATE events SET status='done',error_code=NULL,lease_token=NULL,"
                 "lease_until=NULL WHERE id=? AND status='processing' AND lease_token=?",
@@ -233,11 +218,51 @@ class ChatWorker:
         finally:
             connection.close()
 
+    def _dead(self, job: ClaimedEvent, error_code: str) -> None:
+        now_text = _utc_text(self.clock.now())
+        connection = open_database(self.db_path)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "UPDATE events SET status='dead',error_code=?,lease_token=NULL,"
+                "lease_until=NULL WHERE id=? AND status='processing' "
+                "AND lease_token=? AND lease_until>?",
+                (error_code, job.event_id, job.lease_token, now_text),
+            )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def _finish_reservation(
+        self,
+        reservation: Reservation | None,
+        *,
+        uncertain: bool,
+    ) -> None:
+        if reservation is None:
+            return
+        if uncertain:
+            mark_model_call_uncertain(
+                self.db_path,
+                reservation,
+                finished_at=self.clock.now(),
+            )
+        else:
+            cancel_model_call(
+                self.db_path,
+                reservation,
+                finished_at=self.clock.now(),
+            )
+
     async def run_once(self) -> bool:
         job = self._claim()
         if job is None:
             return False
         started_at = self.clock.now()
+        reservation: Reservation | None = None
         try:
             payload = ChatEventPayload.model_validate(job.payload)
             request = ModelRequest(
@@ -253,6 +278,21 @@ class ChatWorker:
                 max_output_tokens=self.max_output_tokens,
                 deadline=started_at + timedelta(seconds=self.timeout_seconds),
             )
+            model_call_id = str(uuid5(MODEL_CALL_NAMESPACE, f"{job.event_id}:{job.attempts}"))
+            reservation = reserve_model_call(
+                self.db_path,
+                call_id=model_call_id,
+                event_id=job.event_id,
+                provider="mock",
+                model="mock-v1",
+                purpose="chat",
+                now=started_at,
+                estimate_micro=0,
+                daily_limit_micro=self.daily_budget_micro,
+                monthly_limit_micro=self.monthly_budget_micro,
+                timezone_name=self.budget_timezone,
+                price_version="mock-v1",
+            )
             raw_result = await asyncio.wait_for(
                 self.provider.generate(request),
                 timeout=self.timeout_seconds,
@@ -263,20 +303,42 @@ class ChatWorker:
                 else ModelResult.model_validate(raw_result)
             )
             if result.status != "ok":
+                self._finish_reservation(reservation, uncertain=False)
+                reservation = None
                 self._fail(job, "provider_failed")
                 return True
             if result.provider != "mock" or result.model != "mock-v1":
-                self._fail(job, "provider_not_enabled")
+                self._finish_reservation(reservation, uncertain=False)
+                reservation = None
+                self._dead(job, "provider_not_enabled")
                 return True
             reply = ChatReply(text=result.text)
-            self._complete(job, payload, result, reply, started_at)
+            over_budget = settle_model_call(
+                self.db_path,
+                reservation,
+                actual_micro=0,
+                usage={**result.usage, "cost_micro": 0, "mode": "mock"},
+                provider_request_id=result.provider_request_id,
+                finished_at=self.clock.now(),
+            )
+            reservation = None
+            if over_budget:
+                self._dead(job, "budget_overrun")
+                return True
+            self._complete(job, payload, reply)
+        except BudgetExceeded:
+            self._dead(job, "budget_exhausted")
         except asyncio.CancelledError:
+            self._finish_reservation(reservation, uncertain=True)
             raise
         except TimeoutError:
+            self._finish_reservation(reservation, uncertain=True)
             self._fail(job, "provider_timeout")
         except ValidationError:
+            self._finish_reservation(reservation, uncertain=True)
             self._fail(job, "invalid_provider_result")
         except Exception:
+            self._finish_reservation(reservation, uncertain=True)
             self._fail(job, "provider_error")
         return True
 

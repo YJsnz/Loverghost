@@ -6,9 +6,9 @@
 ## 当前结论
 
 - **产品规范：已形成可用基线。** 单用户、中文优先、默认 Mock/无外发、SQLite 持久化、分阶段验收和明确的安全边界都已写入文档。
-- **工程实现：M0 基础能力已实现。** 已添加配置校验、UTC/FakeClock、严格模型契约、Mock Provider/Channel、SQLite WAL/首版迁移、迁移 CLI 和公开 liveness 端点；聊天闭环尚未实现。
-- **阶段：M0 本地测试门已通过，完整阶段仍有未验证项。** 项目专属 CPython 3.12.16 环境和依赖锁已建立；11 项单元测试通过，临时数据库迁移及完整性检查通过。Uvicorn 独立进程启动和第三方通道验证尚未进行。
-- **验证：** 最终测试命令为 `D:\Code\loverghost-publish\.venv\Scripts\python.exe -m pytest`，结果 `11 passed`、无警告。迁移命令首次输出 `migration_applied`，再次输出 `schema_up_to_date`；检查结果为 `journal_mode=wal`、`schema_version=1`、`integrity=ok`。
+- **工程实现：M0 与 M1 本地功能已实现。** 除基础配置、SQLite WAL、Mock 接口外，当前版本包含管理员登录/CSRF、持久聊天、受限 Mock 工作器、预算账本、中文移动端 Web UI 和重启历史恢复。
+- **阶段：M0、M1 本地阶段门通过，M2 尚未开始。** CPython 3.12.16 虚拟环境与锁依赖已建立；当前测试集 44 项全部通过。独立 Uvicorn 与浏览器流程已在本机用合成数据库验证；真实模型、渠道与生产运行验证仍未进行。
+- **验证：** `D:\Code\loverghost-publish\.venv\Scripts\python.exe -m pytest` 返回 `44 passed in 6.50s`，无跳过项。M1 本机冒烟覆盖 healthz、登录、页面资源、聊天提交、Mock 回复、历史重载及登出；临时数据库检查 WAL/迁移/完整性通过。
 - **外部能力：BLOCKED_EXTERNAL。** DeepSeek 实际模型/价格/结构化输出能力、NanoBot 版本/许可/通道能力、微信或其他真实渠道的入站/主动出站与合规性，规范均注明尚未核实。后续可先做官方资料与接口能力核查，任何真实付费调用、真实发送或部署仍需单独授权。
 
 ## 规范质量评估
@@ -62,8 +62,8 @@
 
 | 阶段 | 行动 | 阶段门 / 需求映射 |
 |---|---|---|
-| M0 基础 | 提供 Python 3.12；锁定依赖；完成配置校验、SQLite WAL/迁移、FakeClock、MockProvider、Channel 接口和 ADR；核实 NanoBot 候选资料，不接入未验证 SDK | 单元测试 11/11 PASS；临时库迁移、重复迁移与完整性 PASS；Uvicorn 独立进程尚未启动；NanoBot/微信为 `BLOCKED_EXTERNAL` |
-| M1 聊天闭环 | 本地管理员初始化与登录；单用户 Web 聊天、事件去重/租约、Outbox、Mock 模型、结构化校验、预算门控、人格配置、失败可见 | R01–R04、R11、R13；T01–T03 加认证、CSRF、API 契约及重启测试；Mock E2E 在本机通过 |
+| M0 基础 | 提供 Python 3.12；锁定依赖；完成配置校验、SQLite WAL/迁移、FakeClock、MockProvider、Channel 接口和 ADR | 单元测试及临时库迁移 PASS；独立 Uvicorn 的 M1 本机冒烟通过；NanoBot/微信为 `BLOCKED_EXTERNAL` |
+| M1 聊天闭环 | 本地管理员初始化与登录；单用户 Web 聊天、事件去重/租约、Mock 模型、结构化校验、预算门控、失败可见 | R01–R04、R11、R13；T01–T03 加认证、CSRF、API 契约及重启测试；44 项本机测试和浏览器 Mock E2E PASS |
 | M2 记忆与生活状态 | 来源明确的候选提取、中文检索、冲突更正、自我模型/世界事件、依赖追踪、删除预览/确认与抑制标记 | R05–R08；T04–T06、T20 加中文检索、事件正文删除、跨时区和备份后删除测试 |
 | M3 意图与自主策略 | 持久意图状态机、FakeClock 调度、quiet hours、频次/类别权限、预算硬门控、显式反馈、发送前复核 | R09–R13、R18；T07–T11 加禁用默认无副作用、取消竞态、越权和状态机测试 |
 | M4 数字活动与受控成长 | 只读工具注册表、证据链、SSRF 防护、课程/经验记录、受限 DSL、隔离评估与人工批准 | R14–R17、R20；T12–T15 加工具授权、证据和回滚测试；生成代码仍默认禁用 |
@@ -73,19 +73,19 @@
 ## 待验证项
 
 - **本机环境：** 已创建 `.venv`，并通过 `.python-version` 固定 Python 3.12.16；活动克隆为 `D:\Code\loverghost-publish`。原始导入目录 `D:\Code\loverghost` 不执行 `git init`。
-- **依赖：** `uv.lock` 已固定 Python 3.12.16 环境的运行与测试依赖；本地测试通过。
+- **依赖：** `uv.lock` 已固定 Python 3.12.16 环境的运行与测试依赖；预算时区使用 `tzdata`，避免 Windows 缺少 IANA 时区数据库。
 - **SQLite：** 目标 Python/SQLite 构建是否包含 FTS5；中文二元切词方案、WAL 恢复和一致性备份实测。
 - **第三方能力：** 官方 DeepSeek 模型 ID、输入/输出价格与结构化输出行为；NanoBot 版本/许可证/入站/主动出站；真实渠道的合规接口、凭据寿命、幂等与消息状态查询。价格未知前禁止真实付费调用。
 - **生产部署：** Linux 2GB 内存、TLS/反向代理、权限隔离、供应商额度硬上限、加密备份和真实 72h 运行，必须单独实测；未经授权不部署、不发送。
 
 ## 本轮证据与限制
 
-- 远端基线提交包含 19 个现有规范/配置文件；M0 工作树额外包含 `app/`、`tests/`、`pyproject.toml` 和 `uv.lock`。`.venv/` 与 `.python/` 均由 `.gitignore` 排除。
+- 规范/配置文件作为产品契约；M0/M1 代码均在本地 `main` 分支形成中文提交。`.venv/` 与 `.python/` 由 `.gitignore` 排除。
 - 系统 `py -0p` 仍仅列出 Python 3.14.3；项目 `D:\Code\loverghost-publish\.venv\Scripts\python.exe --version` 返回 Python 3.12.16，`sys.prefix` 指向项目 `.venv`，`sys.base_prefix` 指向项目 `.python`。
 - `git status`/`git log` 在克隆的工作区可用；项目基线、M0 代码和 Python 环境配置均已按中文提交信息推送至 `main`。
-- 最终 `pytest` 运行：11 项全部通过，无警告。首次运行发现 Starlette TestClient 弃用普通 `httpx` 的警告，已切换到 `httpx2` 并重锁依赖后复跑通过。
+- 当前完整 `pytest` 运行：44 项全部通过，无跳过。预算专项 8 项通过，工作器/预算联测 4 项通过。首次发现 Windows 环境缺少 IANA 时区数据库，已锁定 `tzdata` 依赖并验证修复。
 - 临时数据库迁移两次运行分别返回 `migration_applied` 和 `schema_up_to_date`；SQLite 报告 WAL 模式、schema v1、`integrity_check=ok`。临时文件位于系统 `%TEMP%`。
-- 未启动独立 Uvicorn 进程；未进行真实模型调用、外部渠道发送或部署。以上未验证项没有被标记为成功。
+- M1 已启动独立 Uvicorn 并使用合成临时数据库完成登录→聊天→重载历史→登出浏览器冒烟；未进行真实模型调用、外部渠道发送或部署。以上外部能力没有被标记为成功。
 
 ## M0 代码与测试映射
 
@@ -99,13 +99,14 @@
 
 readiness、Web 聊天、登录和 Mock E2E 尚未完成，属于后续阶段。
 
-## M1 进行中：认证基础
+## M1 已完成：认证、聊天与 Mock 预算门控
 
 - 新增 schema v2，包含单管理员密码盐值/摘要和仅保存令牌摘要的会话表；摘要固定为 32 字节，密码盐值固定为 16 字节，并为会话过期清理建立索引。
 - 迁移器现检查版本历史连续性，避免数据库带有缺失迁移记录时静默跳过版本。
 - 代码与测试路径：`app/storage/db.py`、`migrations/0002_auth_sessions.sql`、`tests/unit/test_storage.py`。
 - 验证命令：`.\.venv\Scripts\python.exe -m pytest`。
-- 验证结果：Python 3.12.16 / pytest 8.4.2，全套 **35 passed in 5.49s**，无警告；覆盖认证/CSRF、幂等入队、Mock E2E、重启后历史与事件状态恢复、过期租约恢复、provider schema 拒绝、有界重试，以及静态 Web 页/资源路由。
+- 验证结果：Python 3.12.16 / pytest 8.4.2，全套 **44 passed in 6.50s**，无跳过；新增 8 项预算账本测试，覆盖日/月限额、结算、未知用量占额、超额熔断、时区跨日、并发预留和取消释放；工作器验证预算耗尽时不调用 Provider。
 - 代码与测试路径：`app/auth/`、`app/chat/`、`app/web/`、`app/cli.py`、`app/main.py`、`spec/openapi.yaml`、`tests/unit/test_auth.py`、`tests/unit/test_auth_api.py`、`tests/unit/test_chat_api.py`、`tests/unit/test_chat_store.py`、`tests/unit/test_chat_worker.py`、`tests/unit/test_sessions.py`、`tests/unit/test_openapi.py`、`tests/unit/test_web.py`。
-- 阶段状态：数据库认证基础和本地管理员初始化通过；M1 整体仍未完成。
-- 下一步：以真实 Uvicorn 子进程完成按 README 启动、登录、Mock 回复与重启恢复验收；随后进入 M2 记忆/生活状态。
+- 阶段状态：M1 本地阶段门完成。用户聊天由 Mock 处理，日/月预算来自配置，预算时间按用户时区；实际外部模型价格和真实账单结算仍为 `BLOCKED_EXTERNAL`。
+- 本机浏览器冒烟：独立 Uvicorn `127.0.0.1:8765`，healthz、首页/静态资源、登录、POST 聊天、事件完成、两条历史消息重载、登出均成功；无浏览器 JS 控制台错误。仅使用合成数据与本地临时数据库。
+- 下一步：进入 M2，先实现来源可追踪的记忆候选、中文检索和确认/更正状态，再实现依赖追踪、删除预览/确认与重启验证。真实模型提取继续使用 Mock/确定性规则。

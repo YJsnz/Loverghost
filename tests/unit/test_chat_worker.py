@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from app.chat.store import enqueue_message, get_event_status
 from app.chat.worker import ChatWorker
+from app.budget.service import reserve_model_call, settle_model_call
 from app.clock import FakeClock
 from app.storage.db import migrate, open_database
 
@@ -78,6 +79,9 @@ def test_mock_worker_completes_event_and_persists_zero_cost_call(tmp_path) -> No
         assert call["status"] == "settled"
         assert call["reserved_micro"] == call["actual_micro"] == 0
         assert '"mode":"mock"' in call["usage_json"]
+        assert connection.execute(
+            "SELECT COUNT(*) FROM budget_periods WHERE used_micro=0 AND reserved_micro=0"
+        ).fetchone()[0] == 2
     finally:
         connection.close()
 
@@ -160,5 +164,61 @@ def test_worker_reclaims_expired_lease_and_rejects_invalid_provider_schema(tmp_p
         status = get_event_status(connection, invalid_event.event_id)
         assert status["status"] == "dead"
         assert status["error_code"] == "invalid_provider_result"
+    finally:
+        connection.close()
+
+
+def test_worker_stops_before_provider_call_when_budget_is_exhausted(tmp_path) -> None:
+    database = tmp_path / "lifeagent.db"
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    connection = open_database(database)
+    try:
+        migrate(connection)
+    finally:
+        connection.close()
+    existing = reserve_model_call(
+        database,
+        call_id="existing-call",
+        event_id=None,
+        provider="mock",
+        model="mock-v1",
+        purpose="chat",
+        now=now,
+        estimate_micro=1,
+        daily_limit_micro=10,
+        monthly_limit_micro=10,
+        timezone_name="UTC",
+        price_version="test",
+    )
+    settle_model_call(
+        database,
+        existing,
+        actual_micro=1,
+        usage={"cost_micro": 1},
+        provider_request_id=None,
+        finished_at=now,
+    )
+    event = _enqueue(database, now)
+
+    class MustNotRunProvider:
+        async def generate(self, request):
+            raise AssertionError("provider called despite exhausted budget")
+
+    worker = ChatWorker(
+        database,
+        FakeClock(now),
+        provider=MustNotRunProvider(),
+        daily_budget_micro=0,
+        monthly_budget_micro=10,
+        budget_timezone="UTC",
+    )
+    assert asyncio.run(worker.run_once()) is True
+
+    connection = open_database(database)
+    try:
+        status = get_event_status(connection, event.event_id)
+        assert status["status"] == "dead"
+        assert status["error_code"] == "budget_exhausted"
+        assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 1
     finally:
         connection.close()
