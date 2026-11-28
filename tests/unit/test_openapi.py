@@ -11,6 +11,20 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     contract_path = Path(__file__).resolve().parents[2] / "spec" / "openapi.yaml"
     contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
     implementation = create_app().openapi()
+    methods = {"get", "post", "put", "patch", "delete", "options", "head", "trace"}
+    contract_routes = {
+        (path, method)
+        for path, operations in contract["paths"].items()
+        for method in operations
+        if method in methods
+    }
+    implementation_routes = {
+        (path, method)
+        for path, operations in implementation["paths"].items()
+        for method in operations
+        if method in methods
+    }
+    assert contract_routes == implementation_routes
 
     for path, method in (
         ("/v1/auth/login", "post"),
