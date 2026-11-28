@@ -449,6 +449,14 @@
                     <input id="autonomy-min-interval" type="number" min="0" max="10080" step="1" required>
                     <small id="autonomy-interval-floor-note"></small>
                   </label>
+                  <label for="autonomy-quiet-start">个人静默开始时间
+                    <input id="autonomy-quiet-start" type="time" required>
+                    <small id="autonomy-quiet-note"></small>
+                  </label>
+                  <label for="autonomy-quiet-end">个人静默结束时间
+                    <input id="autonomy-quiet-end" type="time" required>
+                    <small>可延长静默窗口，不能缩短服务器时段。</small>
+                  </label>
                   <label for="autonomy-daily-budget">每日模型费用上限（元）
                     <input id="autonomy-daily-budget" type="number" min="0" step="0.000001" required>
                     <small id="autonomy-daily-budget-note"></small>

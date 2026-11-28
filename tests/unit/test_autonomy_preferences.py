@@ -56,12 +56,21 @@ def _database(path) -> None:
         connection.close()
 
 
-def _profile(*, enabled: bool = True, categories: list[str] | None = None, wechat: bool = False):
+def _profile(
+    *,
+    enabled: bool = True,
+    categories: list[str] | None = None,
+    wechat: bool = False,
+    quiet_start: str = "22:30",
+    quiet_end: str = "08:00",
+):
     return AutonomyProfile(
         autonomy_enabled=enabled,
         allowed_categories=categories or ["intention_reminder"],
         max_nonessential_messages_daily=1,
         minimum_interval_minutes=180,
+        quiet_start=quiet_start,
+        quiet_end=quiet_end,
         wechat_proactive_enabled=wechat,
     )
 
@@ -130,6 +139,7 @@ def test_server_limits_reject_expansion_and_research_without_both_capabilities(t
         for changed, code in (
             ({"max_nonessential_messages_daily": 3}, "daily_limit_exceeds_server_cap"),
             ({"minimum_interval_minutes": 30}, "message_interval_below_server_floor"),
+            ({"quiet_start": "23:00"}, "quiet_hours_below_server_floor"),
             ({"allowed_categories": ["cognitive_research"]}, "category_not_server_allowed"),
             ({"daily_model_budget_micro": settings.budget.daily_micro + 1}, "daily_budget_exceeds_server_cap"),
             ({"monthly_model_budget_micro": settings.budget.monthly_micro + 1}, "monthly_budget_exceeds_server_cap"),
@@ -202,6 +212,8 @@ def test_legacy_profile_without_personal_budgets_inherits_server_limits(tmp_path
         )
         snapshot = get_autonomy_profile(connection, settings=settings)
         assert snapshot.state == "configured"
+        assert snapshot.profile.quiet_start == settings.autonomy.quiet_start
+        assert snapshot.profile.quiet_end == settings.autonomy.quiet_end
         assert snapshot.effective.daily_model_budget_micro == settings.budget.daily_micro
         assert snapshot.effective.monthly_model_budget_micro == settings.budget.monthly_micro
     finally:
@@ -318,6 +330,150 @@ def test_profile_reduction_cancels_withdrawn_pending_actions_but_keeps_sending_u
         assert connection.execute(
             "SELECT status FROM outbox WHERE id='outbox-sending'"
         ).fetchone()[0] == "sending"
+    finally:
+        connection.close()
+
+
+def test_personal_quiet_hours_can_extend_but_not_shrink_server_window_across_midnight(tmp_path) -> None:
+    database = tmp_path / "autonomy-quiet-window.db"
+    _database(database)
+    base = _settings()
+    settings = base.model_copy(
+        update={
+            "autonomy": base.autonomy.model_copy(
+                update={"quiet_start": "23:00", "quiet_end": "06:00"}
+            )
+        }
+    )
+    connection = open_database(database)
+    try:
+        current = get_autonomy_profile(connection, settings=settings)
+        wider = _profile(quiet_start="22:00", quiet_end="07:00")
+        saved = update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=0,
+                ceiling_fingerprint=current.ceiling_fingerprint,
+                profile=wider,
+            ),
+            settings=settings,
+            now=NOW,
+        )
+        assert saved.effective.quiet_start == "22:00"
+        assert saved.effective.quiet_end == "07:00"
+        try:
+            update_autonomy_profile(
+                connection,
+                update=AutonomyProfileUpdate(
+                    revision=1,
+                    ceiling_fingerprint=current.ceiling_fingerprint,
+                    profile=_profile(quiet_start="23:30", quiet_end="06:00"),
+                ),
+                settings=settings,
+                now=NOW,
+            )
+        except AutonomyProfileViolation as exc:
+            assert exc.code == "quiet_hours_below_server_floor"
+        else:
+            raise AssertionError("a personal quiet window must not narrow the server window")
+    finally:
+        connection.close()
+
+
+def test_shortening_personal_quiet_window_cancels_pending_outbox(tmp_path) -> None:
+    database = tmp_path / "autonomy-quiet-revoke.db"
+    _database(database)
+    settings = _settings()
+    connection = open_database(database)
+    try:
+        fingerprint = get_autonomy_profile(connection, settings=settings).ceiling_fingerprint
+        previous = _profile(quiet_start="21:00", quiet_end="09:00")
+        update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=0, ceiling_fingerprint=fingerprint, profile=previous
+            ),
+            settings=settings,
+            now=NOW,
+        )
+        connection.execute(
+            "INSERT INTO actions(id,kind,reason_code,evidence_json,decision_json,status,created_at) "
+            "VALUES ('action-quiet', 'notify', 'test', '[]', ?, 'pending', ?)",
+            (json.dumps({"category": "cognitive_share"}), NOW.isoformat()),
+        )
+        connection.execute(
+            "INSERT INTO outbox(id,action_id,channel,target_ref,payload_json,status,created_at,updated_at) "
+            "VALUES ('outbox-quiet', 'action-quiet', 'personal_wechat', 'owner', ?, 'pending', ?, ?)",
+            (json.dumps({"category": "cognitive_share"}), NOW.isoformat(), NOW.isoformat()),
+        )
+        updated = previous.model_copy(update={"quiet_start": "22:00", "quiet_end": "08:30"})
+        result = update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=1, ceiling_fingerprint=fingerprint, profile=updated
+            ),
+            settings=settings,
+            now=NOW,
+        )
+        assert result.cancelled_pending_count == 1
+        assert connection.execute(
+            "SELECT status FROM outbox WHERE id='outbox-quiet'"
+        ).fetchone()[0] == "cancelled"
+    finally:
+        connection.close()
+
+
+def test_worker_uses_personal_quiet_hours_for_due_reminder_gate(tmp_path) -> None:
+    database = tmp_path / "autonomy-quiet-worker.db"
+    _database(database)
+    settings = _settings(categories=["intention_reminder"])
+    connection = open_database(database)
+    try:
+        current = get_autonomy_profile(connection, settings=settings)
+        intention = create_intention(
+            connection,
+            title="检查明天安排",
+            goal="到期时提醒我看一下明天的计划",
+            scope={"kind": "local_reminder"},
+            due_at="2026-11-29T12:05:00+00:00",
+            expires_at=None,
+            priority=2,
+            idempotency_key="personal-quiet-reminder",
+            now=NOW,
+        )
+        from app.autonomy.intentions import transition_intention
+
+        transition_intention(
+            connection,
+            intention_id=intention["id"],
+            revision=1,
+            action="start",
+            idempotency_key="personal-quiet-reminder-start",
+            now=NOW,
+        )
+        update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=0,
+                ceiling_fingerprint=current.ceiling_fingerprint,
+                profile=_profile(quiet_start="19:00", quiet_end="09:00"),
+            ),
+            settings=settings,
+            now=NOW,
+        )
+    finally:
+        connection.close()
+    clock = FakeClock(NOW)
+    worker = AutonomyWorker(database, clock, enabled=True, settings=settings)
+    clock.advance(minutes=6)
+    assert worker.run_once() == 1
+    connection = open_database(database)
+    try:
+        action = connection.execute(
+            "SELECT reason_code FROM actions WHERE intention_id=?", (intention["id"],)
+        ).fetchone()
+        assert action["reason_code"] == "quiet_hours"
+        assert connection.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] == 0
     finally:
         connection.close()
 

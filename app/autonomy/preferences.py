@@ -28,6 +28,8 @@ class AutonomyProfile(_StrictModel):
     allowed_categories: list[str] = Field(default_factory=list, max_length=32)
     max_nonessential_messages_daily: int = Field(ge=0, le=MAX_USER_DAILY_MESSAGES)
     minimum_interval_minutes: int = Field(ge=0, le=MAX_USER_INTERVAL_MINUTES)
+    quiet_start: str = Field(default="22:30", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    quiet_end: str = Field(default="08:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     wechat_proactive_enabled: bool = False
     daily_model_budget_micro: int | None = Field(default=None, ge=0)
     monthly_model_budget_micro: int | None = Field(default=None, ge=0)
@@ -94,6 +96,21 @@ class AutonomyProfileViolation(ValueError):
         super().__init__(message)
         self.code = code
         self.status_code = status_code
+
+
+def _quiet_minutes(start: str, end: str) -> frozenset[int]:
+    start_hour, start_minute = (int(part) for part in start.split(":"))
+    end_hour, end_minute = (int(part) for part in end.split(":"))
+    start_value = start_hour * 60 + start_minute
+    end_value = end_hour * 60 + end_minute
+    duration = (end_value - start_value) % (24 * 60)
+    return frozenset((start_value + offset) % (24 * 60) for offset in range(duration))
+
+
+def _quiet_profile_covers(server_start: str, server_end: str, profile: AutonomyProfile) -> bool:
+    return _quiet_minutes(server_start, server_end).issubset(
+        _quiet_minutes(profile.quiet_start, profile.quiet_end)
+    )
 
 
 def _ceiling_values(settings: Settings) -> dict[str, object]:
@@ -174,6 +191,8 @@ def _default_profile(settings: Settings) -> AutonomyProfile:
         allowed_categories=[],
         max_nonessential_messages_daily=0,
         minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
+        quiet_start=settings.autonomy.quiet_start,
+        quiet_end=settings.autonomy.quiet_end,
         wechat_proactive_enabled=False,
         daily_model_budget_micro=settings.budget.daily_micro,
         monthly_model_budget_micro=settings.budget.monthly_micro,
@@ -186,6 +205,7 @@ def _profile_within_limits(profile: AutonomyProfile, limits: AutonomyProfileLimi
         and profile.max_nonessential_messages_daily <= limits.max_nonessential_messages_daily
         and profile.minimum_interval_minutes >= limits.minimum_interval_floor
         and profile.minimum_interval_minutes <= MAX_USER_INTERVAL_MINUTES
+        and _quiet_profile_covers(limits.quiet_start, limits.quiet_end, profile)
         and profile.max_nonessential_messages_daily <= MAX_USER_DAILY_MESSAGES
         and (
             profile.daily_model_budget_micro is None
@@ -219,6 +239,8 @@ def _effective_profile(
         minimum_interval_minutes=max(
             profile.minimum_interval_minutes, limits.minimum_interval_floor
         ),
+        quiet_start=profile.quiet_start,
+        quiet_end=profile.quiet_end,
         daily_model_budget_micro=min(
             limits.daily_model_budget_micro
             if profile.daily_model_budget_micro is None
@@ -261,7 +283,13 @@ def get_autonomy_profile(
     profile = default
     if raw_value is not None:
         try:
-            stored = _StoredProfile.model_validate_json(raw_value)
+            payload = json.loads(raw_value)
+            if isinstance(payload, dict):
+                stored_profile = payload.get("profile")
+                if isinstance(stored_profile, dict):
+                    stored_profile.setdefault("quiet_start", settings.autonomy.quiet_start)
+                    stored_profile.setdefault("quiet_end", settings.autonomy.quiet_end)
+            stored = _StoredProfile.model_validate(payload)
             if stored.ceiling_fingerprint != _ceiling_fingerprint(settings):
                 state = "review_required"
             elif not _profile_within_limits(stored.profile, limits):
@@ -308,6 +336,12 @@ def _validate_update(
         raise AutonomyProfileViolation(
             "message_interval_below_server_floor", "主动消息间隔不能短于服务器下限。", status_code=400
         )
+    if not _quiet_profile_covers(limits.quiet_start, limits.quiet_end, profile):
+        raise AutonomyProfileViolation(
+            "quiet_hours_below_server_floor",
+            "个人静默时段必须完整覆盖服务器静默时段，只能延长、不能缩短。",
+            status_code=400,
+        )
     if (
         profile.daily_model_budget_micro is not None
         and profile.daily_model_budget_micro > limits.daily_model_budget_micro
@@ -351,6 +385,9 @@ def _cancel_withdrawn_outbox(
         or not set(previous.allowed_categories).issubset(updated.allowed_categories)
         or updated.max_nonessential_messages_daily < previous.max_nonessential_messages_daily
         or updated.minimum_interval_minutes > previous.minimum_interval_minutes
+        or not _quiet_minutes(previous.quiet_start, previous.quiet_end).issubset(
+            _quiet_minutes(updated.quiet_start, updated.quiet_end)
+        )
         or (
             updated.daily_model_budget_micro is not None
             and previous.daily_model_budget_micro is not None

@@ -116,6 +116,9 @@ const autonomyDailyLimitInput = document.querySelector("#autonomy-daily-limit");
 const autonomyDailyCapNote = document.querySelector("#autonomy-daily-cap-note");
 const autonomyMinIntervalInput = document.querySelector("#autonomy-min-interval");
 const autonomyIntervalFloorNote = document.querySelector("#autonomy-interval-floor-note");
+const autonomyQuietStartInput = document.querySelector("#autonomy-quiet-start");
+const autonomyQuietEndInput = document.querySelector("#autonomy-quiet-end");
+const autonomyQuietNote = document.querySelector("#autonomy-quiet-note");
 const autonomyDailyBudgetInput = document.querySelector("#autonomy-daily-budget");
 const autonomyDailyBudgetNote = document.querySelector("#autonomy-daily-budget-note");
 const autonomyMonthlyBudgetInput = document.querySelector("#autonomy-monthly-budget");
@@ -1576,7 +1579,12 @@ function renderAutonomyProfile(snapshot) {
     limits.minimum_interval_floor,
   ));
   autonomyMinIntervalInput.disabled = !limits.autonomy_ceiling_enabled;
-  autonomyIntervalFloorNote.textContent = `服务器最低间隔：${limits.minimum_interval_floor} 分钟；静默时段：${limits.quiet_start}–${limits.quiet_end}`;
+  autonomyIntervalFloorNote.textContent = `服务器最低间隔：${limits.minimum_interval_floor} 分钟`;
+  autonomyQuietStartInput.value = profile.quiet_start;
+  autonomyQuietEndInput.value = profile.quiet_end;
+  autonomyQuietStartInput.disabled = !limits.autonomy_ceiling_enabled;
+  autonomyQuietEndInput.disabled = !limits.autonomy_ceiling_enabled;
+  autonomyQuietNote.textContent = `服务器静默时段：${limits.quiet_start}–${limits.quiet_end}；个人设置必须完整覆盖此时段`;
   const dailyBudget = profile.daily_model_budget_micro ?? limits.daily_model_budget_micro;
   const monthlyBudget = profile.monthly_model_budget_micro ?? limits.monthly_model_budget_micro;
   autonomyDailyBudgetInput.max = budgetMicroToYuanInput(limits.daily_model_budget_micro);
@@ -1634,6 +1642,8 @@ async function saveAutonomyProfile(event) {
           allowed_categories: allowedCategories,
           max_nonessential_messages_daily: Number(autonomyDailyLimitInput.value),
           minimum_interval_minutes: Number(autonomyMinIntervalInput.value),
+          quiet_start: autonomyQuietStartInput.value,
+          quiet_end: autonomyQuietEndInput.value,
           daily_model_budget_micro: budgetYuanToMicro(autonomyDailyBudgetInput),
           monthly_model_budget_micro: budgetYuanToMicro(autonomyMonthlyBudgetInput),
           wechat_proactive_enabled: wechatProactive,
