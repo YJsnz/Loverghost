@@ -6,9 +6,9 @@
 ## 当前结论
 
 - **产品规范：已形成可用基线。** 单用户、中文优先、默认 Mock/无外发、SQLite 持久化、分阶段验收和明确的安全边界都已写入文档。
-- **工程实现：尚未开始。** 仓库中没有应用源码、测试、迁移、依赖声明/锁文件、CI、ADR 或部署脚本；README 也明确说明当前包只是开发输入。
-- **阶段：M0 未开始。** M0 的本机前置条件尚不满足：目前检测到 Python 3.14.3，未检测到 Python 3.12；系统 `python` 命令不可用。当前目录没有 Git 元数据，因此无法记录提交或用 Git diff 审查变更。依据根目录约定，本轮没有对非空目录擅自执行 `git init`。
-- **验证：未运行项目测试。** 当前没有项目测试或应用可运行；因此没有任何需求可标记 PASS。
+- **工程实现：M0 骨架进行中。** 已添加配置校验、UTC/FakeClock、严格模型契约、Mock Provider/Channel、SQLite WAL/首版迁移、迁移 CLI 和公开 liveness 端点；尚无聊天闭环，也未形成锁定依赖。
+- **阶段：M0 未完成。** 当前检测到 Python 3.14.3，未检测到 Python 3.12；全局环境没有 FastAPI、Pydantic、pytest。活动 Git 克隆位于 `D:\Code\loverghost-publish`；项目依赖仍是未锁定的范围，必须在目标运行时解析并验证。
+- **验证：测试已编写但未执行。** 依据根目录规则，运行新生成的应用和测试前需人工操作；同时目标 Python 3.12 尚不可用。因此没有任何需求或测试可标记 PASS。
 - **外部能力：BLOCKED_EXTERNAL。** DeepSeek 实际模型/价格/结构化输出能力、NanoBot 版本/许可/通道能力、微信或其他真实渠道的入站/主动出站与合规性，规范均注明尚未核实。后续可先做官方资料与接口能力核查，任何真实付费调用、真实发送或部署仍需单独授权。
 
 ## 规范质量评估
@@ -62,7 +62,7 @@
 
 | 阶段 | 行动 | 阶段门 / 需求映射 |
 |---|---|---|
-| M0 基础 | 恢复可审查的版本控制环境；提供 Python 3.12；建立精确依赖锁、配置校验、SQLite WAL/迁移、FakeClock、MockProvider、Web Channel 接口和 ADR；核实 NanoBot 候选资料，不接入未验证 SDK | 新环境离线启动、迁移可重复、Mock/假时钟可用；记录 NanoBot/微信为已验证或 `BLOCKED_EXTERNAL`；暂无专属现有测试，先补 M0 测试 |
+| M0 基础 | 提供 Python 3.12；锁定依赖；完成配置校验、SQLite WAL/迁移、FakeClock、MockProvider、Channel 接口和 ADR；核实 NanoBot 候选资料，不接入未验证 SDK | 新环境离线启动、迁移可重复、Mock/假时钟可用；`tests/unit/` 已补基础用例但尚未运行；NanoBot/微信保持核实或 `BLOCKED_EXTERNAL` |
 | M1 聊天闭环 | 本地管理员初始化与登录；单用户 Web 聊天、事件去重/租约、Outbox、Mock 模型、结构化校验、预算门控、人格配置、失败可见 | R01–R04、R11、R13；T01–T03 加认证、CSRF、API 契约及重启测试；Mock E2E 在本机通过 |
 | M2 记忆与生活状态 | 来源明确的候选提取、中文检索、冲突更正、自我模型/世界事件、依赖追踪、删除预览/确认与抑制标记 | R05–R08；T04–T06、T20 加中文检索、事件正文删除、跨时区和备份后删除测试 |
 | M3 意图与自主策略 | 持久意图状态机、FakeClock 调度、quiet hours、频次/类别权限、预算硬门控、显式反馈、发送前复核 | R09–R13、R18；T07–T11 加禁用默认无副作用、取消竞态、越权和状态机测试 |
@@ -72,7 +72,7 @@
 
 ## 待验证项
 
-- **本机环境：** 安装/选择 Python 3.12 并确认 `py -3.12`、`python` 或项目启动器可复现；为代码提供可审查的 Git 工作区。未核实系统级版本控制状态的来源，不在当前非空目录初始化仓库。
+- **本机环境：** 安装/选择 Python 3.12 并确认 `py -3.12`、`python` 或项目启动器可复现；活动克隆为 `D:\Code\loverghost-publish`。原始导入目录 `D:\Code\loverghost` 不执行 `git init`。
 - **依赖：** 在 Python 3.12 下选择并锁定 FastAPI、Pydantic v2、pytest 等实际兼容版本；当前全局 Python 3.14 环境未列出这些项目依赖，且全局依赖不应视为项目环境。
 - **SQLite：** 目标 Python/SQLite 构建是否包含 FTS5；中文二元切词方案、WAL 恢复和一致性备份实测。
 - **第三方能力：** 官方 DeepSeek 模型 ID、输入/输出价格与结构化输出行为；NanoBot 版本/许可证/入站/主动出站；真实渠道的合规接口、凭据寿命、幂等与消息状态查询。价格未知前禁止真实付费调用。
@@ -80,7 +80,19 @@
 
 ## 本轮证据与限制
 
-- 文件清单中仅有规范、配置示例和接口/数据/验收契约；没有 `app/`、`tests/`、`pyproject.toml`、requirements/锁文件、CI 或迁移目录。
+- 远端基线提交包含 19 个现有规范/配置文件；M0 工作树现在额外包含 `app/`、`tests/` 和 `pyproject.toml`，并未生成依赖锁文件。
 - `python --version` 未找到 `python` 命令；`py -0p` 仅列出 Python 3.14；`py -3.12 --version` 未找到合适运行时；`py -3.14 --version` 返回 3.14.3。
-- `git status` 和 `git log` 返回当前目录不是 Git 仓库。
-- 未运行项目测试、应用启动、数据库迁移、真实模型调用、外部渠道发送或部署。以上未验证项没有被标记为成功。
+- `git status`/`git log` 在克隆的工作区可用；提交 `9e09830` 已推送至 `main`。
+- 本轮新增单元测试，但未运行测试、应用启动或数据库迁移；也未进行真实模型调用、外部渠道发送或部署。以上未验证项没有被标记为成功。
+
+## M0 代码与测试映射
+
+| 代码路径 | 测试路径 | 验证点 | 状态 |
+|---|---|---|---|
+| `app/clock.py` | `tests/unit/test_clock.py` | UTC 时钟、FakeClock 推进、拒绝无时区时间 | NOT_RUN |
+| `app/providers/`、`app/channels/` | `tests/unit/test_provider.py` | Mock 标识、确定性回复、通道幂等键 | NOT_RUN |
+| `app/storage/db.py`、`app/cli.py`、`spec/schema.sql` | `tests/unit/test_storage.py` | WAL/外键、迁移重复调用、迁移失败回滚 | NOT_RUN |
+| `app/settings.py` | `tests/unit/test_settings.py` | 默认关闭外部动作、严格字段、拒绝未实现 provider | NOT_RUN |
+| `app/main.py` | `tests/unit/test_main.py` | liveness 响应 | NOT_RUN |
+
+所有上述测试均待 Python 3.12 环境和人工运行授权；依赖锁、readiness、Web 聊天、登录和 Mock E2E 尚未完成。

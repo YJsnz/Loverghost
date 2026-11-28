@@ -24,3 +24,16 @@
 ## 规范优先级
 
 安全与权限硬约束 > AGENTS.md > 需求与验收 > 接口与数据规范 > 算法建议。发现矛盾写入 ADR 并更新相关测试，不得静默改变契约。SQL、JSON Schema、OpenAPI 为初始契约；实际实现需经过迁移和测试。所有性能、费用和时间均为目标，非实测。
+
+## M0 本地开发入口（尚未验证）
+
+当前代码只提供基础配置校验、SQLite 初始化、liveness 检查、UTC/FakeClock 和 Mock 适配器；聊天闭环和受保护的 readiness 检查尚未实现。以下命令是预期入口，需在 Python 3.12 环境验证后才能作为已验收命令使用：
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python -m pip install -e ".[test]"
+.\.venv\Scripts\python -m app.cli migrate
+.\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+目前仅接受 Mock provider；真实模型和渠道尚未实现。项目测试需要在 Python 3.12 下运行，当前没有测试结果。
