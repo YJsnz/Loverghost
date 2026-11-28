@@ -10,7 +10,8 @@
 - 在现有聊天 worker 中增加可选 DeepSeek Chat Completions provider；默认配置继续使用 Mock，不能因新增 provider 自动产生网络请求。
 - 第三方密钥只从进程环境读取，不进入配置对象、数据库、日志或版本控制；API endpoint 固定为 `https://api.deepseek.com/chat/completions`，不允许把密钥转发到自定义主机。
 - 当前官方文档列出 `deepseek-flash` 与 `deepseek-v4-pro`，并说明价格会变动、按美元计价且会依据时段/缓存命中变化。预算配置因此使用运维者确认的人民币“每百万 token 上限单价”，按未命中输入价格和输出价格估算；DeepSeek 未配置模型 ID、密钥、两个价格上限、已核实标志及现有预算上限时不得启动真实调用。
-- 仅接入文本聊天；关闭 thinking，不请求工具，不保存 reasoning 内容。API 请求/响应使用固定 schema 校验，超时或结果未知时保留不确定预算，不盲目自动重发。
+- 主模型目标为 `deepseek-flash`（官方对应 DeepSeek-V4.1-Flash-1017），思考强度使用 `reasoning_effort=low`；不请求工具，不读取或保存响应中的 `reasoning_content`。API 请求/响应使用固定 schema 校验，超时或结果未知时保留不确定预算，不盲目自动重发。
+- DeepSeek provider 会收到本轮微信正文及实际组装的记忆/生活状态上下文。启用真实调用前需确认可将这些个人资料发送给云服务，并复核 Open Platform 当前隐私/服务条款；本轮只做合成数据的本地测试。
 
 ### 实施顺序
 
@@ -21,7 +22,7 @@
 
 ### 待验证项
 
-- API 请求与响应契约、模型 ID、usage 字段、错误分类：以 [DeepSeek Chat Completions 文档](https://api-docs.deepseek.com/api/create-chat-completion/) 为实现依据，使用本地合成 HTTP 测试；真实服务响应仍需单独验收。
+- API 请求与响应契约、模型 ID、low 思考强度、usage 字段、错误分类：以 [DeepSeek Chat Completions 文档](https://api-docs.deepseek.com/api/create-chat-completion/) 和 [Thinking Mode 文档](https://api-docs.deepseek.com/guides/thinking_mode/) 为实现依据，使用本地合成 HTTP 测试；真实服务响应仍需单独验收。
 - 价格与调用上限：[官方 Models & Pricing](https://api-docs.deepseek.com/quick_start/pricing/) 显示价格可调整并随时段与缓存情况变化；部署者必须在调用前人工确认并填写人民币上限价格。真实账单精确对账仍为 `BLOCKED_EXTERNAL`。
 - 全量本地功能是否能从新版本启动且保持 Mock 默认、数据重启一致、权限/删除/预算测试通过；Linux 2 GiB/72 小时 T18 仍需满足目标环境，不能由 Windows 短测替代。
 
