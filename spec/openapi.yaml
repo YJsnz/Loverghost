@@ -477,37 +477,6 @@ paths:
         in: query
         schema:
           type: string
-  /v1/skills:
-    get:
-      summary: Skill registry
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema: *id001
-        '400':
-          description: Invalid request
-        '401':
-          description: Unauthorized
-        '403':
-          description: Forbidden
-        '409':
-          description: Conflict
-        '429':
-          description: Rate or budget limit
-      parameters:
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          minimum: 1
-          maximum: 100
-          default: 30
-      - name: cursor
-        in: query
-        schema:
-          type: string
   /v1/actions:
     get:
       summary: Decision records
@@ -1039,7 +1008,277 @@ paths:
               required:
               - action_id
               - kind
-              - kind
+  /v1/growth/capabilities:
+    get:
+      summary: Read explicitly enabled growth capabilities
+      responses:
+        '200':
+          description: Feature switches; skill runtime and generated code remain disabled
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GrowthCapabilities'}
+        '401': {description: Unauthorized}
+  /v1/sources:
+    get:
+      summary: List stored public-source excerpts
+      parameters:
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 30}}
+      - {name: query, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
+      responses:
+        '200':
+          description: Public-source excerpts and evidence references
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicSourceList'}
+        '401': {description: Unauthorized}
+  /v1/sources/read:
+    post:
+      summary: Read one anonymous public HTTPS source
+      parameters:
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PublicSourceReadRequest'}
+      responses:
+        '201':
+          description: Extracted public text with source and tool-run evidence
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicSourceRecord'}
+        '400': {description: Invalid or unsafe URL}
+        '401': {description: Unauthorized}
+        '403': {description: Public reading disabled or CSRF failed}
+        '409': {description: Idempotency conflict or unresolved outcome}
+        '429': {description: Daily public-read limit}
+        '502': {description: Public source could not be read}
+  /v1/sources/{source_id}:
+    delete:
+      summary: Delete stored excerpt and redact its tool evidence
+      parameters:
+      - {name: source_id, in: path, required: true, schema: {type: string}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Source deleted}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF failed}
+        '404': {description: Source not found}
+  /v1/tool-runs:
+    get:
+      summary: List read-only public-source tool runs
+      parameters:
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200':
+          description: Tool outcomes without raw request arguments
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ToolRunList'}
+        '401': {description: Unauthorized}
+  /v1/learning/tasks:
+    get:
+      summary: List durable learning tasks
+      parameters:
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200':
+          description: Learning tasks with explicit status and attempts
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LearningTaskList'}
+        '401': {description: Unauthorized}
+    post:
+      summary: Create a proposed curriculum task
+      parameters:
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LearningTaskCreateRequest'}
+      responses:
+        '201':
+          description: Proposed local task; creation does not start learning
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LearningTaskRecord'}
+        '400': {description: Invalid task}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF failed}
+        '409': {description: Idempotency conflict}
+  /v1/learning/next:
+    get:
+      summary: Select the highest-ranked budget-eligible proposed task
+      responses:
+        '200':
+          description: Recommendation only; does not start the task
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LearningSelection'}
+        '401': {description: Unauthorized}
+        '403': {description: Learning is disabled}
+  /v1/learning/tasks/{task_id}/start:
+    post:
+      summary: Explicitly start one proposed learning task
+      parameters:
+      - {name: task_id, in: path, required: true, schema: {type: string}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Started task after daily-limit and budget checks
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LearningTaskRecord'}
+        '401': {description: Unauthorized}
+        '403': {description: Learning is disabled or CSRF failed}
+        '404': {description: Task not found}
+        '409': {description: Task status, daily limit, or budget conflict}
+  /v1/learning/tasks/{task_id}/attempts:
+    post:
+      summary: Record an attempt backed by a completed tool run
+      parameters:
+      - {name: task_id, in: path, required: true, schema: {type: string}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LearningAttemptRequest'}
+      responses:
+        '200':
+          description: Attempt recorded; third consecutive failure pauses the task
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LearningTaskRecord'}
+        '401': {description: Unauthorized}
+        '403': {description: Learning is disabled or CSRF failed}
+        '404': {description: Task not found}
+        '409': {description: Tool run or task state is invalid}
+  /v1/skills:
+    get:
+      summary: List versioned restricted-DSL skills
+      parameters:
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200':
+          description: Skill versions and evaluation evidence
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkillList'}
+        '401': {description: Unauthorized}
+    post:
+      summary: Create a constrained text-excerpt skill candidate
+      parameters:
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SkillCreateRequest'}
+      responses:
+        '201':
+          description: Candidate; arbitrary code is not accepted
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkillRecord'}
+        '400': {description: Invalid constrained DSL}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF failed}
+        '409': {description: Idempotency conflict}
+  /v1/skills/{skill_id}/{version}/evaluate:
+    post:
+      summary: Evaluate a candidate against ten fixed cases
+      parameters:
+      - {name: skill_id, in: path, required: true, schema: {type: string}}
+      - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Deterministic evaluation; no generated code executed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkillEvaluation'}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF failed}
+        '404': {description: Skill version not found}
+        '409': {description: Skill state or hash conflict}
+  /v1/skills/{skill_id}/{version}/approve:
+    post:
+      summary: Explicitly approve an evaluated skill version
+      parameters:
+      - {name: skill_id, in: path, required: true, schema: {type: string}}
+      - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Approval bound to hash, scope, target, and expiry
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkillRecord'}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF failed}
+        '404': {description: Skill version not found}
+        '409': {description: Skill is not pending review}
+  /v1/skills/{skill_id}/{version}/activate:
+    post:
+      summary: Select an approved version in the registry
+      parameters:
+      - {name: skill_id, in: path, required: true, schema: {type: string}}
+      - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Registry state changed; runtime remains disabled
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkillRecord'}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF failed}
+        '404': {description: Skill version not found}
+        '409': {description: Approval hash or expiry invalid}
+  /v1/skills/{skill_id}/rollback:
+    post:
+      summary: Roll back registry state to a previously approved version
+      parameters:
+      - {name: skill_id, in: path, required: true, schema: {type: string}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SkillRollbackRequest'}
+      responses:
+        '200':
+          description: Registry state rolled back; runtime remains disabled
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkillRecord'}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF failed}
+        '404': {description: Skill version not found}
+        '409': {description: Rollback target is not approved}
+  /v1/skills/{skill_id}/{version}/execute:
+    post:
+      summary: Deny production execution while skill runtime is disabled
+      parameters:
+      - {name: skill_id, in: path, required: true, schema: {type: string}}
+      - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        '403': {description: Skill runtime is disabled}
+        '409': {description: Skill has not been approved}
+        '401': {description: Unauthorized}
 components:
   schemas:
     SessionResponse:
@@ -1311,6 +1550,155 @@ components:
         kind: {type: string, enum: [helpful, irrelevant, disturbing, stop]}
         created_at: {type: string, format: date-time}
       required: [id, action_id, kind, created_at]
+    GrowthCapabilities:
+      type: object
+      additionalProperties: false
+      properties:
+        public_read_enabled: {type: boolean}
+        learning_enabled: {type: boolean}
+        generated_code_execution_enabled: {type: boolean, const: false}
+        skill_runtime_enabled: {type: boolean, const: false}
+      required: [public_read_enabled, learning_enabled, generated_code_execution_enabled, skill_runtime_enabled]
+    PublicSourceReadRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        url: {type: string, minLength: 1, maxLength: 2048}
+      required: [url]
+    PublicSourceRecord:
+      type: object
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        url: {type: string}
+        title: {type: string}
+        excerpt: {type: string, maxLength: 12000}
+        sha256: {type: string, minLength: 64, maxLength: 64}
+        fetched_at: {type: string, format: date-time}
+        evidence_id: {type: string}
+      required: [id, url, title, excerpt, sha256, fetched_at, evidence_id]
+    PublicSourceList:
+      type: object
+      additionalProperties: false
+      properties:
+        sources: {type: array, items: {$ref: '#/components/schemas/PublicSourceRecord'}}
+      required: [sources]
+    ToolRunList:
+      type: object
+      additionalProperties: false
+      properties:
+        runs:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              id: {type: string}
+              tool_name: {type: string}
+              status: {type: string}
+              error_code: {type: [string, 'null']}
+              source_title: {type: [string, 'null']}
+              started_at: {type: string, format: date-time}
+              finished_at: {type: [string, 'null'], format: date-time}
+            required: [id, tool_name, status, error_code, source_title, started_at, finished_at]
+      required: [runs]
+    LearningTaskCreateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        goal: {type: string, minLength: 1, maxLength: 500}
+        goal_value: {type: number, minimum: 0, maximum: 1}
+        knowledge_gap: {type: number, minimum: 0, maximum: 1}
+        loss_previous: {type: number, minimum: 0, maximum: 1, default: 0}
+        loss_recent: {type: number, minimum: 0, maximum: 1, default: 0}
+        estimated_cost_micro: {type: integer, minimum: 0, maximum: 10000000, default: 0}
+      required: [goal, goal_value, knowledge_gap]
+    LearningTaskRecord:
+      type: object
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        goal: {type: string}
+        status: {type: string, enum: [proposed, active, completed, paused]}
+        attempts: {type: integer, minimum: 0, maximum: 3}
+        goal_value: {type: number, minimum: 0, maximum: 1}
+        knowledge_gap: {type: number, minimum: 0, maximum: 1}
+        loss_previous: {type: number, minimum: 0, maximum: 1}
+        loss_recent: {type: number, minimum: 0, maximum: 1}
+        estimated_cost_micro: {type: integer, minimum: 0}
+        selected_score: {type: [number, 'null']}
+        paused_reason: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+        started_at: {type: [string, 'null'], format: date-time}
+      required: [id, goal, status, attempts, goal_value, knowledge_gap, loss_previous, loss_recent, estimated_cost_micro, selected_score, paused_reason, created_at, started_at]
+    LearningTaskList:
+      type: object
+      additionalProperties: false
+      properties:
+        tasks: {type: array, items: {$ref: '#/components/schemas/LearningTaskRecord'}}
+      required: [tasks]
+    LearningSelection:
+      type: object
+      additionalProperties: false
+      properties:
+        task: {anyOf: [{$ref: '#/components/schemas/LearningTaskRecord'}, {type: 'null'}]}
+        available_budget_micro: {type: integer, minimum: 0}
+      required: [task, available_budget_micro]
+    LearningAttemptRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        tool_run_id: {type: string, minLength: 1, maxLength: 120}
+      required: [tool_run_id]
+    SkillCreateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        skill_id: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,79}$'}
+        name: {type: string, minLength: 1, maxLength: 120}
+        dsl: {type: string, const: safe_text_excerpt.v1}
+        max_chars: {type: integer, minimum: 1, maximum: 3000}
+      required: [skill_id, name, dsl, max_chars]
+    SkillRecord:
+      type: object
+      additionalProperties: false
+      properties:
+        skill_id: {type: string}
+        version: {type: integer, minimum: 1}
+        name: {type: string}
+        status: {type: string, enum: [candidate, pending_review, approved, active, stale, rejected]}
+        dsl: {type: string, const: safe_text_excerpt.v1}
+        max_chars: {type: integer, minimum: 1, maximum: 3000}
+        implementation_hash: {type: string, minLength: 64, maxLength: 64}
+        evaluation: {type: [object, 'null'], additionalProperties: true}
+        approval_id: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+      required: [skill_id, version, name, status, dsl, max_chars, implementation_hash, evaluation, approval_id, created_at]
+    SkillList:
+      type: object
+      additionalProperties: false
+      properties:
+        skills: {type: array, items: {$ref: '#/components/schemas/SkillRecord'}}
+      required: [skills]
+    SkillEvaluation:
+      type: object
+      additionalProperties: false
+      properties:
+        skill_id: {type: string}
+        version: {type: integer, minimum: 1}
+        status: {type: string, enum: [pending_review, rejected]}
+        cases: {type: integer, minimum: 10}
+        passed: {type: integer, minimum: 0}
+        success_rate: {type: number, minimum: 0, maximum: 1}
+        security_passed: {type: integer, minimum: 0}
+        execution_enabled: {type: boolean, const: false}
+      required: [skill_id, version, status, cases, passed, success_rate, security_passed, execution_enabled]
+    SkillRollbackRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        version: {type: integer, minimum: 1}
+      required: [version]
   securitySchemes:
     bearerAuth:
       type: http

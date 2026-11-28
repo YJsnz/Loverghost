@@ -32,6 +32,23 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/intentions", "post"),
         ("/v1/intentions/{id}/transition", "post"),
         ("/v1/feedback", "post"),
+        ("/v1/growth/capabilities", "get"),
+        ("/v1/sources", "get"),
+        ("/v1/sources/read", "post"),
+        ("/v1/sources/{source_id}", "delete"),
+        ("/v1/tool-runs", "get"),
+        ("/v1/learning/tasks", "get"),
+        ("/v1/learning/tasks", "post"),
+        ("/v1/learning/next", "get"),
+        ("/v1/learning/tasks/{task_id}/start", "post"),
+        ("/v1/learning/tasks/{task_id}/attempts", "post"),
+        ("/v1/skills", "get"),
+        ("/v1/skills", "post"),
+        ("/v1/skills/{skill_id}/{version}/evaluate", "post"),
+        ("/v1/skills/{skill_id}/{version}/approve", "post"),
+        ("/v1/skills/{skill_id}/{version}/activate", "post"),
+        ("/v1/skills/{skill_id}/rollback", "post"),
+        ("/v1/skills/{skill_id}/{version}/execute", "post"),
     ):
         assert method in contract["paths"][path]
         assert method in implementation["paths"][path]
@@ -52,6 +69,10 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "IntentionRecord" in contract["components"]["schemas"]
     assert "IntentionListResponse" in contract["components"]["schemas"]
     assert "FeedbackRecord" in contract["components"]["schemas"]
+    assert "GrowthCapabilities" in contract["components"]["schemas"]
+    assert "PublicSourceRecord" in contract["components"]["schemas"]
+    assert "LearningTaskRecord" in contract["components"]["schemas"]
+    assert "SkillRecord" in contract["components"]["schemas"]
     assert any(
         parameter["name"] == "X-CSRF-Token"
         for parameter in contract["paths"]["/v1/deletions/confirm"]["post"]["parameters"]
@@ -60,6 +81,17 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/intentions", "post"),
         ("/v1/intentions/{id}/transition", "post"),
         ("/v1/feedback", "post"),
+        ("/v1/sources/read", "post"),
+        ("/v1/sources/{source_id}", "delete"),
+        ("/v1/learning/tasks", "post"),
+        ("/v1/learning/tasks/{task_id}/start", "post"),
+        ("/v1/learning/tasks/{task_id}/attempts", "post"),
+        ("/v1/skills", "post"),
+        ("/v1/skills/{skill_id}/{version}/evaluate", "post"),
+        ("/v1/skills/{skill_id}/{version}/approve", "post"),
+        ("/v1/skills/{skill_id}/{version}/activate", "post"),
+        ("/v1/skills/{skill_id}/rollback", "post"),
+        ("/v1/skills/{skill_id}/{version}/execute", "post"),
     ):
         assert any(
             parameter["name"] == "X-CSRF-Token" and parameter["required"]
