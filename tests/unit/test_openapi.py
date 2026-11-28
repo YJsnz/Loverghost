@@ -28,6 +28,10 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/world/events", "get"),
         ("/v1/world/events", "post"),
         ("/v1/world/events/{event_id}", "patch"),
+        ("/v1/intentions", "get"),
+        ("/v1/intentions", "post"),
+        ("/v1/intentions/{id}/transition", "post"),
+        ("/v1/feedback", "post"),
     ):
         assert method in contract["paths"][path]
         assert method in implementation["paths"][path]
@@ -45,7 +49,19 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "DeletionPreviewResponse" in contract["components"]["schemas"]
     assert "WorldEventRecord" in contract["components"]["schemas"]
     assert "SelfStateResponse" in contract["components"]["schemas"]
+    assert "IntentionRecord" in contract["components"]["schemas"]
+    assert "IntentionListResponse" in contract["components"]["schemas"]
+    assert "FeedbackRecord" in contract["components"]["schemas"]
     assert any(
         parameter["name"] == "X-CSRF-Token"
         for parameter in contract["paths"]["/v1/deletions/confirm"]["post"]["parameters"]
     )
+    for path, method in (
+        ("/v1/intentions", "post"),
+        ("/v1/intentions/{id}/transition", "post"),
+        ("/v1/feedback", "post"),
+    ):
+        assert any(
+            parameter["name"] == "X-CSRF-Token" and parameter["required"]
+            for parameter in contract["paths"][path][method]["parameters"]
+        )

@@ -369,7 +369,7 @@ paths:
           description: Success
           content:
             application/json:
-              schema: *id001
+              schema: {$ref: '#/components/schemas/IntentionListResponse'}
         '400':
           description: Invalid request
         '401':
@@ -387,19 +387,20 @@ paths:
           type: integer
           minimum: 1
           maximum: 100
-          default: 30
-      - name: cursor
+          default: 50
+      - name: include_terminal
         in: query
         schema:
-          type: string
+          type: boolean
+          default: false
     post:
-      summary: Create intention
+      summary: Create a proposed intention
       responses:
-        '202':
+        '201':
           description: Success
           content:
             application/json:
-              schema: *id001
+              schema: {$ref: '#/components/schemas/IntentionRecord'}
         '400':
           description: Invalid request
         '401':
@@ -417,6 +418,10 @@ paths:
         schema:
           type: string
           maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
       requestBody:
         required: true
         content:
@@ -425,14 +430,18 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                title: *id002
-                goal: *id002
-                scope: *id001
+                title: {type: string, minLength: 1, maxLength: 240}
+                goal: {type: string, minLength: 1, maxLength: 1000}
+                scope: {type: object, maxProperties: 32}
                 due_at:
                   type:
                   - string
                   - 'null'
                   format: date-time
+                expires_at:
+                  type: [string, 'null']
+                  format: date-time
+                priority: {type: integer, minimum: 0, maximum: 5, default: 0}
               required:
               - title
               - goal
@@ -883,13 +892,13 @@ paths:
               - preview_token
   /v1/intentions/{id}/transition:
     post:
-      summary: Pause/resume/cancel
+      summary: Start, pause, resume or cancel an intention
       responses:
         '200':
           description: Success
           content:
             application/json:
-              schema: *id001
+              schema: {$ref: '#/components/schemas/IntentionRecord'}
         '400':
           description: Invalid request
         '401':
@@ -912,6 +921,10 @@ paths:
         schema:
           type: string
           maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
       requestBody:
         required: true
         content:
@@ -923,8 +936,10 @@ paths:
                 revision: *id003
                 action:
                   enum:
+                  - start
                   - pause
                   - resume
+                  - complete
                   - cancel
               required:
               - revision
@@ -984,7 +999,7 @@ paths:
           description: Success
           content:
             application/json:
-              schema: *id001
+              schema: {$ref: '#/components/schemas/FeedbackRecord'}
         '400':
           description: Invalid request
         '401':
@@ -1002,6 +1017,10 @@ paths:
         schema:
           type: string
           maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
       requestBody:
         required: true
         content:
@@ -1019,6 +1038,7 @@ paths:
                   - stop
               required:
               - action_id
+              - kind
               - kind
 components:
   schemas:
@@ -1089,7 +1109,9 @@ components:
           enum: [pending, processing, done, dead, null]
         error_code:
           type: [string, 'null']
-      required: [id, role, content, created_at, delivery_status, event_id, event_status, error_code]
+        action_id: {type: [string, 'null']}
+        feedback_kind: {type: [string, 'null'], enum: [helpful, irrelevant, disturbing, stop, null]}
+      required: [id, role, content, created_at, delivery_status, event_id, event_status, error_code, action_id, feedback_kind]
     ChatHistory:
       type: object
       additionalProperties: false
@@ -1253,6 +1275,42 @@ components:
         next_run_at: {type: [string, 'null'], format: date-time}
         revision: {type: integer, minimum: 1}
       required: [id, title, goal, status, due_at, next_run_at, revision]
+    IntentionRecord:
+      type: object
+      additionalProperties: false
+      properties:
+        id: {type: string, minLength: 1, maxLength: 120}
+        title: {type: string, minLength: 1, maxLength: 240}
+        origin: {type: string}
+        goal: {type: string, minLength: 1, maxLength: 1000}
+        scope: {type: object, maxProperties: 32}
+        priority: {type: integer, minimum: 0, maximum: 5}
+        status: {type: string, enum: [proposed, ready, running, waiting, blocked, succeeded, failed, paused, cancelled, expired]}
+        due_at: {type: [string, 'null'], format: date-time}
+        next_run_at: {type: [string, 'null'], format: date-time}
+        expires_at: {type: [string, 'null'], format: date-time}
+        attempts: {type: integer, minimum: 0}
+        max_attempts: {type: integer, minimum: 1}
+        evidence: {type: array, items: {type: object}}
+        revision: {type: integer, minimum: 1}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+      required: [id, title, origin, goal, scope, priority, status, due_at, next_run_at, expires_at, attempts, max_attempts, evidence, revision, created_at, updated_at]
+    IntentionListResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        intentions: {type: array, items: {$ref: '#/components/schemas/IntentionRecord'}}
+      required: [intentions]
+    FeedbackRecord:
+      type: object
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        action_id: {type: string}
+        kind: {type: string, enum: [helpful, irrelevant, disturbing, stop]}
+        created_at: {type: string, format: date-time}
+      required: [id, action_id, kind, created_at]
   securitySchemes:
     bearerAuth:
       type: http

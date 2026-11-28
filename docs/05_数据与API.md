@@ -28,6 +28,9 @@
 `GET /v1/memories` 支持中文关键词、状态过滤与 1..100 条结果；`POST /v1/memories` 只创建待确认候选；`PATCH /v1/memories/{memory_id}` 依据 revision 确认、拒绝或创建更正版本。删除以记忆对象为根使用 `POST /v1/deletions/preview` → `POST /v1/deletions/confirm`；当前会传播到所选来源消息和关联生活事件，范围预览含记忆、来源事件、消息、生活事件数量、十分钟过期时间与 scope hash；确认用 CSRF 和 `Idempotency-Key`。尚未建立的意图、技能、缓存和备份依赖仍不在当前删除范围内，不能将当前功能描述为全库删除。
 
 ## 7. 当前本地自我状态与生活事件接口
-`GET /v1/state` 返回严格校验的自我快照、当前非终态意图和近期已核实活动；活动只包含成功工具、完成时间和 evidence ID，不返回工具结果引用。`GET /v1/world/events` 返回事件日期精度、IANA 时区、证据、修订关系及按事件时区推导的 `overdue` 展示标志；月份精度按月末判断。`POST /v1/world/events` 用 CSRF 与 `Idempotency-Key` 创建管理员明确录入的安排，可明确保存未知日期；`PATCH /v1/world/events/{event_id}` 以 revision + 幂等键更新状态并写审计。聊天只接受有限的明确“记住/更正”日期句式，时间缺失时不补具体时刻。意图创建和调度由 M3 提供。
+`GET /v1/state` 返回严格校验的自我快照、当前非终态意图和近期已核实活动；活动只包含成功工具、完成时间和 evidence ID，不返回工具结果引用。`GET /v1/world/events` 返回事件日期精度、IANA 时区、证据、修订关系及按事件时区推导的 `overdue` 展示标志；月份精度按月末判断。`POST /v1/world/events` 用 CSRF 与 `Idempotency-Key` 创建管理员明确录入的安排，可明确保存未知日期；`PATCH /v1/world/events/{event_id}` 以 revision + 幂等键更新状态并写审计。聊天只接受有限的明确“记住/更正”日期句式，时间缺失时不补具体时刻。
+
+## 8. 当前本地意图与反馈接口
+`GET /v1/intentions` 读取持久意图；`POST /v1/intentions` 创建 `proposed` 意图并要求 CSRF、幂等键；`POST /v1/intentions/{id}/transition` 通过 revision 执行 start/pause/resume/complete/cancel。complete 仅记录用户明确完成确认，不声称工具执行。启用全局开关并将 `intention_reminder` 加入 `allowed_categories` 后，FakeClock 可验证的 scheduler 在到期时排入本地 Web outbox；下一轮再次检查权限后写入 Web 聊天，不访问外部渠道。`POST /v1/feedback` 接受对现有 action 的显式 helpful/irrelevant/disturbing/stop 反馈；stop 会持久禁用该类别，并取消尚未发送的同类 outbox。其他显式反馈按类别/用户时段更新持久 Beta 统计，样本达到 10 才以不超过 0.1 的幅度调整分数，静默不产生样本；通知入队和本地投递各自复核阈值。通知策略确定性门拒绝全局关闭、未授权类别、stop 类别、静默时段、超频、过期及未知/不足预算。真实主动外发仍关闭。
 
 当记忆删除选择同时删除来源时，预览将列出来源事件、消息、关联生活事件和相关更正版本；确认在同一 SQLite 事务中删除正文、脱敏来源事件并把生活事件改为不含原文/日期/证据的墓碑。只删记忆时，来源对话与独立生活安排保留；删除抑制标记阻止从原对话重新生成该类记忆。未来意图、技能、摘要缓存和备份依赖尚未建立，完整删除传播与恢复前重放清单仍在 M5 阶段处理。

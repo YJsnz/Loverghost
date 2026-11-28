@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 DEFAULT_SETTINGS_PATH = Path(__file__).resolve().parents[1] / "config" / "defaults.yaml"
@@ -27,6 +29,15 @@ class IdentityConfig(StrictConfig):
     locale: str
     timezone: str
     persona: PersonaConfig
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("identity timezone must be a valid IANA zone") from exc
+        return value
 
 
 class ServerConfig(StrictConfig):
@@ -55,6 +66,7 @@ class BudgetConfig(StrictConfig):
 class AutonomyConfig(StrictConfig):
     enabled: bool
     tick_seconds: int = Field(gt=0)
+    allowed_categories: list[str] = Field(default_factory=list, max_length=32)
     quiet_start: str
     quiet_end: str
     max_nonessential_messages_daily: int = Field(ge=0)
@@ -62,6 +74,28 @@ class AutonomyConfig(StrictConfig):
     notify_threshold: float = Field(ge=0, le=1)
     prepare_threshold: float = Field(ge=0, le=1)
     max_candidates: int = Field(ge=1, le=8)
+
+    @field_validator("allowed_categories")
+    @classmethod
+    def validate_allowed_categories(cls, values: list[str]) -> list[str]:
+        if len(set(values)) != len(values) or any(
+            re.fullmatch(r"[a-z][a-z0-9_.-]{0,79}", value) is None for value in values
+        ):
+            raise ValueError("autonomy categories must be unique safe identifiers")
+        return values
+
+    @field_validator("quiet_start", "quiet_end")
+    @classmethod
+    def validate_quiet_time(cls, value: str) -> str:
+        from datetime import time
+
+        try:
+            parsed = time.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("quiet hours must use HH:MM") from exc
+        if parsed.second or parsed.microsecond or parsed.tzinfo:
+            raise ValueError("quiet hours must use local HH:MM without a timezone")
+        return parsed.isoformat(timespec="minutes")
 
 
 class LearningConfig(StrictConfig):

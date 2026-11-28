@@ -10,6 +10,7 @@ def test_default_settings_keep_external_actions_off() -> None:
     assert settings.model.provider == "mock"
     assert settings.model.prices_verified is False
     assert settings.autonomy.enabled is False
+    assert settings.autonomy.allowed_categories == []
     assert settings.learning.enabled is False
     assert settings.learning.code_execution_enabled is False
     assert settings.channels.wechat_enabled is False
@@ -28,3 +29,21 @@ def test_unimplemented_real_provider_cannot_be_selected(monkeypatch) -> None:
 
     with pytest.raises(ValidationError):
         load_settings()
+
+
+def test_autonomy_categories_and_local_time_configuration_are_strict() -> None:
+    values = load_settings().model_dump()
+    values["autonomy"]["allowed_categories"] = ["intention_reminder", "intention_reminder"]
+    with pytest.raises(ValidationError):
+        Settings.model_validate(values)
+
+    values = load_settings().model_dump()
+    values["autonomy"]["allowed_categories"] = ["intention_reminder"]
+    values["autonomy"]["quiet_start"] = "23:00Z"
+    with pytest.raises(ValidationError):
+        Settings.model_validate(values)
+
+    values = load_settings().model_dump()
+    values["identity"]["timezone"] = "Not/AZone"
+    with pytest.raises(ValidationError):
+        Settings.model_validate(values)

@@ -141,7 +141,10 @@ def list_messages(
         connection.execute(
             "SELECT messages.id,messages.role,messages.content,messages.created_at,"
             "messages.delivery_status,messages.event_id,events.status AS event_status,"
-            "events.error_code FROM messages LEFT JOIN events ON events.id=messages.event_id "
+            "events.error_code,outbox.action_id,feedback.kind AS feedback_kind "
+            "FROM messages LEFT JOIN events ON events.id=messages.event_id "
+            "LEFT JOIN outbox ON outbox.message_id=messages.id "
+            "LEFT JOIN feedback ON feedback.action_id=outbox.action_id "
             "WHERE messages.conversation_id=? AND messages.deleted_at IS NULL "
             f"{cursor_clause} "
             "ORDER BY messages.created_at DESC,messages.id DESC LIMIT ?",
@@ -161,6 +164,8 @@ def list_messages(
             "event_id": row["event_id"],
             "event_status": row["event_status"],
             "error_code": row["error_code"],
+            "action_id": row["action_id"],
+            "feedback_kind": row["feedback_kind"],
         }
         for row in reversed(page)
     ]
