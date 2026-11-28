@@ -34,6 +34,12 @@ learning:
   max_tasks_daily: 1
   max_attempts_per_task: 3
   consolidation_local_time: '02:00'
+web_read:
+  enabled: false
+  timeout_seconds: 8
+  max_response_bytes: 524288
+  max_redirects: 3
+  max_reads_daily: 20
 memory: {max_hits: 8, max_context_tokens: 1500, raw_chat_retention_days: 90}
 retention: {audit_days: 90, backup_days: 7}
 channels: {web_enabled: true, wechat_enabled: false}

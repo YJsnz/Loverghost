@@ -106,6 +106,14 @@ class LearningConfig(StrictConfig):
     consolidation_local_time: str
 
 
+class WebReadConfig(StrictConfig):
+    enabled: bool
+    timeout_seconds: int = Field(default=8, ge=1, le=30)
+    max_response_bytes: int = Field(default=524_288, ge=1_024, le=2_097_152)
+    max_redirects: int = Field(default=3, ge=0, le=5)
+    max_reads_daily: int = Field(default=20, ge=0, le=100)
+
+
 class MemoryConfig(StrictConfig):
     max_hits: int = Field(ge=1, le=100)
     max_context_tokens: int = Field(gt=0)
@@ -129,6 +137,7 @@ class Settings(StrictConfig):
     budget: BudgetConfig
     autonomy: AutonomyConfig
     learning: LearningConfig
+    web_read: WebReadConfig
     memory: MemoryConfig
     retention: RetentionConfig
     channels: ChannelConfig

@@ -13,6 +13,7 @@ def test_default_settings_keep_external_actions_off() -> None:
     assert settings.autonomy.allowed_categories == []
     assert settings.learning.enabled is False
     assert settings.learning.code_execution_enabled is False
+    assert settings.web_read.enabled is False
     assert settings.channels.wechat_enabled is False
 
 
@@ -45,5 +46,13 @@ def test_autonomy_categories_and_local_time_configuration_are_strict() -> None:
 
     values = load_settings().model_dump()
     values["identity"]["timezone"] = "Not/AZone"
+    with pytest.raises(ValidationError):
+        Settings.model_validate(values)
+
+
+def test_public_web_read_limits_are_bounded_and_disabled_by_default() -> None:
+    values = load_settings().model_dump()
+    assert values["web_read"]["enabled"] is False
+    values["web_read"]["max_response_bytes"] = 10_000_000
     with pytest.raises(ValidationError):
         Settings.model_validate(values)
