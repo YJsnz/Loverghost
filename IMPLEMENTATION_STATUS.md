@@ -99,12 +99,13 @@
 
 readiness、Web 聊天、登录和 Mock E2E 尚未完成，属于后续阶段。
 
-## M1 认证存储基础：已验证
+## M1 进行中：认证基础
 
 - 新增 schema v2，包含单管理员密码盐值/摘要和仅保存令牌摘要的会话表；摘要固定为 32 字节，密码盐值固定为 16 字节，并为会话过期清理建立索引。
 - 迁移器现检查版本历史连续性，避免数据库带有缺失迁移记录时静默跳过版本。
 - 代码与测试路径：`app/storage/db.py`、`migrations/0002_auth_sessions.sql`、`tests/unit/test_storage.py`。
 - 验证命令：`.\.venv\Scripts\python.exe -m pytest`。
-- 验证结果：Python 3.12.16 / pytest 8.4.2，**13 passed in 0.72s**，无警告；覆盖 schema v1→v2 升级、重复迁移、管理员/会话表结构与哈希长度约束、迁移历史缺口拒绝。
-- 阶段状态：仅认证数据库基础通过；M1 整体仍未完成。
-- 下一步：开发 `init-admin`，随后实现登录/登出会话流程。
+- 验证结果：Python 3.12.16 / pytest 8.4.2，管理员初始化功能后全套 **19 passed in 2.06s**，无警告；覆盖 scrypt 盐值、密码策略、摘要校验、重复初始化拒绝、隐藏交互入口与非交互拒绝，以及 schema v1→v2 升级和迁移历史缺口拒绝。
+- 代码与测试路径：`app/auth/passwords.py`、`app/auth/admin.py`、`app/cli.py`、`tests/unit/test_auth.py`。
+- 阶段状态：数据库认证基础和本地管理员初始化通过；M1 整体仍未完成。
+- 下一步：实现登录/登出会话 API、Cookie 与 CSRF 校验，再做受保护的 Web 聊天闭环。

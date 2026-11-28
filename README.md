@@ -34,8 +34,11 @@ $env:UV_PYTHON_INSTALL_DIR = Join-Path (Get-Location) '.python'
 uv python install 3.12.16
 uv sync --locked --extra test --no-install-project
 .\.venv\Scripts\python -m app.cli migrate
+.\.venv\Scripts\python -m app.cli init-admin
 .\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 \.venv\Scripts\python -m pytest
 ```
 
-目前仅接受 Mock provider；真实模型和渠道尚未实现。M0 基线有 11 项单元测试通过；M1 认证存储基础已加入，当前 Python 3.12 测试集为 13 项且全部通过。临时数据库迁移及完整性检查已在 M0 验证；独立 Uvicorn 进程启动尚未验证。登录接口仍未实现。
+`init-admin` 会通过隐藏交互输入初始化管理员密码（至少 12 个字符），仅保存 scrypt 摘要，不接受命令行密码参数，并且不能覆盖已初始化的管理员。请先执行迁移再初始化。
+
+目前仅接受 Mock provider；真实模型和渠道尚未实现。认证数据库迁移与 `init-admin` 均已实现；当前 Python 3.12 测试集为 19 项且全部通过。登录接口和聊天页面尚未实现，Uvicorn 独立进程启动也尚未验证。
