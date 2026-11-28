@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import os
 import asyncio
+import sqlite3
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import AsyncIterator
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.admin.api import register_admin_routes
 from app.autonomy.api import register_autonomy_routes
 from app.autonomy.worker import AutonomyWorker
 from app.auth.api import register_auth_routes
@@ -20,6 +22,7 @@ from app.memory.api import register_memory_routes
 from app.growth.api import register_growth_routes
 from app.providers.mock import MockProvider
 from app.settings import Settings, load_settings
+from app.storage.db import open_database, SCHEMA_VERSION
 from app.world_api import register_world_routes
 
 
@@ -61,13 +64,28 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        connection = open_database(database_path)
+        try:
+            quarantine = bool(
+                connection.execute(
+                    "SELECT restore_quarantined FROM runtime_controls WHERE id=1"
+                ).fetchone()[0]
+            )
+        except sqlite3.Error:
+            quarantine = False
+        finally:
+            connection.close()
+        autonomy_worker.enabled = app_settings.autonomy.enabled and not quarantine
+        _app.state.restore_quarantined = quarantine
         stop = asyncio.Event()
         worker_task = asyncio.create_task(worker.serve(stop), name="lifeagent-chat-worker")
         autonomy_task = None
-        if app_settings.autonomy.enabled:
+        _app.state.chat_worker_task = worker_task
+        if autonomy_worker.enabled:
             autonomy_task = asyncio.create_task(
                 autonomy_worker.serve(stop), name="lifeagent-autonomy-worker"
             )
+        _app.state.autonomy_worker_task = autonomy_task
         try:
             yield
         finally:
@@ -79,6 +97,8 @@ def create_app(
                 autonomy_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await autonomy_task
+            _app.state.chat_worker_task = None
+            _app.state.autonomy_worker_task = None
 
     app = FastAPI(
         title="LifeAgent",
@@ -91,6 +111,9 @@ def create_app(
     app.state.clock = app_clock
     app.state.chat_worker = worker
     app.state.autonomy_worker = autonomy_worker
+    app.state.chat_worker_task = None
+    app.state.autonomy_worker_task = None
+    app.state.restore_quarantined = False
 
     web_root = Path(__file__).resolve().parent / "web"
     app.mount(
@@ -109,10 +132,32 @@ def create_app(
     register_world_routes(app, database_path, app.state.clock)
     register_autonomy_routes(app, database_path, app.state.clock)
     register_growth_routes(app, database_path, app.state.clock)
+    register_admin_routes(app, database_path, app.state.clock)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/readyz", response_model=None)
+    def readyz() -> dict[str, str] | JSONResponse:
+        connection = open_database(database_path)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            schema_version = connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
+            connection.rollback()
+            healthy_database = schema_version == SCHEMA_VERSION
+        except sqlite3.Error:
+            healthy_database = False
+        finally:
+            connection.close()
+        chat_task = app.state.chat_worker_task
+        autonomy_task = app.state.autonomy_worker_task
+        workers_healthy = chat_task is not None and not chat_task.done()
+        if autonomy_worker.enabled:
+            workers_healthy = workers_healthy and autonomy_task is not None and not autonomy_task.done()
+        if not healthy_database or not workers_healthy:
+            return JSONResponse(status_code=503, content={"status": "not_ready"})
+        return {"status": "ready"}
 
     return app
 

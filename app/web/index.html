@@ -64,6 +64,7 @@
             <button class="workspace-tab" id="memory-tab" type="button" aria-selected="false" aria-controls="memory-panel">记忆</button>
             <button class="workspace-tab" id="state-tab" type="button" aria-selected="false" aria-controls="state-panel">生活状态</button>
             <button class="workspace-tab" id="growth-tab" type="button" aria-selected="false" aria-controls="growth-panel">资料与成长</button>
+            <button class="workspace-tab" id="admin-tab" type="button" aria-selected="false" aria-controls="admin-panel">管理</button>
           </nav>
 
           <div id="chat-panel">
@@ -278,6 +279,45 @@
                 <h3 id="tool-runs-title">工具结果与证据</h3>
                 <ol class="growth-list" id="tool-run-list"></ol>
                 <p class="growth-empty" id="tool-runs-empty" hidden>尚无公开资料读取记录。</p>
+              </section>
+            </div>
+          </section>
+
+          <section class="admin-panel" id="admin-panel" aria-labelledby="admin-title" hidden>
+            <div class="memory-heading">
+              <div>
+                <p class="eyebrow"><span class="eyebrow-line"></span>本机运维</p>
+                <h2 id="admin-title">运行状态与审计记录。</h2>
+                <p class="lead">这里只显示实际数据库状态和计量值；导出文件保存在本机下载目录，不包含管理员凭据。</p>
+              </div>
+              <div class="admin-toolbar">
+                <button class="quiet-button" id="export-admin" type="button">导出个人数据</button>
+                <button class="quiet-button" id="refresh-admin" type="button">刷新</button>
+              </div>
+            </div>
+            <p class="memory-notice" id="admin-status" role="status" aria-live="polite"></p>
+            <p class="memory-notice" id="admin-notice" role="status" aria-live="polite" hidden></p>
+            <div class="admin-grid">
+              <section class="admin-card" aria-labelledby="admin-workers-title">
+                <h3 id="admin-workers-title">服务与数据</h3>
+                <dl class="admin-facts" id="admin-workers"></dl>
+              </section>
+              <section class="admin-card" aria-labelledby="admin-budget-title">
+                <h3 id="admin-budget-title">模型预算</h3>
+                <ol class="admin-list" id="admin-budgets"></ol>
+              </section>
+              <section class="admin-card" aria-labelledby="admin-queues-title">
+                <h3 id="admin-queues-title">事件与投递</h3>
+                <dl class="admin-facts" id="admin-queues"></dl>
+              </section>
+              <section class="admin-card" aria-labelledby="admin-tools-title">
+                <h3 id="admin-tools-title">工具与模型调用</h3>
+                <dl class="admin-facts" id="admin-tools"></dl>
+              </section>
+              <section class="admin-card admin-card-wide" aria-labelledby="admin-audit-title">
+                <h3 id="admin-audit-title">最近操作记录</h3>
+                <ol class="admin-list" id="admin-audit-list"></ol>
+                <p class="growth-empty" id="admin-audit-empty" hidden>暂无操作记录。</p>
               </section>
             </div>
           </section>

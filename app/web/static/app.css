@@ -207,6 +207,19 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 .intention-action { border: 0; padding: 0; background: transparent; color: var(--pine); cursor: pointer; font: inherit; font-size: 11px; }
 .intention-action:disabled { cursor: wait; opacity: .55; }
 .growth-panel { padding: 27px 0 30px; }
+.admin-panel { padding: 27px 0 30px; }
+.admin-toolbar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.admin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.admin-card { min-width: 0; border: 1px solid var(--line); border-radius: 4px; padding: 16px; background: rgba(251, 252, 249, .78); }
+.admin-card-wide { grid-column: 1 / -1; }
+.admin-card h3 { margin: 0; font: 500 17px/1.5 var(--display); }
+.admin-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; }
+.admin-fact { min-width: 0; border: 1px solid var(--line); padding: 9px; background: var(--surface); }
+.admin-fact dt { color: var(--muted); font-size: 10px; }
+.admin-fact dd { margin: 5px 0 0; color: var(--ink); font: 12px/1.5 var(--utility); overflow-wrap: anywhere; }
+.admin-list { display: grid; gap: 8px; margin: 11px 0 0; padding: 0; list-style: none; }
+.admin-record { border-bottom: 1px solid var(--line); padding: 8px 0; color: var(--muted); font-size: 10px; line-height: 1.7; overflow-wrap: anywhere; }
+.admin-record strong { color: var(--ink); font-weight: 500; }
 .growth-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
 .growth-card { min-width: 0; border: 1px solid var(--line); border-radius: 4px; padding: 16px; background: rgba(251, 252, 249, .78); }
 .growth-card-wide { grid-column: 1 / -1; }
@@ -277,6 +290,10 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
   .workspace-tabs { gap: 2px 15px; }
   .growth-grid { grid-template-columns: 1fr; }
   .growth-card-wide { grid-column: auto; }
+  .admin-grid { grid-template-columns: 1fr; }
+  .admin-card-wide { grid-column: auto; }
+  .admin-facts { grid-template-columns: 1fr 1fr; }
+  .admin-toolbar { justify-content: flex-start; }
   .growth-skill-form { grid-template-columns: 1fr 1fr; }
   .growth-skill-form .primary-button { min-width: 0; grid-column: 1 / -1; }
 }

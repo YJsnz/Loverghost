@@ -16,6 +16,10 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/auth/login", "post"),
         ("/v1/auth/session", "get"),
         ("/v1/auth/logout", "post"),
+        ("/readyz", "get"),
+        ("/v1/admin/overview", "get"),
+        ("/v1/admin/audit", "get"),
+        ("/v1/admin/export", "get"),
         ("/v1/chat/messages", "get"),
         ("/v1/chat/messages", "post"),
         ("/v1/chat/events/{event_id}", "get"),
@@ -73,6 +77,9 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "PublicSourceRecord" in contract["components"]["schemas"]
     assert "LearningTaskRecord" in contract["components"]["schemas"]
     assert "SkillRecord" in contract["components"]["schemas"]
+    assert "AdminOverview" in contract["components"]["schemas"]
+    assert "AuditList" in contract["components"]["schemas"]
+    assert "PersonalDataExport" in contract["components"]["schemas"]
     assert any(
         parameter["name"] == "X-CSRF-Token"
         for parameter in contract["paths"]["/v1/deletions/confirm"]["post"]["parameters"]

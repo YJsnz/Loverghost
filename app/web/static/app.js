@@ -19,8 +19,10 @@ const chatTab = document.querySelector("#chat-tab");
 const memoryTab = document.querySelector("#memory-tab");
 const stateTab = document.querySelector("#state-tab");
 const growthTab = document.querySelector("#growth-tab");
+const adminTab = document.querySelector("#admin-tab");
 const statePanel = document.querySelector("#state-panel");
 const growthPanel = document.querySelector("#growth-panel");
+const adminPanel = document.querySelector("#admin-panel");
 const memoryList = document.querySelector("#memory-list");
 const memoryEmpty = document.querySelector("#memory-empty");
 const memoryCount = document.querySelector("#memory-count");
@@ -62,6 +64,16 @@ const skillList = document.querySelector("#skill-list");
 const skillEmpty = document.querySelector("#skill-empty");
 const toolRunList = document.querySelector("#tool-run-list");
 const toolRunsEmpty = document.querySelector("#tool-runs-empty");
+const refreshAdminButton = document.querySelector("#refresh-admin");
+const exportAdminButton = document.querySelector("#export-admin");
+const adminStatus = document.querySelector("#admin-status");
+const adminNotice = document.querySelector("#admin-notice");
+const adminWorkers = document.querySelector("#admin-workers");
+const adminBudgets = document.querySelector("#admin-budgets");
+const adminQueues = document.querySelector("#admin-queues");
+const adminTools = document.querySelector("#admin-tools");
+const adminAuditList = document.querySelector("#admin-audit-list");
+const adminAuditEmpty = document.querySelector("#admin-audit-empty");
 
 const conversationId = "primary";
 let csrfToken = null;
@@ -97,21 +109,26 @@ function setWorkspace(tab) {
   const showMemories = tab === "memory";
   const showState = tab === "state";
   const showGrowth = tab === "growth";
-  chatPanel.hidden = showMemories || showState || showGrowth;
+  const showAdmin = tab === "admin";
+  chatPanel.hidden = showMemories || showState || showGrowth || showAdmin;
   memoryPanel.hidden = !showMemories;
   statePanel.hidden = !showState;
   growthPanel.hidden = !showGrowth;
-  chatTab.classList.toggle("is-active", !showMemories && !showState && !showGrowth);
+  adminPanel.hidden = !showAdmin;
+  chatTab.classList.toggle("is-active", !showMemories && !showState && !showGrowth && !showAdmin);
   memoryTab.classList.toggle("is-active", showMemories);
   stateTab.classList.toggle("is-active", showState);
   growthTab.classList.toggle("is-active", showGrowth);
-  chatTab.setAttribute("aria-selected", String(!showMemories && !showState && !showGrowth));
+  adminTab.classList.toggle("is-active", showAdmin);
+  chatTab.setAttribute("aria-selected", String(!showMemories && !showState && !showGrowth && !showAdmin));
   memoryTab.setAttribute("aria-selected", String(showMemories));
   stateTab.setAttribute("aria-selected", String(showState));
   growthTab.setAttribute("aria-selected", String(showGrowth));
+  adminTab.setAttribute("aria-selected", String(showAdmin));
   if (showMemories) void loadMemories();
   if (showState) void loadWorldState();
   if (showGrowth) void loadGrowth();
+  if (showAdmin) void loadAdmin();
 }
 
 function setMemoryNotice(message, kind = "normal") {
@@ -769,6 +786,129 @@ async function recommendLearningTask() {
   }
 }
 
+const adminLabels = {
+  chat: "聊天工作器",
+  autonomy: "自主调度器",
+  pending: "待处理",
+  processing: "处理中",
+  done: "已完成",
+  dead: "失败/终止",
+  sending: "发送中",
+  sent: "已投递",
+  unknown: "结果未知",
+  failed: "失败",
+  cancelled: "已取消",
+  running: "运行中",
+  succeeded: "成功",
+  denied: "安全策略拒绝",
+  redacted: "结果已脱敏",
+  reserved: "已预留",
+  settled: "已结算",
+  uncertain: "费用未知",
+};
+
+function appendAdminFacts(container, groups) {
+  container.replaceChildren();
+  for (const [key, value] of Object.entries(groups)) {
+    const item = document.createElement("div");
+    item.className = "admin-fact";
+    const label = document.createElement("dt");
+    label.textContent = adminLabels[key] || key;
+    const detail = document.createElement("dd");
+    detail.textContent = typeof value === "boolean" ? (value ? "运行中" : "未运行") : String(value);
+    item.append(label, detail);
+    container.append(item);
+  }
+}
+
+function renderAdminBudget(budget) {
+  const item = document.createElement("li");
+  item.className = "admin-record";
+  const title = document.createElement("strong");
+  title.textContent = `${budget.period_type === "day" ? "今日" : "本月"} · ${budget.period_key}`;
+  const detail = document.createElement("p");
+  detail.className = "growth-meta";
+  const cny = (value) => `¥${(value / 1_000_000).toFixed(4)}`;
+  detail.textContent = `上限 ${cny(budget.limit_micro)} · 已用 ${cny(budget.used_micro)} · 预留 ${cny(budget.reserved_micro)} · 未知 ${cny(budget.uncertain_micro)}`;
+  item.append(title, detail);
+  adminBudgets.append(item);
+}
+
+function renderAdminAudit(entry) {
+  const item = document.createElement("li");
+  item.className = "admin-record";
+  const title = document.createElement("strong");
+  title.textContent = `${entry.operation} · ${entry.result}`;
+  const detail = document.createElement("p");
+  detail.className = "growth-meta";
+  detail.textContent = `${entry.actor} · ${entry.object_type}${entry.object_id ? ` ${entry.object_id.slice(0, 8)}` : ""} · ${entry.created_at}`;
+  item.append(title, detail);
+  adminAuditList.append(item);
+}
+
+async function loadAdmin() {
+  refreshAdminButton.disabled = true;
+  try {
+    const [overview, audit] = await Promise.all([
+      memoryRequest("/v1/admin/overview"),
+      memoryRequest("/v1/admin/audit?limit=50"),
+    ]);
+    adminStatus.textContent = `服务${overview.status === "ready" ? "就绪" : "降级"} · schema v${overview.schema_version}${overview.restore_quarantined ? " · 恢复隔离中，自主调度保持关闭" : ""}`;
+    adminStatus.classList.toggle("is-error", overview.status !== "ready" || overview.restore_quarantined);
+    appendAdminFacts(adminWorkers, overview.workers);
+    adminBudgets.replaceChildren();
+    for (const budget of overview.budgets) renderAdminBudget(budget);
+    const queueCounts = Object.fromEntries([
+      ...Object.entries(overview.events).map(([status, count]) => [`事件 · ${adminLabels[status] || status}`, count]),
+      ...Object.entries(overview.outbox).map(([status, count]) => [`投递 · ${adminLabels[status] || status}`, count]),
+    ]);
+    appendAdminFacts(adminQueues, queueCounts);
+    const toolCounts = Object.fromEntries([
+      ...Object.entries(overview.tool_runs).map(([status, count]) => [`工具 · ${adminLabels[status] || status}`, count]),
+      ...Object.entries(overview.model_calls).map(([status, count]) => [`模型 · ${adminLabels[status] || status}`, count]),
+    ]);
+    appendAdminFacts(adminTools, toolCounts);
+    adminAuditList.replaceChildren();
+    for (const entry of audit.entries) renderAdminAudit(entry);
+    adminAuditEmpty.hidden = audit.entries.length > 0;
+    adminNotice.textContent = "";
+    adminNotice.hidden = true;
+  } catch (error) {
+    adminNotice.textContent = error.message || "无法读取管理状态。";
+    adminNotice.hidden = false;
+    adminNotice.classList.add("is-error");
+  } finally {
+    refreshAdminButton.disabled = false;
+  }
+}
+
+async function exportAdminData() {
+  exportAdminButton.disabled = true;
+  try {
+    const response = await fetch("/v1/admin/export", { credentials: "same-origin" });
+    if (response.status === 401) {
+      showLogin("登录已过期，请重新登录。");
+      throw new Error("登录已过期");
+    }
+    if (!response.ok) throw new Error(await readError(response));
+    const blob = await response.blob();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "lifeagent-personal-data.json";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    adminNotice.textContent = "个人数据导出已生成并交给浏览器下载；请自行妥善保管文件。";
+    adminNotice.hidden = false;
+    adminNotice.classList.remove("is-error");
+  } catch (error) {
+    adminNotice.textContent = error.message || "数据导出失败。";
+    adminNotice.hidden = false;
+    adminNotice.classList.add("is-error");
+  } finally {
+    exportAdminButton.disabled = false;
+  }
+}
+
 async function changeIntention(intention, action, button) {
   if (action === "cancel" && !window.confirm("取消后该意图不能恢复，确定继续吗？")) return;
   const requestId = `${intention.id}:${action}`;
@@ -1314,9 +1454,12 @@ chatTab.addEventListener("click", () => {
 memoryTab.addEventListener("click", () => setWorkspace("memory"));
 stateTab.addEventListener("click", () => setWorkspace("state"));
 growthTab.addEventListener("click", () => setWorkspace("growth"));
+adminTab.addEventListener("click", () => setWorkspace("admin"));
 refreshMemoriesButton.addEventListener("click", () => void loadMemories());
 refreshStateButton.addEventListener("click", () => void loadWorldState());
 refreshGrowthButton.addEventListener("click", () => void loadGrowth());
+refreshAdminButton.addEventListener("click", () => void loadAdmin());
+exportAdminButton.addEventListener("click", () => void exportAdminData());
 sourceReadForm.addEventListener("submit", (event) => {
   event.preventDefault();
   void submitPublicRead();

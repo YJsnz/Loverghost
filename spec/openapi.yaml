@@ -130,22 +130,83 @@ paths:
   /readyz:
     get:
       summary: Readiness
+      security: []
       responses:
         '200':
           description: Success
           content:
             application/json:
               schema: *id001
-        '400':
-          description: Invalid request
+        '503':
+          description: Database schema or worker is not ready
+  /v1/admin/overview:
+    get:
+      summary: Authenticated operational overview
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Current local runtime, budget, queue and tool status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOverview'
         '401':
-          description: Unauthorized
-        '403':
-          description: Forbidden
-        '409':
-          description: Conflict
-        '429':
-          description: Rate or budget limit
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/admin/audit:
+    get:
+      summary: Redacted audit metadata
+      security:
+      - sessionCookie: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Recent audit records without private message content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditList'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/admin/export:
+    get:
+      summary: Export personal data without authentication credentials
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Downloadable JSON personal data export
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonalDataExport'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: Local export size limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /v1/chat/messages:
     post:
       summary: Enqueue chat
@@ -1308,6 +1369,63 @@ components:
               format: uuid
           required: [code, message, correlation_id]
       required: [error]
+    BudgetSnapshot:
+      type: object
+      additionalProperties: false
+      properties:
+        period_type: {type: string, enum: [day, month]}
+        period_key: {type: string}
+        limit_micro: {type: integer, minimum: 0}
+        used_micro: {type: integer, minimum: 0}
+        reserved_micro: {type: integer, minimum: 0}
+        uncertain_micro: {type: integer, minimum: 0}
+      required: [period_type, period_key, limit_micro, used_micro, reserved_micro, uncertain_micro]
+    AdminOverview:
+      type: object
+      additionalProperties: false
+      properties:
+        status: {type: string, enum: [ready, degraded]}
+        schema_version: {type: integer, minimum: 1}
+        restore_quarantined: {type: boolean}
+        workers: {type: object, additionalProperties: {type: boolean}}
+        budgets: {type: array, items: {$ref: '#/components/schemas/BudgetSnapshot'}}
+        events: {type: object, additionalProperties: {type: integer, minimum: 0}}
+        outbox: {type: object, additionalProperties: {type: integer, minimum: 0}}
+        tool_runs: {type: object, additionalProperties: {type: integer, minimum: 0}}
+        model_calls: {type: object, additionalProperties: {type: integer, minimum: 0}}
+      required: [status, schema_version, restore_quarantined, workers, budgets, events, outbox, tool_runs, model_calls]
+    AuditRecord:
+      type: object
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        actor: {type: string}
+        operation: {type: string}
+        object_type: {type: string}
+        object_id: {type: [string, 'null']}
+        correlation_id: {type: string}
+        result: {type: string}
+        created_at: {type: string, format: date-time}
+      required: [id, actor, operation, object_type, object_id, correlation_id, result, created_at]
+    AuditList:
+      type: object
+      additionalProperties: false
+      properties:
+        entries: {type: array, items: {$ref: '#/components/schemas/AuditRecord'}}
+      required: [entries]
+    PersonalDataExport:
+      type: object
+      additionalProperties: false
+      properties:
+        format: {type: string, const: lifeagent.personal-data.v1}
+        generated_at: {type: string, format: date-time}
+        schema_version: {type: integer, minimum: 1}
+        tables:
+          type: object
+          additionalProperties:
+            type: array
+            items: {type: object, additionalProperties: true}
+      required: [format, generated_at, schema_version, tables]
     EnqueuedMessage:
       type: object
       additionalProperties: false
