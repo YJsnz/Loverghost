@@ -1,7 +1,5 @@
 -- Initial schema. Application validates JSON/enums, transitions, approvals and revision.
-PRAGMA foreign_keys=ON;
-PRAGMA journal_mode=WAL;
-PRAGMA busy_timeout=5000;
+-- Connection-level PRAGMAs are configured by app/storage/db.py on every connection.
 CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
 CREATE TABLE events(id TEXT PRIMARY KEY, schema_version INTEGER NOT NULL DEFAULT 1, kind TEXT NOT NULL, source TEXT NOT NULL, dedupe_key TEXT NOT NULL, occurred_at TEXT NOT NULL, received_at TEXT NOT NULL, correlation_id TEXT NOT NULL, payload_json TEXT NOT NULL CHECK(json_valid(payload_json)), status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','processing','done','dead')), attempts INTEGER NOT NULL DEFAULT 0, next_run_at TEXT, lease_token TEXT, lease_until TEXT, error_code TEXT, UNIQUE(source,dedupe_key));
 CREATE INDEX events_due ON events(status,next_run_at,lease_until);
