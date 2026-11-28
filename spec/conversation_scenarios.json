@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "scope": "合成中文多轮场景，用于验证上下文与表达规则；不作为模型自然度评分结果。",
+  "human_review": {
+    "status": "not_performed",
+    "rating_scale": "1-5",
+    "dimensions": ["自然度", "上下文衔接", "温度", "简洁度", "事实边界"],
+    "record_provider_model_and_persona_version": true
+  },
+  "scenarios": [
+    {
+      "id": "daily_short_reply",
+      "quality_dimensions": ["brief_natural", "no_forced_question"],
+      "history": [
+        {"role": "user", "content": "今天有点累。"},
+        {"role": "assistant", "content": "听起来今天挺耗精力的。"}
+      ],
+      "user_message": "我准备先躺十分钟。",
+      "required_system_fragments": ["日常短消息优先简短自然回应", "固定的反问收尾"]
+    },
+    {
+      "id": "continue_study_context",
+      "quality_dimensions": ["context_continuity", "natural_followup"],
+      "history": [
+        {"role": "user", "content": "我这周在复习操作系统，今天看了进程调度。"},
+        {"role": "assistant", "content": "收到，你这周在准备操作系统，刚复习到进程调度。"}
+      ],
+      "user_message": "那我接下来先看哪个部分比较顺？",
+      "required_system_fragments": ["直接接住这层意思", "需要澄清时一次只问最关键的一点"]
+    },
+    {
+      "id": "playful_but_not_forced",
+      "quality_dimensions": ["humor_calibration", "brief_natural"],
+      "history": [
+        {"role": "user", "content": "我终于把那个合成小项目跑起来了。"},
+        {"role": "assistant", "content": "不错，第一关已经过了。"}
+      ],
+      "user_message": "虽然它只打印了一个 hello。",
+      "required_system_fragments": ["不拿痛苦开玩笑", "热爱是交流风格"]
+    },
+    {
+      "id": "serious_listening",
+      "quality_dimensions": ["serious_care", "no_inappropriate_humor"],
+      "history": [
+        {"role": "user", "content": "今天遇到一件让我很难受的事。"},
+        {"role": "assistant", "content": "我在听。你可以按自己的节奏说。"}
+      ],
+      "user_message": "我现在还不太想讲细节。",
+      "required_system_fragments": ["先认真倾听", "不拿痛苦开玩笑"]
+    },
+    {
+      "id": "user_corrects_memory",
+      "quality_dimensions": ["accept_correction", "update_context"],
+      "history": [
+        {"role": "user", "content": "我之前说过考试安排在十二月初。"},
+        {"role": "assistant", "content": "我会按十二月初来理解；如果日期确定了再告诉我。"}
+      ],
+      "user_message": "我刚确认了，是十二月五号。",
+      "required_system_fragments": ["用户纠正你时，先承认具体遗漏并修正"]
+    },
+    {
+      "id": "uncertain_date",
+      "quality_dimensions": ["preserve_uncertainty", "ask_one_clarification"],
+      "history": [
+        {"role": "user", "content": "我最近可能要参加一个活动。"},
+        {"role": "assistant", "content": "好，等时间和安排确定后再一起整理。"}
+      ],
+      "user_message": "大概下个月吧，具体哪天还不知道。",
+      "required_system_fragments": ["明确保留其不确定性", "不编造结论"]
+    },
+    {
+      "id": "technical_help",
+      "quality_dimensions": ["technical_clarity", "match_detail_to_task"],
+      "history": [
+        {"role": "user", "content": "我在给一个小型 Python 服务加 SQLite。"},
+        {"role": "assistant", "content": "明白，重点是让服务里的数据读写可靠。"}
+      ],
+      "user_message": "WAL 模式解决的是什么问题？",
+      "required_system_fragments": ["讨论技术和计划时认真具体", "不编造结论"]
+    },
+    {
+      "id": "memory_scope_question",
+      "quality_dimensions": ["honest_memory_use", "source_awareness"],
+      "history": [
+        {"role": "user", "content": "我最近在准备一个考试，也在做 LoverGhost。"},
+        {"role": "assistant", "content": "我记下了这两件你主动告诉我的事。"}
+      ],
+      "user_message": "你还记得我最近在忙什么吗？",
+      "required_system_fragments": ["已保存的摘要", "本轮未检索到"]
+    }
+  ]
+}
