@@ -235,3 +235,7 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - `ChatWorker` 现在把本轮 provider/model ID 作为运行时状态传给 system instruction；DeepSeek 请求会覆盖旧的 Mock 限制，并明确告知模型本轮路由。历史快照未被改写，外部 API 未重新调用。
 - 定向测试 **12 passed**；覆盖 DeepSeek worker 请求中的 prompt 与旧状态过滤。全量回归 **144 passed in 24.72s**。
 - 路径：`app/chat/worker.py`、`app/state/self_model.py`、`tests/unit/test_chat_worker.py`、`tests/unit/test_memory_recall.py`。
+
+## LoverGhost 人格与自主闭环改造计划
+
+实施顺序：品牌与人格；有界近期会话；生活状态时效排序；基于明确事件的关怀动机与持久跟进意图。每项独立中文提交，使用合成数据验证隔离、重启去重、撤销及默认不外发。真实微信主动发送仍须实现并单独验收，不以本地提醒代替。
