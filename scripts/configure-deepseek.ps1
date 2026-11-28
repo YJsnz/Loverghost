@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 Write-Host '启用后，LifeAgent 的模型请求会发送本轮聊天和选中的记忆上下文到 DeepSeek，并可能产生费用。'
 Write-Host '密钥只写入当前 Windows 用户环境变量，不会显示在屏幕或写入仓库文件。'
