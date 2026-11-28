@@ -12,7 +12,28 @@ paths:
     get:
       summary: Read persistent cognition state
       responses:
-        '200': {description: Cognition state}
+        '200':
+          description: Drives, current thoughts, research summaries, and enabled capability flags
+          headers:
+            Cache-Control: {schema: {type: string, const: no-store}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [thoughts, drives, research, capabilities]
+                properties:
+                  thoughts: {type: array, items: {type: object}}
+                  drives: {type: [object, 'null']}
+                  research: {type: array, items: {type: object}}
+                  capabilities:
+                    type: object
+                    required: [research_enabled, share_policy_enabled, wechat_share_enabled, model_provider, model_id]
+                    properties:
+                      research_enabled: {type: boolean}
+                      share_policy_enabled: {type: boolean}
+                      wechat_share_enabled: {type: boolean}
+                      model_provider: {type: string, enum: [mock, deepseek]}
+                      model_id: {type: string}
         '401': {description: Authentication required}
   /v1/cognition/research:
     post:

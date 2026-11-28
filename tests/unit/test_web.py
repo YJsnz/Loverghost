@@ -9,7 +9,7 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     page = client.get("/")
     assert page.status_code == 200
     assert "<html lang=\"zh-CN\">" in page.text
-    assert "本地 · Mock" in page.text
+    assert 'id="runtime-model-label"' in page.text
     assert "id=\"login-form\"" in page.text
     assert "id=\"message-form\"" in page.text
     assert "id=\"memory-panel\"" in page.text

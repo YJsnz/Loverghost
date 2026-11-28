@@ -1,6 +1,7 @@
 const loginView = document.querySelector("#login-view");
 const chatView = document.querySelector("#chat-view");
 const logoutButton = document.querySelector("#logout-button");
+const runtimeModelLabel = document.querySelector("#runtime-model-label");
 const loginForm = document.querySelector("#login-form");
 const loginError = document.querySelector("#login-error");
 const passwordInput = document.querySelector("#password-input");
@@ -15,12 +16,26 @@ const sendButton = document.querySelector("#send-button");
 const loadOlderButton = document.querySelector("#load-older-button");
 const chatPanel = document.querySelector("#chat-panel");
 const memoryPanel = document.querySelector("#memory-panel");
+const cognitionPanel = document.querySelector("#cognition-panel");
 const chatTab = document.querySelector("#chat-tab");
 const memoryTab = document.querySelector("#memory-tab");
 const stateTab = document.querySelector("#state-tab");
+const cognitionTab = document.querySelector("#cognition-tab");
 const growthTab = document.querySelector("#growth-tab");
 const adminTab = document.querySelector("#admin-tab");
 const statePanel = document.querySelector("#state-panel");
+const cognitionNotice = document.querySelector("#cognition-notice");
+const cognitionDrives = document.querySelector("#cognition-drives");
+const cognitionDrivesEmpty = document.querySelector("#cognition-drives-empty");
+const cognitionThoughts = document.querySelector("#cognition-thoughts");
+const cognitionThoughtsEmpty = document.querySelector("#cognition-thoughts-empty");
+const cognitionGates = document.querySelector("#cognition-gates");
+const researchForm = document.querySelector("#research-form");
+const researchThoughtSelect = document.querySelector("#research-thought");
+const researchSubmit = document.querySelector("#research-submit");
+const cognitionResearch = document.querySelector("#cognition-research");
+const cognitionResearchEmpty = document.querySelector("#cognition-research-empty");
+const refreshCognitionButton = document.querySelector("#refresh-cognition");
 const growthPanel = document.querySelector("#growth-panel");
 const adminPanel = document.querySelector("#admin-panel");
 const memoryList = document.querySelector("#memory-list");
@@ -102,31 +117,37 @@ function showChat() {
   chatView.hidden = false;
   logoutButton.hidden = false;
   setWorkspace("chat");
+  void loadCognition();
   messageInput.focus({ preventScroll: true });
 }
 
 function setWorkspace(tab) {
   const showMemories = tab === "memory";
   const showState = tab === "state";
+  const showCognition = tab === "cognition";
   const showGrowth = tab === "growth";
   const showAdmin = tab === "admin";
-  chatPanel.hidden = showMemories || showState || showGrowth || showAdmin;
+  chatPanel.hidden = showMemories || showState || showCognition || showGrowth || showAdmin;
   memoryPanel.hidden = !showMemories;
   statePanel.hidden = !showState;
+  cognitionPanel.hidden = !showCognition;
   growthPanel.hidden = !showGrowth;
   adminPanel.hidden = !showAdmin;
-  chatTab.classList.toggle("is-active", !showMemories && !showState && !showGrowth && !showAdmin);
+  chatTab.classList.toggle("is-active", !showMemories && !showState && !showCognition && !showGrowth && !showAdmin);
   memoryTab.classList.toggle("is-active", showMemories);
   stateTab.classList.toggle("is-active", showState);
+  cognitionTab.classList.toggle("is-active", showCognition);
   growthTab.classList.toggle("is-active", showGrowth);
   adminTab.classList.toggle("is-active", showAdmin);
-  chatTab.setAttribute("aria-selected", String(!showMemories && !showState && !showGrowth && !showAdmin));
+  chatTab.setAttribute("aria-selected", String(!showMemories && !showState && !showCognition && !showGrowth && !showAdmin));
   memoryTab.setAttribute("aria-selected", String(showMemories));
   stateTab.setAttribute("aria-selected", String(showState));
+  cognitionTab.setAttribute("aria-selected", String(showCognition));
   growthTab.setAttribute("aria-selected", String(showGrowth));
   adminTab.setAttribute("aria-selected", String(showAdmin));
   if (showMemories) void loadMemories();
   if (showState) void loadWorldState();
+  if (showCognition) void loadCognition();
   if (showGrowth) void loadGrowth();
   if (showAdmin) void loadAdmin();
 }
@@ -416,6 +437,209 @@ async function loadWorldState() {
     if (csrfToken !== null) setStateNotice(error.message || "无法读取生活状态。", "error");
   } finally {
     refreshStateButton.disabled = false;
+  }
+}
+
+function setCognitionNotice(message, kind = "normal") {
+  cognitionNotice.textContent = message;
+  cognitionNotice.hidden = !message;
+  cognitionNotice.classList.toggle("is-error", kind === "error");
+}
+
+const driveLabels = {
+  curiosity: "好奇探索",
+  social: "交流倾向",
+  goal: "目标推进",
+  learning: "学习需求",
+  reflection: "反思整理",
+  energy: "认知资源",
+};
+
+function renderCognitionDrives(drives) {
+  cognitionDrives.replaceChildren();
+  cognitionDrivesEmpty.hidden = Boolean(drives);
+  if (!drives) return;
+  for (const [key, label] of Object.entries(driveLabels)) {
+    const value = Math.max(0, Math.min(1, Number(drives[key] ?? 0)));
+    const row = document.createElement("div");
+    row.className = "cognition-drive";
+    const name = document.createElement("span");
+    name.textContent = label;
+    const meter = document.createElement("div");
+    meter.className = "cognition-meter";
+    meter.setAttribute("role", "meter");
+    meter.setAttribute("aria-label", label);
+    meter.setAttribute("aria-valuemin", "0");
+    meter.setAttribute("aria-valuemax", "100");
+    meter.setAttribute("aria-valuenow", String(Math.round(value * 100)));
+    const fill = document.createElement("span");
+    fill.style.width = `${Math.round(value * 100)}%`;
+    meter.append(fill);
+    const score = document.createElement("span");
+    score.className = "cognition-drive-score";
+    score.textContent = `${Math.round(value * 100)}%`;
+    row.append(name, meter, score);
+    cognitionDrives.append(row);
+  }
+}
+
+function cognitionStatus(status) {
+  return ({
+    queued: "排队中", reading: "读取获准资料", thinking: "整理证据",
+    completed: "已完成", blocked: "已阻止", unknown: "结果未知，未重试",
+    cancelled: "已取消",
+  })[status] || status;
+}
+
+function renderCognitionThought(thought) {
+  const item = document.createElement("li");
+  item.className = "cognition-record";
+  const heading = document.createElement("div");
+  heading.className = "cognition-record-heading";
+  const title = document.createElement("strong");
+  title.textContent = ({ question: "待确认疑问", reflection: "整理思绪", exploration: "探索线索" })[thought.kind] || "持久思绪";
+  const status = document.createElement("span");
+  status.className = "cognition-status";
+  status.textContent = ({ open: "待推进", prepared: "等待新证据", paused: "已暂停" })[thought.status] || thought.status;
+  heading.append(title, status);
+  const note = document.createElement("p");
+  note.textContent = thought.note;
+  const meta = document.createElement("p");
+  meta.className = "cognition-meta";
+  meta.textContent = `优先级 ${Math.round(thought.priority * 100)}% · 有效至 ${thought.expires_at}`;
+  item.append(heading, note, meta);
+  cognitionThoughts.append(item);
+}
+
+function renderCognitionResearch(job) {
+  const item = document.createElement("li");
+  item.className = "cognition-record";
+  const heading = document.createElement("div");
+  heading.className = "cognition-record-heading";
+  const title = document.createElement("strong");
+  title.textContent = job.question;
+  const status = document.createElement("span");
+  status.className = `cognition-status ${job.status === "unknown" || job.status === "blocked" ? "is-warning" : ""}`;
+  status.textContent = cognitionStatus(job.status);
+  heading.append(title, status);
+  item.append(heading);
+  if (job.result?.summary) {
+    const summary = document.createElement("p");
+    summary.textContent = job.result.summary;
+    item.append(summary);
+    if (job.result.open_questions?.length) {
+      const open = document.createElement("p");
+      open.className = "cognition-meta";
+      open.textContent = `仍待解决：${job.result.open_questions.join("；")}`;
+      item.append(open);
+    }
+  }
+  const meta = document.createElement("p");
+  meta.className = "cognition-meta";
+  meta.textContent = `深度 ${job.depth} · ${job.evidence_id ? `证据 ${job.evidence_id}` : `任务 ${job.id.slice(0, 8)}`}${job.error_code ? ` · ${job.error_code}` : ""}`;
+  item.append(meta);
+  if (job.urls?.length) {
+    const sources = document.createElement("p");
+    sources.className = "cognition-meta";
+    sources.textContent = `已批准地址：${job.urls.join(" · ")}`;
+    item.append(sources);
+  }
+  if (["queued", "blocked", "unknown"].includes(job.status)) {
+    const actions = document.createElement("div");
+    actions.className = "cognition-actions";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "intention-action";
+    cancel.textContent = "取消任务";
+    cancel.addEventListener("click", () => void cancelResearch(job.id, cancel));
+    actions.append(cancel);
+    item.append(actions);
+  }
+  cognitionResearch.append(item);
+}
+
+async function loadCognition() {
+  refreshCognitionButton.disabled = true;
+  try {
+    const data = await memoryRequest("/v1/cognition");
+    const capabilities = data.capabilities || {};
+    runtimeModelLabel.textContent = capabilities.model_provider === "deepseek"
+      ? `DeepSeek · ${capabilities.model_id}`
+      : capabilities.model_provider === "mock" ? "本地 · Mock" : "模型状态未知";
+    const researchGate = capabilities.research_enabled
+      ? "研究配置已启用。每项任务仍需确认问题和准确网址；读取及模型费用按当前预算门控。"
+      : "后台研究当前未启用。它默认关闭；启用需由管理员修改自主、学习、公开资料读取及认知研究类别配置后重启。";
+    const shareGate = capabilities.share_policy_enabled
+      ? `分享策略类别已允许；微信通道${capabilities.wechat_share_enabled ? "配置为开启，但真实送达未验收" : "仍未开启"}，分享还会经过意图审批和发送安全门。`
+      : "主动分享类别尚未授权；结论不会自动生成外发消息。";
+    cognitionGates.textContent = `${researchGate} ${shareGate}`;
+    renderCognitionDrives(data.drives);
+    cognitionThoughts.replaceChildren();
+    for (const thought of data.thoughts) renderCognitionThought(thought);
+    cognitionThoughtsEmpty.hidden = data.thoughts.length > 0;
+    const selectedThought = researchThoughtSelect.value;
+    researchThoughtSelect.replaceChildren();
+    for (const thought of data.thoughts) {
+      const option = document.createElement("option");
+      option.value = thought.id;
+      option.textContent = `${thought.kind === "question" ? "疑问" : "思绪"} · ${thought.note.slice(0, 72)}`;
+      researchThoughtSelect.append(option);
+    }
+    if (selectedThought && data.thoughts.some((thought) => thought.id === selectedThought)) {
+      researchThoughtSelect.value = selectedThought;
+    }
+    researchThoughtSelect.disabled = data.thoughts.length === 0;
+    researchSubmit.disabled = !capabilities.research_enabled || data.thoughts.length === 0;
+    cognitionResearch.replaceChildren();
+    for (const job of data.research) renderCognitionResearch(job);
+    cognitionResearchEmpty.hidden = data.research.length > 0;
+    setCognitionNotice("");
+  } catch (error) {
+    runtimeModelLabel.textContent = "模型状态未知";
+    if (csrfToken !== null) setCognitionNotice(error.message || "无法读取自主认知状态。", "error");
+  } finally {
+    refreshCognitionButton.disabled = false;
+  }
+}
+
+async function submitResearch(event) {
+  event.preventDefault();
+  const form = new FormData(researchForm);
+  const question = String(form.get("question") || "").trim();
+  const urls = String(form.get("urls") || "").split(/\r?\n/).map((url) => url.trim()).filter(Boolean);
+  if (urls.length < 1 || urls.length > 3) {
+    setCognitionNotice("请填写 1 到 3 个 HTTPS 地址，每行一个。", "error");
+    return;
+  }
+  try {
+    for (const rawUrl of urls) {
+      const url = new URL(rawUrl);
+      if (url.protocol !== "https:" || url.username || url.password) throw new Error("只接受不含账号密码的 HTTPS 地址。");
+    }
+    const request = {
+      thought_id: String(form.get("thought_id") || ""),
+      question,
+      urls,
+    };
+    const result = await growthPost("/v1/cognition/research", request, "approved-research");
+    researchForm.reset();
+    setCognitionNotice(`研究任务 ${result.id.slice(0, 8)} 已排队。可以在下方查看状态并取消尚未开始的任务。`);
+    await loadCognition();
+  } catch (error) {
+    setCognitionNotice(error.message || "研究任务未能排队。", "error");
+  }
+}
+
+async function cancelResearch(researchId, button) {
+  button.disabled = true;
+  try {
+    await memoryRequest(`/v1/cognition/research/${encodeURIComponent(researchId)}/cancel`, { method: "POST" });
+    setCognitionNotice("研究任务已取消；外部读取结果未知的任务不会自动重试。");
+    await loadCognition();
+  } catch (error) {
+    setCognitionNotice(error.message || "无法取消研究任务。", "error");
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -1453,10 +1677,12 @@ chatTab.addEventListener("click", () => {
 });
 memoryTab.addEventListener("click", () => setWorkspace("memory"));
 stateTab.addEventListener("click", () => setWorkspace("state"));
+cognitionTab.addEventListener("click", () => setWorkspace("cognition"));
 growthTab.addEventListener("click", () => setWorkspace("growth"));
 adminTab.addEventListener("click", () => setWorkspace("admin"));
 refreshMemoriesButton.addEventListener("click", () => void loadMemories());
 refreshStateButton.addEventListener("click", () => void loadWorldState());
+refreshCognitionButton.addEventListener("click", () => void loadCognition());
 refreshGrowthButton.addEventListener("click", () => void loadGrowth());
 refreshAdminButton.addEventListener("click", () => void loadAdmin());
 exportAdminButton.addEventListener("click", () => void exportAdminData());
@@ -1464,6 +1690,7 @@ sourceReadForm.addEventListener("submit", (event) => {
   event.preventDefault();
   void submitPublicRead();
 });
+researchForm.addEventListener("submit", (event) => void submitResearch(event));
 learningTaskForm.addEventListener("submit", (event) => {
   event.preventDefault();
   void submitLearningTask();

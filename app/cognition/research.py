@@ -6,13 +6,13 @@ import json
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 from typing import Literal
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field
 from app.budget.service import Reservation, reserve_model_call, settle_model_call, mark_model_call_uncertain, cancel_model_call
 from app.cognition.thought_pool import list_thoughts
 from app.growth.sources import read_and_record_source
+from app.growth.web_read import _safe_url, PublicReadError
 from app.memory.store import utc_text
 from app.providers.base import ModelRequest, ChatMessage
 from app.providers.deepseek import DeepSeekCallError
@@ -31,13 +31,16 @@ def approve_research(connection, *, thought_id: str, question: str, urls: list[s
     """Operator reviews the question and exact public URLs. Does not execute them."""
     if not question.strip() or len(question)>500 or not 1<=len(urls)<=3:
         raise ValueError('invalid_research_plan')
+    safe_urls=[]
     for url in urls:
-        parsed=urlsplit(url)
-        if len(url)>2048 or parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password:
-            raise ValueError('invalid_research_url')
+        try:
+            safe_url,_host=_safe_url(url)
+        except PublicReadError as exc:
+            raise ValueError('invalid_research_url') from exc
+        safe_urls.append(safe_url)
     if thought_id not in {t['id'] for t in list_thoughts(connection,now=now)}:
         raise ValueError('thought_source_not_current')
-    request=json.dumps([thought_id,question,urls],ensure_ascii=False,separators=(',',':'))
+    request=json.dumps([thought_id,question,safe_urls],ensure_ascii=False,separators=(',',':'))
     request_hash=hashlib.sha256(request.encode()).hexdigest()
     key_hash=hashlib.sha256(idempotency_key.encode()).digest() if idempotency_key else None
     if idempotency_key:
@@ -48,7 +51,7 @@ def approve_research(connection, *, thought_id: str, question: str, urls: list[s
             return prior['id']
     identity=str(uuid5(NAMESPACE_URL,request))
     connection.execute("INSERT OR IGNORE INTO cognitive_research(id,idempotency_key_hash,request_hash,thought_id,question,urls_json,status,created_at,updated_at) "
-                       "VALUES (?,?,?,?,?,?,'queued',?,?)",(identity,key_hash,request_hash,thought_id,question,json.dumps(urls),utc_text(now),utc_text(now)))
+                       "VALUES (?,?,?,?,?,?,'queued',?,?)",(identity,key_hash,request_hash,thought_id,question,json.dumps(safe_urls),utc_text(now),utc_text(now)))
     return identity
 
 

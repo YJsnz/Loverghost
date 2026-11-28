@@ -138,6 +138,7 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 #chat-panel { flex: 1; display: flex; flex-direction: column; }
 .memory-panel { padding: 27px 0 30px; }
 .state-panel { padding: 27px 0 30px; }
+.cognition-panel { padding: 27px 0 30px; }
 .memory-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
 .memory-heading .eyebrow { margin-bottom: 10px; }
 .memory-heading h2 { margin: 0; font: 500 clamp(24px, 3.6vw, 31px)/1.35 var(--display); letter-spacing: -.025em; }
@@ -200,6 +201,36 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 .state-add { margin-top: 16px; }
 .state-add form { grid-template-columns: 1fr; }
 .state-form-hint { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
+.cognition-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 15px; }
+.cognition-card { min-width: 0; border: 1px solid var(--line); border-radius: 4px; padding: 16px; background: rgba(251, 252, 249, .8); }
+.cognition-card-wide { grid-column: 1 / -1; }
+.cognition-card h3 { margin: 0; font: 500 17px/1.5 var(--display); }
+.cognition-card > p { margin: 7px 0 11px; color: var(--muted); font-size: 10px; line-height: 1.7; }
+.cognition-gates { border-left: 2px solid var(--ochre); padding-left: 9px; }
+.cognition-drives { display: grid; gap: 12px; margin-top: 16px; }
+.cognition-drive { display: grid; grid-template-columns: 80px 1fr 34px; align-items: center; gap: 9px; color: var(--ink); font-size: 10px; }
+.cognition-meter { height: 6px; overflow: hidden; border-radius: 8px; background: #e2e8e3; }
+.cognition-meter span { display: block; height: 100%; border-radius: inherit; background: var(--pine); }
+.cognition-drive-score { color: var(--muted); text-align: right; font: 10px var(--utility); }
+.cognition-list { display: grid; gap: 9px; margin: 12px 0 0; padding: 0; list-style: none; }
+.cognition-record { min-width: 0; border: 1px solid var(--line); border-radius: 3px; padding: 11px; background: var(--surface); }
+.cognition-record > p { margin: 7px 0 0; color: var(--ink); font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; white-space: pre-wrap; }
+.cognition-record-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.cognition-record-heading strong { min-width: 0; font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
+.cognition-status { flex: 0 0 auto; border-radius: 2px; padding: 3px 6px; background: #e7eee8; color: var(--pine); font-size: 9px; }
+.cognition-status.is-warning { background: #f4eadb; color: #805629; }
+.cognition-meta { color: var(--muted) !important; font: 9px/1.7 var(--utility) !important; }
+.cognition-actions { margin-top: 8px; }
+.cognition-form { display: grid; gap: 8px; margin: 13px 0 20px; }
+.cognition-form label { color: var(--ink); font-size: 10px; }
+.cognition-form input:not([type="checkbox"]), .cognition-form select, .cognition-form textarea { width: 100%; min-height: 38px; border: 1px solid var(--line); border-radius: 3px; padding: 8px 9px; background: var(--surface); color: var(--ink); font-size: 11px; }
+.cognition-form textarea { resize: vertical; }
+.cognition-form .primary-button { min-height: 38px; margin-top: 3px; }
+.cognition-form .primary-button:disabled { opacity: .55; cursor: not-allowed; }
+.cognition-confirm { display: flex; align-items: flex-start; gap: 8px; line-height: 1.7; }
+.cognition-confirm input { flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--pine); }
+.cognition-subtitle { margin: 20px 0 0; color: var(--ink); font: 500 13px/1.5 var(--display); }
+.cognition-empty { margin: 12px 0 !important; color: var(--muted) !important; font-size: 10px !important; }
 .intention-record { display: grid; gap: 7px; }
 .intention-record-title { margin: 0; color: var(--ink); font-size: 13px; }
 .intention-record-meta { margin: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
@@ -286,6 +317,8 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
   .memory-card { padding: 12px; }
   .memory-inline-form { flex-direction: column; }
   .state-grid { grid-template-columns: 1fr; }
+  .cognition-grid { grid-template-columns: 1fr; }
+  .cognition-card-wide { grid-column: auto; }
   .state-card { padding: 13px 12px; }
   .workspace-tabs { gap: 2px 15px; }
   .growth-grid { grid-template-columns: 1fr; }

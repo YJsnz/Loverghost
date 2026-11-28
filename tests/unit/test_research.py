@@ -1,6 +1,7 @@
 import asyncio
 import json
 from datetime import datetime, timezone
+import pytest
 
 from app.clock import FakeClock
 from app.settings import load_settings
@@ -60,6 +61,24 @@ def test_research_records_evidence_and_withdraws_derived_share_on_source_delete(
     assert c.execute('SELECT status FROM outbox').fetchone()[0]=='cancelled'
     assert '合成资料结论' not in c.execute('SELECT payload_json FROM outbox').fetchone()[0]
     c.close()
+
+
+@pytest.mark.parametrize('url',[
+    'http://example.org/article',
+    'https://user:pass@example.org/article',
+    'https://example.org:8443/article',
+    'https://example.org/article?api_key=synthetic-secret',
+])
+def test_approval_rejects_unsafe_or_credentialed_urls_before_queueing(tmp_path,monkeypatch,url):
+    path,identity,_settings=setup(tmp_path,monkeypatch)
+    c=open_database(path)
+    try:
+        thought=c.execute('SELECT thought_id FROM cognitive_research WHERE id=?',(identity,)).fetchone()[0]
+        with pytest.raises(ValueError,match='invalid_research_url'):
+            approve_research(c,thought_id=thought,question='合成研究问题',urls=[url],now=NOW)
+        assert c.execute('SELECT count(*) FROM cognitive_research').fetchone()[0]==1
+    finally:
+        c.close()
 
 
 def test_disabled_and_interrupted_research_never_repeats_external_step(tmp_path,monkeypatch):

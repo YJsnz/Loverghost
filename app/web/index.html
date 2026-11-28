@@ -18,7 +18,7 @@
           <span class="brand-name">LoverGhost</span>
         </a>
         <div class="topbar-right">
-          <span class="mode-label"><span class="mode-dot"></span>本地 · Mock</span>
+          <span class="mode-label"><span class="mode-dot"></span><span id="runtime-model-label">正在确认模型</span></span>
           <button class="text-button" id="logout-button" type="button" hidden>退出</button>
         </div>
       </header>
@@ -63,6 +63,7 @@
             <button class="workspace-tab is-active" id="chat-tab" type="button" aria-selected="true" aria-controls="chat-panel">对话</button>
             <button class="workspace-tab" id="memory-tab" type="button" aria-selected="false" aria-controls="memory-panel">记忆</button>
             <button class="workspace-tab" id="state-tab" type="button" aria-selected="false" aria-controls="state-panel">生活状态</button>
+            <button class="workspace-tab" id="cognition-tab" type="button" aria-selected="false" aria-controls="cognition-panel">自主认知</button>
             <button class="workspace-tab" id="growth-tab" type="button" aria-selected="false" aria-controls="growth-panel">资料与成长</button>
             <button class="workspace-tab" id="admin-tab" type="button" aria-selected="false" aria-controls="admin-panel">管理</button>
           </nav>
@@ -209,6 +210,51 @@
                 <button class="primary-button" type="submit">保存安排</button>
               </form>
             </details>
+          </section>
+
+          <section class="cognition-panel" id="cognition-panel" aria-labelledby="cognition-title" hidden>
+            <div class="memory-heading">
+              <div>
+                <p class="eyebrow"><span class="eyebrow-line"></span>内在活动</p>
+                <h2 id="cognition-title">她正在惦记什么。</h2>
+                <p class="lead">动机、思绪和研究任务都来自可核对的持久记录；安静等待也是正常选择。</p>
+              </div>
+              <button class="quiet-button" id="refresh-cognition" type="button">刷新</button>
+            </div>
+            <p class="memory-notice" id="cognition-notice" role="status" aria-live="polite" hidden></p>
+
+            <div class="cognition-grid">
+              <section class="cognition-card" aria-labelledby="drives-title">
+                <h3 id="drives-title">内在动机</h3>
+                <p>本地规则维护的启发式状态，不是训练结果，也不会因你没回复而增加社交压力。</p>
+                <div class="cognition-drives" id="cognition-drives"></div>
+                <p class="cognition-empty" id="cognition-drives-empty" hidden>认知循环尚未初始化状态。</p>
+              </section>
+              <section class="cognition-card" aria-labelledby="thoughts-title">
+                <h3 id="thoughts-title">持久思绪</h3>
+                <p>来源仍有效的疑问和整理任务。来源改变或删除后，相关思绪会失效。</p>
+                <ol class="cognition-list" id="cognition-thoughts"></ol>
+                <p class="cognition-empty" id="cognition-thoughts-empty" hidden>目前没有待处理思绪。</p>
+              </section>
+              <section class="cognition-card cognition-card-wide" aria-labelledby="research-title">
+                <h3 id="research-title">获准资料研究</h3>
+                <p>每次研究都需要你确认问题和 HTTPS 地址。资料摘录会发送给当前模型；真实模型调用会产生费用。页面不会代替你开启配置开关。</p>
+                <p class="cognition-gates" id="cognition-gates"></p>
+                <form class="cognition-form" id="research-form">
+                  <label for="research-thought">关联思绪</label>
+                  <select id="research-thought" name="thought_id" required></select>
+                  <label for="research-question">要研究的问题</label>
+                  <textarea id="research-question" name="question" rows="3" maxlength="500" required></textarea>
+                  <label for="research-urls">精确资料地址（每行一个，最多 3 个）</label>
+                  <textarea id="research-urls" name="urls" rows="3" maxlength="6144" placeholder="https://example.org/article" required></textarea>
+                  <label class="cognition-confirm"><input id="research-confirm" type="checkbox" required> 我确认这些地址，并允许在研究配置启用时读取资料摘录、发送给当前模型处理。</label>
+                  <button class="primary-button" id="research-submit" type="submit">确认并排入研究</button>
+                </form>
+                <h4 class="cognition-subtitle">研究记录</h4>
+                <ol class="cognition-list" id="cognition-research"></ol>
+                <p class="cognition-empty" id="cognition-research-empty" hidden>尚无研究任务。</p>
+              </section>
+            </div>
           </section>
 
           <section class="growth-panel" id="growth-panel" aria-labelledby="growth-title" hidden>

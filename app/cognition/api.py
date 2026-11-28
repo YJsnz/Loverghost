@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from fastapi import FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse
@@ -26,10 +27,26 @@ def register_cognition_routes(app:FastAPI,db_path:str|Path,clock)->None:
             if isinstance(session,JSONResponse): return session
             thoughts=list_thoughts(connection,now=clock.now())
             drives=connection.execute('SELECT * FROM cognitive_drives WHERE id=1').fetchone()
-            research=[dict(row) for row in connection.execute("SELECT id,thought_id,question,status,depth,error_code,intention_id,created_at,updated_at FROM cognitive_research ORDER BY created_at DESC LIMIT 50")]
+            research=[]
+            for row in connection.execute("SELECT r.id,r.thought_id,r.question,r.status,r.depth,r.error_code,r.intention_id,r.created_at,r.updated_at,r.result_json,r.urls_json,s.tool_run_id AS evidence_id FROM cognitive_research r LEFT JOIN public_sources s ON s.id=r.source_id ORDER BY r.created_at DESC LIMIT 50"):
+                record=dict(row)
+                raw_result=record.pop('result_json')
+                record['urls']=json.loads(record.pop('urls_json'))
+                record['result']=json.loads(raw_result) if raw_result else None
+                research.append(record)
+            settings=request.app.state.settings
+            research_enabled=(settings.autonomy.enabled and settings.learning.enabled and settings.web_read.enabled
+                             and 'cognitive_research' in settings.autonomy.allowed_categories)
+            share_enabled=('cognitive_share' in settings.autonomy.allowed_categories)
+            wechat_share_enabled=(settings.channels.wechat_enabled and settings.channels.wechat_proactive_enabled)
+            model_provider=settings.model.provider
+            model_id=settings.model.model_id or 'mock-v1'
         finally: connection.close()
         response.headers['Cache-Control']='no-store'
-        return {'thoughts':thoughts,'drives':dict(drives) if drives else None,'research':research}
+        return {'thoughts':thoughts,'drives':dict(drives) if drives else None,'research':research,
+                'capabilities':{'research_enabled':research_enabled,'share_policy_enabled':share_enabled,
+                                'wechat_share_enabled':wechat_share_enabled,
+                                'model_provider':model_provider,'model_id':model_id}}
 
     @app.post('/v1/cognition/research',status_code=201,summary='确认问题与资料网址并排入自主研究')
     def create_research(payload:ResearchRequest,request:Request,response:Response,
