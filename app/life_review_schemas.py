@@ -9,14 +9,16 @@ from pydantic import Field, field_validator, model_validator
 from app.world_schemas import StrictModel
 
 
-LifeReviewSource = Literal["world_events", "intentions", "verified_activities"]
+LifeReviewSource = Literal[
+    "world_events", "intentions", "verified_activities", "status_history"
+]
 
 
 class LifeReviewRequest(StrictModel):
     start_date: str = Field(min_length=10, max_length=10)
     end_date: str = Field(min_length=10, max_length=10)
     timezone: str = Field(min_length=1, max_length=80)
-    sources: list[LifeReviewSource] = Field(min_length=1, max_length=3)
+    sources: list[LifeReviewSource] = Field(min_length=1, max_length=4)
 
     @field_validator("start_date", "end_date")
     @classmethod
@@ -55,7 +57,7 @@ class LifeReviewRequest(StrictModel):
 
 class LifeReviewFact(StrictModel):
     fact_id: str = Field(min_length=1, max_length=200)
-    category: Literal["schedule", "intention", "verified_activity"]
+    category: Literal["schedule", "intention", "verified_activity", "status_change"]
     summary: str = Field(min_length=1, max_length=1800)
     occurred_at: str | None
     source_type: Literal["world_event", "intention", "tool_run"]
@@ -79,7 +81,7 @@ class LifeReviewOverviewMetric(StrictModel):
 
 
 class LifeReviewOverview(StrictModel):
-    sources: list[LifeReviewSource] = Field(min_length=1, max_length=3)
+    sources: list[LifeReviewSource] = Field(min_length=1, max_length=4)
     metrics: list[LifeReviewOverviewMetric] = Field(max_length=20)
 
 

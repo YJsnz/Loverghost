@@ -229,7 +229,7 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 .life-review-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
 .life-review-overview-group { min-width: 0; border: 1px solid var(--line); border-radius: 3px; padding: 9px; background: var(--surface); }
 .life-review-overview-group h5 { margin: 0 0 6px; color: var(--ink); font-size: 10px; font-weight: 600; line-height: 1.5; }
-.life-review-overview-metric p, .life-review-overview-empty { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.6; overflow-wrap: anywhere; }
+.life-review-overview-metric p, .life-review-overview-empty, .life-review-overview-group > p { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.6; overflow-wrap: anywhere; }
 .life-review-overview-metric + .life-review-overview-metric { margin-top: 7px; border-top: 1px solid var(--line); padding-top: 6px; }
 .life-review-method { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
 .life-review-facts, .life-review-suggestions { display: grid; gap: 8px; margin: 8px 0; padding: 0; list-style: none; }

@@ -496,6 +496,10 @@ def test_source_deletion_clears_world_events_and_correction_sources(tmp_path) ->
         assert all(row["start_at"] is None and row["end_at"] is None for row in events)
         assert all(row["evidence_json"] == "[]" for row in events)
         assert all(row["superseded_by"] is None for row in events)
+        assert connection.execute(
+            "SELECT COUNT(*) FROM life_status_history WHERE subject_type='world_event' "
+            "AND subject_id IN (SELECT id FROM world_events WHERE title='已删除安排')"
+        ).fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
         assert connection.execute(
             "SELECT COUNT(*) FROM dependencies WHERE child_type='world_event'"

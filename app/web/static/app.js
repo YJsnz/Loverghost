@@ -1864,6 +1864,7 @@ function renderLifeReview(review) {
     { source: "world_events", category: "schedule", title: "日程当前状态", sourceType: "world_event" },
     { source: "intentions", category: "intention", title: "待办与目标当前状态", sourceType: "intention" },
     { source: "verified_activities", category: "verified_activity", title: "已核实后台活动", sourceType: "tool_run" },
+    { source: "status_history", category: "status_change", title: "状态变化历史" },
   ];
   for (const group of overviewGroups) {
     if (!review.overview.sources.includes(group.source)) continue;
@@ -1872,6 +1873,34 @@ function renderLifeReview(review) {
     const heading = document.createElement("h5");
     heading.textContent = group.title;
     section.append(heading);
+    if (group.category === "status_change") {
+      const historyFacts = review.facts.filter((item) => item.category === "status_change");
+      if (!historyFacts.length) {
+        const empty = document.createElement("p");
+        empty.className = "life-review-overview-empty";
+        empty.textContent = "本次范围没有符合条件的状态记录。";
+        section.append(empty);
+      } else {
+        const summary = document.createElement("p");
+        const uniqueSources = new Map();
+        for (const fact of historyFacts) {
+          uniqueSources.set(`${fact.source_type}:${fact.source_id}`, fact);
+        }
+        summary.textContent = `本次范围记录 ${historyFacts.length} 次状态变化或观察，涉及 ${uniqueSources.size} 项日程/事项。`;
+        section.append(summary);
+        for (const fact of Array.from(uniqueSources.values()).slice(0, 8)) {
+          appendLifeReviewSource(section, fact.source_type, fact.source_id);
+        }
+        if (uniqueSources.size > 8) {
+          const more = document.createElement("p");
+          more.className = "life-review-method";
+          more.textContent = `另有 ${uniqueSources.size - 8} 项来源，见下方事实列表。`;
+          section.append(more);
+        }
+      }
+      lifeReviewOverview.append(section);
+      continue;
+    }
     const metrics = review.overview.metrics.filter((item) => item.category === group.category);
     if (!metrics.length) {
       const empty = document.createElement("p");

@@ -43,6 +43,26 @@ def _seed_database(database) -> None:
             "VALUES ('source-message','source-event','primary','user','web','应删除的合成私聊',?,'sent')",
             (NOW.isoformat(),),
         )
+        connection.execute(
+            "INSERT INTO world_events(id,title,status,start_at,time_precision,timezone,evidence_json,"
+            "confidence,revision,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                "source-world-event",
+                "应删除的合成安排",
+                "planned",
+                "2026-11-30",
+                "date",
+                "Asia/Shanghai",
+                '[{"kind":"explicit_user_statement","source_event_id":"source-event"}]',
+                1.0,
+                1,
+                NOW.isoformat(),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO dependencies(parent_type,parent_id,child_type,child_id) "
+            "VALUES ('event','source-event','world_event','source-world-event')"
+        )
         propose_memory(
             connection,
             memory_type="profile",
@@ -141,6 +161,9 @@ def test_t16_encrypted_restore_replays_deletions_and_quarantines_autonomy(tmp_pa
         assert connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == SCHEMA_VERSION
         assert connection.execute("SELECT COUNT(*) FROM memories WHERE id='memory-to-delete'").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM messages WHERE id='source-message'").fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT COUNT(*) FROM life_status_history WHERE subject_id='source-world-event'"
+        ).fetchone()[0] == 0
         event = connection.execute(
             "SELECT payload_json,status,error_code FROM events WHERE id='source-event'"
         ).fetchone()

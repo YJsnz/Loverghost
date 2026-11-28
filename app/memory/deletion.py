@@ -303,6 +303,11 @@ def confirm_deletion(
                     [timestamp, *world_event_ids],
                 )
                 connection.execute(
+                    "DELETE FROM life_status_history WHERE subject_type='world_event' "
+                    "AND subject_id IN (" + world_marks + ")",
+                    world_event_ids,
+                )
+                connection.execute(
                     "DELETE FROM dependencies WHERE child_type='world_event' AND child_id IN ("
                     + world_marks
                     + ")",

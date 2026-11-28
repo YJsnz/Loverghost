@@ -25,6 +25,7 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert "待办、目标与自主跟进" in page.text
     assert 'id="life-review-form"' in page.text
     assert 'id="life-review-overview"' in page.text
+    assert 'value="status_history"' in page.text
     assert "选择日期和记录来源" in page.text
 
     manifest = client.get("/manifest.webmanifest")
@@ -63,6 +64,8 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert "LoverGhost 自主跟进" in script.text
     assert '"/v1/life-review"' in script.text
     assert 'review.overview.metrics' in script.text
+    assert 'status_change' in script.text
+    assert "状态变化或观察" in script.text
     assert 'lifeReviewSourceLabel(sourceType)' in script.text
     assert 'method: "POST"' in script.text
     assert ".intention-edit-form" in stylesheet.text

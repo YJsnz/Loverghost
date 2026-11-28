@@ -449,6 +449,22 @@ def test_world_event_api_is_protected_and_idempotent(tmp_path) -> None:
         assert completed.status_code == 200
         assert completed.json()["status"] == "completed"
         assert completed.json()["revision"] == 3
+        connection = open_database(database)
+        try:
+            history = list(
+                connection.execute(
+                    "SELECT previous_status,status,revision,record_kind FROM life_status_history "
+                    "WHERE subject_type='world_event' AND subject_id=? ORDER BY revision",
+                    (created.json()["id"],),
+                )
+            )
+            assert [tuple(row) for row in history] == [
+                (None, "planned", 1, "created"),
+                ("planned", "ongoing", 2, "changed"),
+                ("ongoing", "completed", 3, "changed"),
+            ]
+        finally:
+            connection.close()
         invalid = client.post(
             "/v1/world/events",
             json={**payload, "timezone": "MadeUp/Zone"},

@@ -118,7 +118,7 @@ def test_admin_overview_is_authenticated_and_reports_real_database_state(tmp_pat
         report = overview.json()
         assert report["status"] == "ready"
         assert report["workers"] == {"chat": True, "autonomy": False}
-        assert report["schema_version"] == 14
+        assert report["schema_version"] == 15
         assert report["restore_quarantined"] is False
         assert report["management"]["runtime_seconds"] >= 0
         assert report["management"]["active_memory_count"] == 1
@@ -216,6 +216,22 @@ def test_personal_export_contains_user_data_but_excludes_auth_and_provider_ident
             "VALUES (?,?,?,?)",
             (b"x" * 32, "request-hash", '{"id":"intent-export"}', NOW.isoformat()),
         )
+        connection.execute(
+            "INSERT INTO world_events(id,title,status,start_at,time_precision,timezone,evidence_json,"
+            "confidence,revision,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                "export-world-event",
+                "合成安排",
+                "planned",
+                "2026-07-06",
+                "date",
+                "Asia/Shanghai",
+                "[]",
+                1.0,
+                1,
+                NOW.isoformat(),
+            ),
+        )
     finally:
         connection.close()
 
@@ -239,6 +255,8 @@ def test_personal_export_contains_user_data_but_excludes_auth_and_provider_ident
         }
         assert "settings" in payload["tables"]
         assert "dependencies" in payload["tables"]
+        assert "life_status_history" in payload["tables"]
+        assert payload["tables"]["life_status_history"][0]["subject_id"] == "export-world-event"
 
 
 def test_personal_export_stops_at_configured_size_limit(tmp_path, monkeypatch) -> None:

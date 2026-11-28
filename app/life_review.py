@@ -275,6 +275,60 @@ def build_life_review(
             )
             verified_activity_ids.append(row["id"])
 
+    if "status_history" in request.sources:
+        rows = connection.execute(
+            "SELECT history.id,history.subject_type,history.subject_id,history.previous_status,"
+            "history.status,history.revision,history.record_kind,history.recorded_at,"
+            "world_event.title AS world_event_title,intention.title AS intention_title "
+            "FROM life_status_history AS history "
+            "LEFT JOIN world_events AS world_event ON history.subject_type='world_event' "
+            "AND history.subject_id=world_event.id "
+            "LEFT JOIN intentions AS intention ON history.subject_type='intention' "
+            "AND history.subject_id=intention.id "
+            "WHERE history.recorded_at>=? AND history.recorded_at<? AND "
+            "((history.subject_type='world_event' AND world_event.id IS NOT NULL) OR "
+            "(history.subject_type='intention' AND intention.id IS NOT NULL)) "
+            "ORDER BY history.recorded_at,history.id LIMIT 301",
+            (start_timestamp, end_timestamp),
+        ).fetchall()
+        if len(rows) > 300:
+            raise ValueError("回顾范围内状态记录过多，请缩短日期范围")
+        for row in rows:
+            subject_type = row["subject_type"]
+            title = row["world_event_title"] if subject_type == "world_event" else row["intention_title"]
+            subject_label = "待办/目标" if subject_type == "intention" else "生活安排"
+            status_labels = _EVENT_STATUS if subject_type == "world_event" else _INTENTION_STATUS
+            current_label = status_labels.get(row["status"], row["status"])
+            recorded_at = _local_timestamp(row["recorded_at"], timezone)
+            if row["record_kind"] == "baseline":
+                summary = (
+                    f"首次观察到{subject_label}「{title}」的状态为"
+                    f"{current_label}（记录时间 {recorded_at}）；更早状态未知。"
+                )
+            elif row["record_kind"] == "created":
+                summary = (
+                    f"「{title}」记录于 {recorded_at} 建立，初始状态为 {current_label}。"
+                )
+            else:
+                previous_label = status_labels.get(
+                    row["previous_status"], row["previous_status"] or "未知"
+                )
+                summary = (
+                    f"「{title}」的状态记录于 {recorded_at} 从 {previous_label} 变为 "
+                    f"{current_label}（修订 {row['revision']}）。"
+                )
+            facts.append(
+                {
+                    "fact_id": f"status-history:{row['id']}",
+                    "category": "status_change",
+                    "summary": summary,
+                    "occurred_at": row["recorded_at"],
+                    "source_type": subject_type,
+                    "source_id": row["subject_id"],
+                    "evidence_ids": [row["id"]],
+                }
+            )
+
     if len(facts) > 300:
         raise ValueError("回顾范围内记录过多，请缩短日期范围或减少数据来源")
 
@@ -361,7 +415,7 @@ def build_life_review(
         "suggestions": suggestions,
         "limitations": [
             "仅汇总你在本次明确勾选的日程、待办和带成功结果/证据编号的后台活动；不会读取完整聊天正文，也不会调用语言模型。",
-            "事件按其保存的本地日期归入范围；状态概览和待办事实显示生成时的当前状态，没有完整的历史状态快照，不能证明安排实际完成。",
+            "事件按其保存的本地日期归入范围；状态概览显示生成时的当前状态。状态历史从 schema v15 安装观察点开始，既有记录更早状态未知；状态记录变化不证明现实活动已完成。",
             "建议只依据列出的记录生成，用于核对和安排；不代表对你的情绪、心理或健康状况作出判断。",
             "报告仅在本次页面响应中生成，不另存副本；更正或删除来源后重新生成即可看到更新。",
         ],

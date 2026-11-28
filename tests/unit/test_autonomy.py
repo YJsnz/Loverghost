@@ -117,6 +117,24 @@ def test_intention_api_is_protected_idempotent_and_revision_guarded(tmp_path) ->
         )
         assert completed.json()["status"] == "succeeded"
         assert completed.json()["evidence"][0]["kind"] == "explicit_user_completion"
+        connection = open_database(database)
+        try:
+            history = list(
+                connection.execute(
+                    "SELECT previous_status,status,revision,record_kind FROM life_status_history "
+                    "WHERE subject_type='intention' AND subject_id=? ORDER BY revision",
+                    (created.json()["id"],),
+                )
+            )
+            assert [tuple(row) for row in history] == [
+                (None, "proposed", 1, "created"),
+                ("proposed", "ready", 2, "changed"),
+                ("ready", "paused", 3, "changed"),
+                ("paused", "ready", 4, "changed"),
+                ("ready", "succeeded", 5, "changed"),
+            ]
+        finally:
+            connection.close()
         assert client.get("/v1/intentions").json()["intentions"] == []
 
 

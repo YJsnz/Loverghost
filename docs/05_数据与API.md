@@ -8,7 +8,7 @@
 |---|---|
 | events/messages | 原始入站、聊天、去重、处理租约 |
 | memories/memory_fts/dependencies | 记忆及来源、检索、派生追踪 |
-| state_snapshots/world_events | 认知状态、生活事件与 revision |
+| state_snapshots/world_events/life_status_history | 认知状态、生活事件及其状态变化记录；历史从 schema v15 安装观察点开始，旧状态不回填伪历史 |
 | intentions/actions/outbox | 持久意图、策略依据、出站发送状态 |
 | public_sources/tool_runs/growth_requests | 只读公开资料摘录、真实结果证据、读取幂等与中断状态 |
 | learning_task_attempts/growth_mutation_requests | 有证据的学习尝试、成长写请求幂等 |
@@ -36,9 +36,9 @@
 `GET /v1/intentions` 读取持久意图；`POST /v1/intentions` 创建 `proposed` 意图并要求 CSRF、幂等键；`PUT /v1/intentions/{id}` 允许编辑 `origin=user` 且状态为 `proposed`/`ready`/`paused` 的待办或目标，更新标题、目标、到期时间、有效期和优先级。该接口必须带当前 revision、CSRF 和幂等键；过期 revision 返回 409，重复请求返回原结果。更改时间或内容时，同一事务内撤销该事项尚未发送的提醒及对应 pending/prepared action；暂停事项保持暂停。自主生成、执行中及终态事项拒绝编辑。`POST /v1/intentions/{id}/transition` 通过 revision 执行 start/pause/resume/complete/cancel。complete 仅记录用户明确完成确认，不声称工具执行。启用服务器总开关与个人 profile 中的类别授权后，FakeClock 可验证的 scheduler 在到期时排入 outbox；个人微信 outbox dispatcher 已接入程序，但真实主动推送仍未验收。普通聊天回复已通过原生 iLink 适配器投递，但默认关闭，仅在 `LIFEAGENT_WECHAT_ENABLED=true` 且本地完成扫码后启动。`POST /v1/feedback` 接受对现有 action 的显式 helpful/irrelevant/disturbing/stop 反馈；stop 会持久禁用该类别，并取消尚未发送的同类 outbox。其他显式反馈按类别/用户时段更新持久 Beta 统计，样本达到 10 才以不超过 0.1 的幅度调整分数，静默不产生样本；通知入队和本地投递各自复核阈值。通知策略确定性门拒绝全局关闭、未授权类别、stop 类别、静默时段、超频、过期及未知/不足预算。默认 profile 和主动微信推送均关闭。
 
 ## 9. 按范围生成生活回顾
-`POST /v1/life-review` 要求管理员会话和 CSRF token。请求明确给出最多 31 天的日期范围、IANA 时区，以及 `world_events`、`intentions`、`verified_activities` 中至少一个数据源。服务只查询勾选的本地表；不读取聊天正文、不调用模型、不写报告或审计副本，响应设置 `Cache-Control: no-store`。未来日期、反向范围、无效时区/数据源及过量匹配记录被拒绝。
+`POST /v1/life-review` 要求管理员会话和 CSRF token。请求明确给出最多 31 天的日期范围、IANA 时区，以及 `world_events`、`intentions`、`verified_activities`、`status_history` 中至少一个数据源。服务只查询勾选的本地表；不读取聊天正文、不调用模型、不写报告或审计副本，响应设置 `Cache-Control: no-store`。`status_history` 只显示 schema v15 安装后记录的初始观察点和后续状态变化；既有行以迁移时刻作为 baseline，更早状态明确未知。未来日期、反向范围、无效时区/数据源及过量匹配记录被拒绝。状态变更事实回链到原日程/意图，并暴露历史记录 ID 供核对。删除关联生活事件时同步清理历史，备份恢复重放删除日志时也会清理，个人数据导出包含仍有效的历史记录。
 
-响应把事实和规则性建议分开。每条事实包含来源类型、对象 ID 和证据编号；建议附对应生活事件或意图 ID。生活事件按记录自身的日期精度与事件时区解释；意图状态明确标为生成时的当前状态，因为数据库没有完整的历史状态快照。规则仅提示同日多项安排、过期未结安排和到期未结待办，不能据此推断心理或健康状况。手机端可点击来源跳转到可见记录；更正/删除通过已有源记录维护接口完成，之后重新生成报告。
+响应把事实和规则性建议分开。每条事实包含来源类型、对象 ID 和证据编号；建议附对应生活事件或意图 ID。生活事件按记录自身的日期精度与事件时区解释；周期概览中的状态是生成时的当前状态，另可选择查看 schema v15 以来记录的状态变化。迁移时刻之前的状态未知，状态记录也不能证明现实活动确已完成；当前还没有完整的每日历史状态快照。规则仅提示同日多项安排、过期未结安排和到期未结待办，不能据此推断心理或健康状况。手机端可点击来源跳转到可见记录；更正/删除通过已有源记录维护接口完成，之后重新生成报告。
 
 个人微信配置由 `python -m app.cli weixin-login` 在交互终端中通过二维码完成，并写入本地忽略目录的凭据文件；适配器长轮询仅接受扫码账号 owner 的私聊，使用稳定的 provider event 摘要去重，回复沿用原消息上下文。原始微信账号 ID 和上下文 token 不写入聊天表或日志。iLink 目前由腾讯 OpenClaw 插件协议实现参考，没有独立 Python SDK 保证；真实兼容性需通过本机收发验收。
 

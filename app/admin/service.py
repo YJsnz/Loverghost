@@ -22,6 +22,7 @@ EXPORT_TABLES = (
     "dependencies",
     "state_snapshots",
     "world_events",
+    "life_status_history",
     "world_event_requests",
     "approvals",
     "intentions",

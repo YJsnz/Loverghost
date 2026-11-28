@@ -1650,16 +1650,16 @@ components:
         sources:
           type: array
           minItems: 1
-          maxItems: 3
+          maxItems: 4
           uniqueItems: true
-          items: {type: string, enum: [world_events, intentions, verified_activities]}
+          items: {type: string, enum: [world_events, intentions, verified_activities, status_history]}
       required: [start_date, end_date, timezone, sources]
     LifeReviewFact:
       type: object
       additionalProperties: false
       properties:
         fact_id: {type: string, minLength: 1, maxLength: 200}
-        category: {type: string, enum: [schedule, intention, verified_activity]}
+        category: {type: string, enum: [schedule, intention, verified_activity, status_change]}
         summary: {type: string, minLength: 1, maxLength: 1800}
         occurred_at: {type: [string, 'null']}
         source_type: {type: string, enum: [world_event, intention, tool_run]}
@@ -1692,8 +1692,8 @@ components:
         sources:
           type: array
           minItems: 1
-          maxItems: 3
-          items: {type: string, enum: [world_events, intentions, verified_activities]}
+          maxItems: 4
+          items: {type: string, enum: [world_events, intentions, verified_activities, status_history]}
         metrics: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/LifeReviewOverviewMetric'}}
       required: [sources, metrics]
     LifeReviewResponse:

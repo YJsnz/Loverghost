@@ -14,7 +14,7 @@ def test_migration_is_repeatable_and_enables_wal(tmp_path) -> None:
         assert migrate(connection) is False
         assert connection.execute(
             "SELECT MAX(version) AS version FROM schema_migrations"
-        ).fetchone()["version"] == 14
+        ).fetchone()["version"] == 15
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='auth_sessions'"
         ).fetchone() is not None
@@ -29,6 +29,9 @@ def test_migration_is_repeatable_and_enables_wal(tmp_path) -> None:
         ).fetchone() is not None
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='public_sources'"
+        ).fetchone() is not None
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='life_status_history'"
         ).fetchone() is not None
         assert connection.execute(
             "SELECT restore_quarantined FROM runtime_controls WHERE id=1"
@@ -89,7 +92,7 @@ def test_migration_upgrades_existing_schema_version(tmp_path) -> None:
         assert migrate(connection) is True
         assert connection.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 14
+        ).fetchone()[0] == 15
     finally:
         connection.close()
 
@@ -104,7 +107,7 @@ def test_migration_upgrades_version_8_runtime_controls(tmp_path) -> None:
         assert migrate(connection) is True
         assert connection.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 14
+        ).fetchone()[0] == 15
         assert connection.execute(
             "SELECT restore_quarantined,restore_source FROM runtime_controls WHERE id=1"
         ).fetchone()[:] == (0, None)
@@ -154,5 +157,93 @@ def test_migration_tracks_existing_world_event_sources(tmp_path) -> None:
             "SELECT parent_type,parent_id,child_type,child_id FROM dependencies"
         ).fetchone()
         assert tuple(row) == ("event", "source-event-1", "world_event", "world-event-1")
+    finally:
+        connection.close()
+
+
+def test_life_status_history_baselines_legacy_rows_and_tracks_new_changes(tmp_path) -> None:
+    connection = open_database(tmp_path / "life-status-history.db")
+    try:
+        migrate(connection, target_version=14)
+        connection.execute(
+            "INSERT INTO world_events(id,title,status,start_at,time_precision,timezone,evidence_json,"
+            "confidence,revision,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                "legacy-event",
+                "旧安排",
+                "planned",
+                "2026-05-01",
+                "date",
+                "Asia/Shanghai",
+                "[]",
+                1.0,
+                4,
+                "2026-04-01T00:00:00+00:00",
+            ),
+        )
+        connection.execute(
+            "INSERT INTO intentions(id,title,origin,goal,scope_json,priority,status,evidence_json,"
+            "revision,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "legacy-intention",
+                "旧待办",
+                "user",
+                "合成目标",
+                "{}",
+                2,
+                "ready",
+                "[]",
+                3,
+                "2026-04-01T00:00:00+00:00",
+                "2026-04-02T00:00:00+00:00",
+            ),
+        )
+        migrate(connection)
+        baseline_rows = list(
+            connection.execute(
+                "SELECT subject_type,subject_id,status,revision,record_kind,recorded_at "
+                "FROM life_status_history ORDER BY subject_type"
+            )
+        )
+        assert [(row["subject_type"], row["subject_id"], row["status"], row["revision"], row["record_kind"])
+                for row in baseline_rows] == [
+            ("intention", "legacy-intention", "ready", 3, "baseline"),
+            ("world_event", "legacy-event", "planned", 4, "baseline"),
+        ]
+        assert baseline_rows[0]["recorded_at"] != "2026-04-02T00:00:00+00:00"
+        assert baseline_rows[1]["recorded_at"] != "2026-04-01T00:00:00+00:00"
+
+        connection.execute(
+            "INSERT INTO world_events(id,title,status,start_at,time_precision,timezone,evidence_json,"
+            "confidence,revision,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                "new-event",
+                "新安排",
+                "planned",
+                "2026-05-02",
+                "date",
+                "Asia/Shanghai",
+                "[]",
+                1.0,
+                1,
+                "2026-05-01T00:00:00+00:00",
+            ),
+        )
+        connection.execute(
+            "UPDATE world_events SET status='completed',revision=2,updated_at=? WHERE id=?",
+            ("2026-05-02T01:00:00+00:00", "new-event"),
+        )
+        history = list(
+            connection.execute(
+                "SELECT previous_status,status,revision,record_kind,recorded_at "
+                "FROM life_status_history WHERE subject_id='new-event' ORDER BY recorded_at"
+            )
+        )
+        assert [(row["previous_status"], row["status"], row["revision"], row["record_kind"])
+                for row in history] == [
+            (None, "planned", 1, "created"),
+            ("planned", "completed", 2, "changed"),
+        ]
+        assert history[1]["recorded_at"] == "2026-05-02T01:00:00+00:00"
     finally:
         connection.close()

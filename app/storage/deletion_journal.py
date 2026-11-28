@@ -175,6 +175,10 @@ def replay_deletions(connection: sqlite3.Connection, records: list[dict[str, Any
                 [record["created_at"], *world_ids],
             )
             connection.execute(
+                f"DELETE FROM life_status_history WHERE subject_type='world_event' AND subject_id IN ({marks})",
+                world_ids,
+            )
+            connection.execute(
                 f"DELETE FROM dependencies WHERE child_type='world_event' AND child_id IN ({marks})",
                 world_ids,
             )

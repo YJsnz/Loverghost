@@ -13,7 +13,7 @@ from app.life_review_schemas import LifeReviewRequest
 from app.main import create_app
 from app.memory.store import utc_text
 from app.storage.db import migrate, open_database
-from app.world import create_world_event
+from app.world import create_world_event, update_world_event_status
 
 
 PASSWORD = "合成测试密码-生活回顾abc"
@@ -262,6 +262,47 @@ def test_life_review_observes_selected_timezone_and_excludes_unverified_tool_run
             now=NOW,
         )
         assert report["facts"] == []  # 00:30 UTC is May 1 in Asia/Shanghai.
+    finally:
+        connection.close()
+
+
+def test_life_review_can_show_status_history_with_truthful_baseline_language(tmp_path) -> None:
+    database = tmp_path / "life-review-status-history.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        event = _create_event(
+            connection,
+            title="项目复盘",
+            start_at="2026-04-30",
+            key="life-review-status-event",
+        )
+        update_world_event_status(
+            connection,
+            event_id=event["id"],
+            status="completed",
+            revision=1,
+            idempotency_key="life-review-status-complete",
+            now=NOW + timedelta(minutes=1),
+        )
+        report = build_life_review(
+            connection,
+            request=_request(
+                sources=("status_history",),
+                start_date="2026-05-01",
+                end_date="2026-05-01",
+            ),
+            now=NOW + timedelta(minutes=2),
+        )
+        assert report["overview"]["sources"] == ["status_history"]
+        assert [fact["category"] for fact in report["facts"]] == [
+            "status_change",
+            "status_change",
+        ]
+        assert "初始状态为 计划中" in report["facts"][0]["summary"]
+        assert "从 计划中 变为 已完成" in report["facts"][1]["summary"]
+        assert all(fact["source_id"] == event["id"] for fact in report["facts"])
+        assert all(fact["evidence_ids"] for fact in report["facts"])
     finally:
         connection.close()
 
