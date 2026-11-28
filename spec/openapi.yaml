@@ -902,6 +902,39 @@ paths:
                 preview_token: *id002
               required:
               - preview_token
+  /v1/intentions/{id}:
+    put:
+      summary: Edit a user-managed intention before execution
+      description: Only proposed, ready or paused intentions with origin user can be edited. Revision and idempotency protect concurrent updates; edits cancel pending reminders.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 120}
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IntentionUpdateRequest'}
+      responses:
+        '200':
+          description: Updated intention; pending reminders for the old revision are cancelled
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IntentionRecord'}
+        '400': {description: Invalid content or timestamp}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF failed}
+        '404': {description: Intention not found}
+        '409': {description: Stale revision, idempotency conflict, or item is not editable}
   /v1/intentions/{id}/transition:
     post:
       summary: Start, pause, resume or cancel an intention
@@ -1659,6 +1692,17 @@ components:
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
       required: [id, title, origin, goal, scope, priority, status, due_at, next_run_at, expires_at, attempts, max_attempts, evidence, revision, created_at, updated_at]
+    IntentionUpdateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: {type: integer, minimum: 1}
+        title: {type: string, minLength: 1, maxLength: 240}
+        goal: {type: string, minLength: 1, maxLength: 1000}
+        due_at: {type: [string, 'null'], format: date-time, maxLength: 40}
+        expires_at: {type: [string, 'null'], format: date-time, maxLength: 40}
+        priority: {type: integer, minimum: 0, maximum: 5}
+      required: [revision, title, goal, due_at, expires_at, priority]
     IntentionListResponse:
       type: object
       additionalProperties: false

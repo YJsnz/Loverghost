@@ -176,6 +176,124 @@ def create_intention(
         raise
 
 
+def update_user_intention(
+    connection: sqlite3.Connection,
+    *,
+    intention_id: str,
+    revision: int,
+    title: str,
+    goal: str,
+    due_at: str | None,
+    expires_at: str | None,
+    priority: int,
+    idempotency_key: str,
+    now: datetime,
+) -> dict[str, Any]:
+    if not idempotency_key or len(idempotency_key) > 128 or revision < 1:
+        raise ValueError("invalid intention update")
+    title = title.strip()
+    goal = goal.strip()
+    if not title or len(title) > 240 or not goal or len(goal) > 1000:
+        raise ValueError("intention title or goal is invalid")
+    if not 0 <= priority <= 5:
+        raise ValueError("intention priority is invalid")
+    due = _aware(due_at, "due_at")
+    expiry = _aware(expires_at, "expires_at")
+    now_text = utc_text(now)
+    if due and expiry and due > expiry:
+        raise ValueError("intention due_at must precede expires_at")
+
+    request = {
+        "id": intention_id,
+        "revision": revision,
+        "title": title,
+        "goal": goal,
+        "due_at": due,
+        "expires_at": expiry,
+        "priority": priority,
+    }
+    request_hash = hashlib.sha256(_canonical(request).encode("utf-8")).hexdigest()
+    key_hash = hashlib.sha256(idempotency_key.encode("utf-8")).digest()
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        replay = _replay_request(connection, key_hash=key_hash, request_hash=request_hash)
+        if replay is not None:
+            connection.commit()
+            return replay
+        if expiry and expiry <= now_text:
+            raise ValueError("intention expiry must be in the future")
+        row = connection.execute(
+            "SELECT * FROM intentions WHERE id=?", (intention_id,)
+        ).fetchone()
+        if row is None:
+            raise IntentionNotFound(intention_id)
+        if row["origin"] != "user" or row["status"] not in {
+            "proposed",
+            "ready",
+            "paused",
+        }:
+            raise IntentionConflict("only user-managed proposed, ready or paused items can be edited")
+        if row["revision"] != revision:
+            raise IntentionConflict("intention revision changed")
+
+        next_run_at = due if row["status"] in {"proposed", "ready"} else None
+        connection.execute(
+            "UPDATE intentions SET title=?,goal=?,due_at=?,next_run_at=?,expires_at=?,priority=?,"
+            "revision=revision+1,updated_at=? WHERE id=? AND revision=?",
+            (
+                title,
+                goal,
+                due,
+                next_run_at,
+                expiry,
+                priority,
+                now_text,
+                intention_id,
+                revision,
+            ),
+        )
+        connection.execute(
+            "UPDATE outbox SET status='cancelled',next_run_at=NULL,lease_token=NULL,"
+            "lease_until=NULL,updated_at=? WHERE status='pending' AND action_id IN "
+            "(SELECT id FROM actions WHERE intention_id=?)",
+            (now_text, intention_id),
+        )
+        connection.execute(
+            "UPDATE actions SET status='cancelled' WHERE intention_id=? "
+            "AND status IN ('pending','prepared') AND NOT EXISTS "
+            "(SELECT 1 FROM outbox WHERE outbox.action_id=actions.id AND outbox.status='sending')",
+            (intention_id,),
+        )
+        updated = connection.execute(
+            "SELECT * FROM intentions WHERE id=?", (intention_id,)
+        ).fetchone()
+        result = _public(updated)
+        connection.execute(
+            "INSERT INTO intention_requests(idempotency_key_hash,request_hash,result_json,created_at) "
+            "VALUES (?,?,?,?)",
+            (key_hash, request_hash, _canonical(result), now_text),
+        )
+        connection.execute(
+            "INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                str(uuid4()),
+                "admin",
+                "intention.updated",
+                "intention",
+                intention_id,
+                str(uuid4()),
+                "success",
+                now_text,
+            ),
+        )
+        connection.commit()
+        return result
+    except Exception:
+        connection.rollback()
+        raise
+
+
 def transition_intention(
     connection: sqlite3.Connection,
     *,

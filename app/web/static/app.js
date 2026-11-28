@@ -137,6 +137,7 @@ let growthSearchTimer = null;
 let pendingWorldEvent = null;
 let pendingIntention = null;
 const pendingIntentionTransitions = new Map();
+const pendingIntentionUpdates = new Map();
 const pendingFeedback = new Map();
 const pendingGrowthRequests = new Map();
 
@@ -622,13 +623,16 @@ function renderIntention(intention) {
   const item = document.createElement("li");
   item.className = "intention-record";
   const status = ({ proposed: "待确认", ready: "待执行", running: "执行中", waiting: "等待你处理", blocked: "受阻", paused: "已暂停" })[intention.status] || intention.status;
+  const owner = document.createElement("p");
+  owner.className = "intention-record-origin";
+  owner.textContent = intention.origin === "user" ? "我的待办 / 目标" : "LoverGhost 自主跟进";
   const title = document.createElement("p");
   title.className = "intention-record-title";
   title.textContent = `${intention.title} · ${status}`;
   const goal = document.createElement("p");
   goal.className = "intention-record-meta";
   goal.textContent = intention.goal;
-  item.append(title, goal);
+  item.append(owner, title, goal);
   if (intention.due_at) {
     const due = document.createElement("p");
     due.className = "intention-record-meta";
@@ -637,6 +641,25 @@ function renderIntention(intention) {
   }
   const actions = document.createElement("div");
   actions.className = "intention-actions";
+  if (intention.origin === "user" && ["proposed", "ready", "paused"].includes(intention.status)) {
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "intention-action";
+    edit.textContent = "编辑事项";
+    edit.addEventListener("click", () => {
+      const existing = item.querySelector(".intention-edit-form");
+      if (existing) {
+        existing.remove();
+        edit.setAttribute("aria-expanded", "false");
+        return;
+      }
+      const form = createIntentionEditForm(intention);
+      item.append(form);
+      edit.setAttribute("aria-expanded", "true");
+    });
+    edit.setAttribute("aria-expanded", "false");
+    actions.append(edit);
+  }
   const buttons = {
     proposed: [["确认并启用", "start"], ["取消", "cancel"]],
     ready: [["暂停", "pause"], ["我已完成", "complete"], ["取消", "cancel"]],
@@ -655,6 +678,91 @@ function renderIntention(intention) {
   }
   if (actions.childElementCount) item.append(actions);
   stateIntentions.append(item);
+}
+
+function localDateTimeValue(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf())) return "";
+  const offset = date.getTimezoneOffset() * 60_000;
+  return new Date(date.valueOf() - offset).toISOString().slice(0, 16);
+}
+
+function createIntentionEditForm(intention) {
+  const form = document.createElement("form");
+  form.className = "intention-edit-form";
+  const fields = [
+    ["事项名称", "title", "text", intention.title],
+    ["目标描述", "goal", "textarea", intention.goal],
+    ["到期时间（本地时间，可选）", "due_at", "datetime-local", localDateTimeValue(intention.due_at)],
+  ];
+  const controls = {};
+  for (const [labelText, name, type, value] of fields) {
+    const label = document.createElement("label");
+    const id = `intention-${name}-${intention.id}`;
+    label.htmlFor = id;
+    label.textContent = labelText;
+    let input;
+    if (type === "textarea") {
+      input = document.createElement("textarea");
+      input.rows = 3;
+      input.maxLength = 1000;
+    } else {
+      input = document.createElement("input");
+      input.type = type;
+      if (type === "text") input.maxLength = 240;
+    }
+    input.id = id;
+    input.name = name;
+    input.required = name !== "due_at";
+    input.value = value;
+    controls[name] = input;
+    form.append(label, input);
+  }
+
+  const priorityLabel = document.createElement("label");
+  priorityLabel.htmlFor = `intention-priority-${intention.id}`;
+  priorityLabel.textContent = "优先级";
+  const priority = document.createElement("select");
+  priority.id = priorityLabel.htmlFor;
+  priority.name = "priority";
+  for (let score = 0; score <= 5; score += 1) {
+    const option = document.createElement("option");
+    option.value = String(score);
+    option.textContent = ["稍后处理", "低", "普通", "较高", "高", "最优先"][score];
+    option.selected = score === intention.priority;
+    priority.append(option);
+  }
+  controls.priority = priority;
+  form.append(priorityLabel, priority);
+
+  const hint = document.createElement("p");
+  hint.className = "state-form-hint";
+  hint.textContent = "修改后会更新提醒时间并撤销尚未发送的旧提醒。已开始执行或已结束的事项不能在此编辑。";
+  const actions = document.createElement("div");
+  actions.className = "intention-edit-actions";
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.textContent = "保存修改";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "收起";
+  close.addEventListener("click", () => {
+    pendingIntentionUpdates.delete(intention.id);
+    const card = form.closest(".intention-record");
+    form.remove();
+    const trigger = card?.querySelector('.intention-actions button[aria-expanded="true"]');
+    trigger?.setAttribute("aria-expanded", "false");
+  });
+  actions.append(save, close);
+  form.append(hint, actions);
+  form.addEventListener("input", () => pendingIntentionUpdates.delete(intention.id));
+  form.addEventListener("change", () => pendingIntentionUpdates.delete(intention.id));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void submitIntentionEdit(intention, form, save, controls);
+  });
+  return form;
 }
 
 async function loadWorldState() {
@@ -1654,6 +1762,43 @@ async function submitIntention() {
     setStateNotice(`${error.message || "保存意图失败"}；保持表单不变重试会复用同一请求键。`, "error");
   } finally {
     submitButton.disabled = false;
+  }
+}
+
+async function submitIntentionEdit(intention, form, button, controls) {
+  if (!pendingIntentionUpdates.has(intention.id)) {
+    const dueValue = controls.due_at.value;
+    pendingIntentionUpdates.set(intention.id, {
+      key: idempotencyKey(),
+      body: {
+        revision: intention.revision,
+        title: controls.title.value.trim(),
+        goal: controls.goal.value.trim(),
+        due_at: dueValue
+          ? dueValue === localDateTimeValue(intention.due_at)
+            ? intention.due_at
+            : new Date(dueValue).toISOString()
+          : null,
+        expires_at: intention.expires_at,
+        priority: Number(controls.priority.value),
+      },
+    });
+  }
+  const request = pendingIntentionUpdates.get(intention.id);
+  button.disabled = true;
+  try {
+    await memoryRequest(`/v1/intentions/${encodeURIComponent(intention.id)}`, {
+      method: "PUT",
+      headers: { "Idempotency-Key": request.key },
+      body: JSON.stringify(request.body),
+    });
+    pendingIntentionUpdates.delete(intention.id);
+    setStateNotice("待办或目标已更新；旧的待处理提醒已撤销。 ");
+    await loadWorldState();
+  } catch (error) {
+    setStateNotice(`${error.message || "更新待办或目标失败"}；保持表单内容不变重试会复用同一请求键。`, "error");
+  } finally {
+    button.disabled = false;
   }
 }
 

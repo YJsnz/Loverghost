@@ -29,6 +29,25 @@ class IntentionCreateRequest(StrictModel):
         return value
 
 
+class IntentionUpdateRequest(StrictModel):
+    revision: int = Field(ge=1)
+    title: str = Field(min_length=1, max_length=240)
+    goal: str = Field(min_length=1, max_length=1000)
+    due_at: str | None = Field(default=None, max_length=40)
+    expires_at: str | None = Field(default=None, max_length=40)
+    priority: int = Field(ge=0, le=5)
+
+    @field_validator("due_at", "expires_at")
+    @classmethod
+    def aware_timestamp(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError("时间必须包含时区")
+        return value
+
+
 class IntentionTransitionRequest(StrictModel):
     revision: int = Field(ge=1)
     action: Literal["start", "pause", "resume", "complete", "cancel"]

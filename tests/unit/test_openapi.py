@@ -51,6 +51,7 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/world/events/{event_id}", "patch"),
         ("/v1/intentions", "get"),
         ("/v1/intentions", "post"),
+        ("/v1/intentions/{id}", "put"),
         ("/v1/intentions/{id}/transition", "post"),
         ("/v1/feedback", "post"),
         ("/v1/cognition/research", "post"),
@@ -113,6 +114,7 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     for path, method in (
         ("/v1/intentions", "post"),
         ("/v1/admin/autonomy-profile", "put"),
+        ("/v1/intentions/{id}", "put"),
         ("/v1/intentions/{id}/transition", "post"),
         ("/v1/feedback", "post"),
         ("/v1/cognition/research", "post"),

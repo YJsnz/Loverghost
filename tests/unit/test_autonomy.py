@@ -120,6 +120,181 @@ def test_intention_api_is_protected_idempotent_and_revision_guarded(tmp_path) ->
         assert client.get("/v1/intentions").json()["intentions"] == []
 
 
+def test_user_intention_edit_is_protected_idempotent_versioned_and_withdraws_old_notice(tmp_path) -> None:
+    database = tmp_path / "lifeagent.db"
+    _database(database)
+    with TestClient(create_app(db_path=database, clock=FakeClock(NOW))) as client:
+        payload = {
+            "revision": 1,
+            "title": "复习期末考试",
+            "goal": "每周复习两章并检查进度",
+            "due_at": "2026-05-03T09:00:00+08:00",
+            "expires_at": None,
+            "priority": 4,
+        }
+        assert client.put(
+            "/v1/intentions/missing-item",
+            json=payload,
+            headers={"Idempotency-Key": "unauthenticated-edit"},
+        ).status_code == 401
+        csrf = _login(client)
+        headers = {"X-CSRF-Token": csrf, "Idempotency-Key": "create-editable-intention"}
+        created = client.post(
+            "/v1/intentions",
+            json={
+                "title": "复习考试",
+                "goal": "检查复习计划",
+                "scope": {"kind": "local_reminder"},
+                "due_at": "2026-05-02T09:00:00+08:00",
+                "priority": 2,
+            },
+            headers=headers,
+        )
+        assert created.status_code == 201
+        intention_id = created.json()["id"]
+        assert client.put(
+            f"/v1/intentions/{intention_id}",
+            json=payload,
+            headers={"Idempotency-Key": "bad-csrf-edit"},
+        ).status_code == 403
+
+        edit_headers = {"X-CSRF-Token": csrf, "Idempotency-Key": "edit-intention-proposed"}
+        updated = client.put(
+            f"/v1/intentions/{intention_id}", json=payload, headers=edit_headers
+        )
+        assert updated.status_code == 200
+        assert updated.json()["title"] == payload["title"]
+        assert updated.json()["goal"] == payload["goal"]
+        assert updated.json()["status"] == "proposed"
+        assert updated.json()["revision"] == 2
+        assert datetime.fromisoformat(updated.json()["due_at"]) == datetime(
+            2026, 5, 3, 1, tzinfo=timezone.utc
+        )
+        assert client.put(
+            f"/v1/intentions/{intention_id}", json=payload, headers=edit_headers
+        ).json() == updated.json()
+        assert client.put(
+            f"/v1/intentions/{intention_id}",
+            json={**payload, "goal": "另一个目标"},
+            headers=edit_headers,
+        ).status_code == 409
+        assert client.put(
+            f"/v1/intentions/{intention_id}",
+            json={**payload, "revision": 1},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "stale-intention-edit"},
+        ).status_code == 409
+
+        started = client.post(
+            f"/v1/intentions/{intention_id}/transition",
+            json={"revision": 2, "action": "start"},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "start-editable-intention"},
+        )
+        assert started.status_code == 200
+        assert started.json()["status"] == "ready"
+        connection = open_database(database)
+        try:
+            connection.execute(
+                "INSERT INTO actions(id,intention_id,kind,reason_code,evidence_json,decision_json,status,created_at) "
+                "VALUES ('edit-action',?,'notify','scheduled_reminder','[]','{}','pending',?)",
+                (intention_id, NOW.isoformat()),
+            )
+            connection.execute(
+                "INSERT INTO outbox(id,action_id,channel,target_ref,payload_json,status,created_at,updated_at) "
+                "VALUES ('edit-outbox','edit-action','web','primary','{}','pending',?,?)",
+                (NOW.isoformat(), NOW.isoformat()),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        next_payload = {
+            **payload,
+            "revision": 3,
+            "title": "每周复习期末考试",
+            "due_at": "2026-05-05T10:00:00+08:00",
+        }
+        ready_edit = client.put(
+            f"/v1/intentions/{intention_id}",
+            json=next_payload,
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "edit-intention-ready"},
+        )
+        assert ready_edit.status_code == 200
+        assert ready_edit.json()["status"] == "ready"
+        assert ready_edit.json()["revision"] == 4
+        assert datetime.fromisoformat(ready_edit.json()["next_run_at"]) == datetime(
+            2026, 5, 5, 2, tzinfo=timezone.utc
+        )
+        connection = open_database(database)
+        try:
+            assert connection.execute(
+                "SELECT status FROM actions WHERE id='edit-action'"
+            ).fetchone()[0] == "cancelled"
+            assert connection.execute(
+                "SELECT status FROM outbox WHERE id='edit-outbox'"
+            ).fetchone()[0] == "cancelled"
+            assert connection.execute(
+                "SELECT COUNT(*) FROM audit_log WHERE object_id=? AND operation='intention.updated'",
+                (intention_id,),
+            ).fetchone()[0] == 2
+        finally:
+            connection.close()
+        paused = client.post(
+            f"/v1/intentions/{intention_id}/transition",
+            json={"revision": 4, "action": "pause"},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "pause-editable-intention"},
+        )
+        assert paused.status_code == 200
+        paused_edit = client.put(
+            f"/v1/intentions/{intention_id}",
+            json={**next_payload, "revision": 5, "goal": "暂停期间更新目标描述"},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "edit-paused-intention"},
+        )
+        assert paused_edit.status_code == 200
+        assert paused_edit.json()["status"] == "paused"
+        assert paused_edit.json()["revision"] == 6
+        assert paused_edit.json()["next_run_at"] is None
+
+        connection = open_database(database)
+        try:
+            assert connection.execute(
+                "SELECT COUNT(*) FROM audit_log WHERE object_id=? AND operation='intention.updated'",
+                (intention_id,),
+            ).fetchone()[0] == 3
+            connection.execute("UPDATE intentions SET origin='autonomous' WHERE id=?", (intention_id,))
+            connection.commit()
+        finally:
+            connection.close()
+        assert client.put(
+            f"/v1/intentions/{intention_id}",
+            json={**next_payload, "revision": 6},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "edit-autonomous-intention"},
+        ).status_code == 409
+
+        running = client.post(
+            "/v1/intentions",
+            json={
+                "title": "不可编辑的执行任务",
+                "goal": "仅用于状态保护测试",
+                "scope": {"kind": "local_reminder"},
+                "due_at": None,
+                "priority": 1,
+            },
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "create-running-test-item"},
+        )
+        running_id = running.json()["id"]
+        connection = open_database(database)
+        try:
+            connection.execute("UPDATE intentions SET status='running' WHERE id=?", (running_id,))
+            connection.commit()
+        finally:
+            connection.close()
+        assert client.put(
+            f"/v1/intentions/{running_id}",
+            json={**payload, "revision": 1},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "edit-running-intention"},
+        ).status_code == 409
+
+
 def test_cancellation_withdraws_pending_outbox_and_terminal_intent_cannot_resume(tmp_path) -> None:
     database = tmp_path / "lifeagent.db"
     _database(database)

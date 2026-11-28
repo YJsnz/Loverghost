@@ -13,6 +13,7 @@ from app.autonomy.intentions import (
     list_intentions,
     record_feedback,
     transition_intention,
+    update_user_intention,
 )
 from app.autonomy.schemas import (
     FeedbackCreateRequest,
@@ -21,6 +22,7 @@ from app.autonomy.schemas import (
     IntentionListResponse,
     IntentionRecord,
     IntentionTransitionRequest,
+    IntentionUpdateRequest,
 )
 from app.clock import Clock
 from app.storage.db import open_database
@@ -83,6 +85,50 @@ def register_autonomy_routes(app: FastAPI, db_path: str | Path, clock: Clock) ->
             return error_response(409, "idempotency_conflict", "幂等键已用于不同的意图请求")
         except ValueError:
             return error_response(400, "invalid_intention", "意图内容或时间无效")
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return IntentionRecord(**result)
+
+    @app.put(
+        "/v1/intentions/{id}",
+        response_model=IntentionRecord,
+        summary="编辑用户管理的待办或目标",
+    )
+    def update(
+        payload: IntentionUpdateRequest,
+        request: Request,
+        response: Response,
+        id: str = PathParameter(..., min_length=1, max_length=120),
+        idempotency_key: str = Header(
+            ..., alias="Idempotency-Key", min_length=1, max_length=128
+        ),
+    ) -> IntentionRecord | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            if not request_csrf_is_valid(session, request):
+                return error_response(403, "csrf_invalid", "CSRF 令牌无效")
+            result = update_user_intention(
+                connection,
+                intention_id=id,
+                revision=payload.revision,
+                title=payload.title,
+                goal=payload.goal,
+                due_at=payload.due_at,
+                expires_at=payload.expires_at,
+                priority=payload.priority,
+                idempotency_key=idempotency_key,
+                now=clock.now(),
+            )
+        except IntentionNotFound:
+            return error_response(404, "not_found", "未找到待办或目标")
+        except IntentionConflict:
+            return error_response(409, "intention_conflict", "该事项已变化或当前状态不可编辑")
+        except ValueError:
+            return error_response(400, "invalid_intention", "待办、目标或时间无效")
         finally:
             connection.close()
         response.headers["Cache-Control"] = "no-store"
