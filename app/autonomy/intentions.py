@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from app.channels.base import OutboundMessage
 from app.memory.store import utc_text
 from app.autonomy.policy import NotificationContext, notification_gate
+from app.autonomy.preferences import current_profile_revision
 
 
 INTENTION_NAMESPACE = UUID("7a8dafd0-5ac8-47b8-a717-f9de8bf7c06d")
@@ -281,6 +282,7 @@ def process_due_intentions(
     minimum_interval_minutes: int = 120,
     budget_available_micro: int = 0,
     notify_threshold: float = 0.45,
+    expected_profile_revision: int | None = None,
     limit: int = 50,
 ) -> int:
     """Record due internal reminders atomically; never executes goals or sends messages."""
@@ -289,6 +291,12 @@ def process_due_intentions(
         return 0
     connection.execute("BEGIN IMMEDIATE")
     try:
+        if (
+            expected_profile_revision is not None
+            and current_profile_revision(connection) != expected_profile_revision
+        ):
+            connection.rollback()
+            return 0
         expired = list(
             connection.execute(
                 f"SELECT id,status FROM intentions WHERE status NOT IN ({_TERMINAL_SQL}) "
@@ -479,6 +487,7 @@ def deliver_pending_web_outbox(
     minimum_interval_minutes: int,
     budget_available_micro: int,
     notify_threshold: float = 0.45,
+    expected_profile_revision: int | None = None,
     limit: int = 50,
 ) -> int:
     """Deliver only to the local web inbox, with policy rechecked in its commit transaction."""
@@ -487,6 +496,12 @@ def deliver_pending_web_outbox(
     now_text = utc_text(now)
     connection.execute("BEGIN IMMEDIATE")
     try:
+        if (
+            expected_profile_revision is not None
+            and current_profile_revision(connection) != expected_profile_revision
+        ):
+            connection.rollback()
+            return 0
         pending = list(
             connection.execute(
                 "SELECT o.id,o.action_id,o.target_ref,o.payload_json,o.expires_at,a.intention_id "
@@ -701,7 +716,8 @@ async def deliver_pending_wechat_outbox(
     channel_enabled: bool, allowed_categories: tuple[str,...], timezone_name: str,
     quiet_start: str, quiet_end: str, max_messages_daily: int,
     minimum_interval_minutes: int, budget_available_micro: int,
-    notify_threshold: float=0.45, limit: int=8,
+    notify_threshold: float=0.45, expected_profile_revision: int | None = None,
+    limit: int=8,
 ) -> int:
     """Claim under policy, send once, and retain unknown results without retry."""
     if not autonomy_enabled or not channel_enabled:
@@ -709,6 +725,10 @@ async def deliver_pending_wechat_outbox(
     now_text=utc_text(now)
     connection.execute('BEGIN IMMEDIATE')
     try:
+        if (expected_profile_revision is not None
+                and current_profile_revision(connection)!=expected_profile_revision):
+            connection.rollback()
+            return 0
         pending=list(connection.execute(
             "SELECT o.id,o.action_id,a.intention_id,o.payload_json,o.expires_at FROM outbox o JOIN actions a ON a.id=o.action_id WHERE o.channel='personal_wechat' AND o.status='pending' AND (o.next_run_at IS NULL OR o.next_run_at<=?) ORDER BY o.created_at,o.id LIMIT ?",(now_text,limit)))
         claimed=[]

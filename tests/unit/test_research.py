@@ -4,6 +4,12 @@ from datetime import datetime, timezone
 import pytest
 
 from app.clock import FakeClock
+from app.autonomy.preferences import (
+    AutonomyProfile,
+    AutonomyProfileUpdate,
+    get_autonomy_profile,
+    update_autonomy_profile,
+)
 from app.settings import load_settings
 from app.storage.db import migrate, open_database
 from app.cognition.loop import cognitive_tick
@@ -16,7 +22,11 @@ from app.growth.sources import delete_public_source
 NOW=datetime(2026,5,1,10,tzinfo=timezone.utc)
 
 class Provider:
+    def __init__(self):
+        self.calls=0
+
     async def generate(self,request):
+        self.calls+=1
         data=json.loads(request.messages[-1].content)
         return ModelResult(text=json.dumps({'summary':'合成资料结论','evidence_ids':[data['evidence_id']],
             'open_questions':['合成后续问题'],'next_action':'share'}),provider='mock',model='mock-v1',status='ok')
@@ -93,6 +103,63 @@ def test_disabled_and_interrupted_research_never_repeats_external_step(tmp_path,
     assert asyncio.run(worker.run_once())=='wait'
     c=open_database(path)
     assert c.execute('SELECT status FROM cognitive_research').fetchone()[0]=='unknown'
+    c.close()
+
+
+def test_revoked_autonomy_revision_cannot_claim_a_research_job(tmp_path,monkeypatch):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    c=open_database(path)
+    fingerprint=get_autonomy_profile(c,settings=settings).ceiling_fingerprint
+    update_autonomy_profile(c,update=AutonomyProfileUpdate(revision=0,
+        ceiling_fingerprint=fingerprint,profile=AutonomyProfile(autonomy_enabled=True,
+            allowed_categories=['cognitive_research'],max_nonessential_messages_daily=1,
+            minimum_interval_minutes=settings.autonomy.min_message_interval_minutes)),
+        settings=settings,now=NOW)
+    c.close()
+    worker=ResearchWorker(path,FakeClock(NOW),settings,Provider())
+    assert asyncio.run(worker.run_once(expected_profile_revision=0))=='policy_changed'
+    c=open_database(path)
+    assert c.execute('SELECT status FROM cognitive_research WHERE id=?',(identity,)).fetchone()[0]=='queued'
+    assert c.execute('SELECT count(*) FROM tool_runs').fetchone()[0]==0
+    assert c.execute('SELECT count(*) FROM model_calls').fetchone()[0]==0
+    c.close()
+
+
+def test_revocation_during_public_read_prevents_model_call(tmp_path,monkeypatch):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    c=open_database(path)
+    fingerprint=get_autonomy_profile(c,settings=settings).ceiling_fingerprint
+    enabled=update_autonomy_profile(c,update=AutonomyProfileUpdate(revision=0,
+        ceiling_fingerprint=fingerprint,profile=AutonomyProfile(autonomy_enabled=True,
+            allowed_categories=['cognitive_research'],max_nonessential_messages_daily=1,
+            minimum_interval_minutes=settings.autonomy.min_message_interval_minutes)),
+        settings=settings,now=NOW)
+    c.close()
+
+    worker=ResearchWorker(path,FakeClock(NOW),settings,Provider())
+    original_read=worker._read
+    def read_then_revoke(url,job_id):
+        source=original_read(url,job_id)
+        connection=open_database(path)
+        update_autonomy_profile(connection,update=AutonomyProfileUpdate(
+            revision=enabled.revision,ceiling_fingerprint=fingerprint,
+            profile=AutonomyProfile(autonomy_enabled=False,allowed_categories=[],
+                max_nonessential_messages_daily=0,
+                minimum_interval_minutes=settings.autonomy.min_message_interval_minutes)),
+            settings=settings,now=NOW)
+        connection.close()
+        return source
+    monkeypatch.setattr(worker,'_read',read_then_revoke)
+
+    assert asyncio.run(worker.run_once(expected_profile_revision=enabled.revision))=='policy_changed'
+    assert worker.provider.calls==0
+    c=open_database(path)
+    job=c.execute('SELECT status,source_id,error_code FROM cognitive_research WHERE id=?',(identity,)).fetchone()
+    assert job['status']=='cancelled'
+    assert job['source_id'] is not None
+    assert job['error_code']=='autonomy_permission_revoked'
+    assert c.execute("SELECT count(*) FROM tool_runs WHERE status='succeeded'").fetchone()[0]==1
+    assert c.execute('SELECT count(*) FROM model_calls').fetchone()[0]==0
     c.close()
 
 

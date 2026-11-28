@@ -6,16 +6,22 @@ from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
 from app.memory.store import utc_text
+from app.autonomy.preferences import current_profile_revision
 
 
 def refresh_motivated_intentions(connection, *, now: datetime, enabled: bool,
-                                 allowed_categories: tuple[str, ...]) -> int:
+                                 allowed_categories: tuple[str, ...],
+                                 expected_profile_revision: int | None = None) -> int:
     """Evidence-based care drive. No model calls, inferred emotions or external sends."""
     if not enabled:
         return 0
     timestamp = utc_text(now)
     connection.execute("BEGIN IMMEDIATE")
     try:
+        if (expected_profile_revision is not None
+                and current_profile_revision(connection) != expected_profile_revision):
+            connection.rollback()
+            return 0
         events = connection.execute("SELECT * FROM world_events").fetchall()
         current = {row['id']: row for row in events}
         prior = connection.execute(

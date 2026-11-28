@@ -9,10 +9,10 @@ from fastapi.testclient import TestClient
 from app.auth.admin import initialize_admin
 from app.autonomy.intentions import create_intention, feedback_score_adjustment, process_due_intentions
 from app.autonomy.policy import NotificationContext, notification_gate
-from app.autonomy.worker import AutonomyWorker
 from app.clock import FakeClock
 from app.main import create_app
 from app.storage.db import migrate, open_database
+from autonomy_test_support import configured_worker
 
 
 PASSWORD = "合成测试密码-自主行为abc"
@@ -194,7 +194,7 @@ def test_fake_clock_scheduler_records_due_once_without_claiming_execution(tmp_pa
         assert ready["status"] == "ready"
     finally:
         connection.close()
-    scheduler = AutonomyWorker(database, clock, enabled=True, tick_seconds=180)
+    scheduler = configured_worker(database, clock, enabled=True, tick_seconds=180)
     assert scheduler.run_once() == 0
     clock.advance(minutes=6)
     assert scheduler.run_once() == 1
@@ -226,7 +226,7 @@ def test_scheduler_is_inert_when_autonomy_is_disabled_and_expires_deterministica
     _database(database)
     intention = _create_due_intention(database, NOW, key="due-but-disabled")
     clock = FakeClock(NOW + timedelta(minutes=6))
-    assert AutonomyWorker(database, clock, enabled=False).run_once() == 0
+    assert configured_worker(database, clock, enabled=False).run_once() == 0
     connection = open_database(database)
     try:
         assert connection.execute("SELECT status FROM intentions WHERE id=?", (intention["id"],)).fetchone()[0] == "proposed"
@@ -260,7 +260,7 @@ def test_authorized_intention_reminder_waits_one_tick_then_delivers_to_local_web
         )
     finally:
         connection.close()
-    scheduler = AutonomyWorker(
+    scheduler = configured_worker(
         database,
         clock,
         enabled=True,
@@ -324,7 +324,7 @@ def test_user_cancellation_is_rechecked_before_local_outbox_delivery(tmp_path) -
         )
     finally:
         connection.close()
-    scheduler = AutonomyWorker(
+    scheduler = configured_worker(
         database,
         clock,
         enabled=True,
@@ -362,7 +362,7 @@ def test_user_cancellation_is_rechecked_before_local_outbox_delivery(tmp_path) -
 def test_silent_tick_does_not_create_followup_action_or_negative_feedback(tmp_path) -> None:
     database = tmp_path / "lifeagent.db"
     _database(database)
-    scheduler = AutonomyWorker(
+    scheduler = configured_worker(
         database,
         FakeClock(NOW),
         enabled=True,
@@ -425,7 +425,7 @@ def test_due_intention_quiet_hours_records_denial_without_outbox(tmp_path) -> No
         )
     finally:
         connection.close()
-    scheduler = AutonomyWorker(
+    scheduler = configured_worker(
         database,
         FakeClock(late_now + timedelta(minutes=6)),
         enabled=True,
@@ -568,7 +568,7 @@ def test_negative_feedback_below_threshold_blocks_local_reminder(tmp_path) -> No
     finally:
         connection.close()
     clock = FakeClock(NOW + timedelta(minutes=6))
-    scheduler = AutonomyWorker(
+    scheduler = configured_worker(
         database,
         clock,
         enabled=True,
@@ -596,7 +596,7 @@ def test_negative_feedback_is_rechecked_before_pending_notice_delivery(tmp_path)
     _database(database)
     intention = _create_due_intention(database, NOW, key="late-negative-feedback")
     clock = FakeClock(NOW + timedelta(minutes=6))
-    scheduler = AutonomyWorker(
+    scheduler = configured_worker(
         database,
         clock,
         enabled=True,

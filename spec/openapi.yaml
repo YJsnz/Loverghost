@@ -218,6 +218,68 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/admin/autonomy-profile:
+    get:
+      summary: Read effective autonomy preferences and server limits
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Current user preference, enforced server ceiling and runtime policy
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AutonomyProfileSnapshot'}
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+    put:
+      summary: Update autonomy preferences within server hard limits
+      security:
+      - sessionCookie: []
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AutonomyProfileUpdate'}
+      responses:
+        '200':
+          description: Preferences saved and pending actions rechecked
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AutonomyProfileSnapshot'}
+        '400':
+          description: Requested preference exceeds server hard limits
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '403':
+          description: CSRF token mismatch
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '409':
+          description: Revision/capability fingerprint conflict, server-disabled capability or restore quarantine
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
   /v1/admin/audit:
     get:
       summary: Redacted audit metadata
@@ -1248,6 +1310,49 @@ components:
         model_calls: {type: object, additionalProperties: {type: integer, minimum: 0}}
         management: {$ref: '#/components/schemas/ManagementSnapshot'}
       required: [status, schema_version, restore_quarantined, workers, budgets, events, outbox, tool_runs, model_calls, management]
+    AutonomyProfile:
+      type: object
+      additionalProperties: false
+      properties:
+        autonomy_enabled: {type: boolean}
+        allowed_categories: {type: array, maxItems: 32, items: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,79}$'}}
+        max_nonessential_messages_daily: {type: integer, minimum: 0, maximum: 20}
+        minimum_interval_minutes: {type: integer, minimum: 0, maximum: 10080}
+        wechat_proactive_enabled: {type: boolean}
+      required: [max_nonessential_messages_daily, minimum_interval_minutes]
+    AutonomyProfileLimits:
+      type: object
+      additionalProperties: false
+      properties:
+        autonomy_ceiling_enabled: {type: boolean}
+        restore_quarantined: {type: boolean}
+        allowed_categories: {type: array, items: {type: string}}
+        quiet_start: {type: string}
+        quiet_end: {type: string}
+        max_nonessential_messages_daily: {type: integer, minimum: 0, maximum: 20}
+        minimum_interval_floor: {type: integer, minimum: 0, maximum: 10080}
+        wechat_proactive_available: {type: boolean}
+      required: [autonomy_ceiling_enabled, restore_quarantined, allowed_categories, quiet_start, quiet_end, max_nonessential_messages_daily, minimum_interval_floor, wechat_proactive_available]
+    AutonomyProfileSnapshot:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: {type: integer, minimum: 0}
+        ceiling_fingerprint: {type: string, pattern: '^[a-f0-9]{64}$'}
+        state: {type: string, enum: [default, configured, review_required, invalid]}
+        profile: {$ref: '#/components/schemas/AutonomyProfile'}
+        effective: {$ref: '#/components/schemas/AutonomyProfile'}
+        limits: {$ref: '#/components/schemas/AutonomyProfileLimits'}
+        cancelled_pending_count: {type: integer, minimum: 0}
+      required: [revision, ceiling_fingerprint, state, profile, effective, limits]
+    AutonomyProfileUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: {type: integer, minimum: 0}
+        ceiling_fingerprint: {type: string, pattern: '^[a-f0-9]{64}$'}
+        profile: {$ref: '#/components/schemas/AutonomyProfile'}
+      required: [revision, ceiling_fingerprint, profile]
     AuditRecord:
       type: object
       additionalProperties: false

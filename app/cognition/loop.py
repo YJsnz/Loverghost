@@ -5,15 +5,28 @@ from uuid import uuid4
 
 from app.cognition.drives import advance_drives, save_drives
 from app.cognition.thought_pool import list_thoughts, synchronize_thoughts
+from app.autonomy.preferences import current_profile_revision
 from app.memory.store import _search_tokens, utc_text
 
 
-def cognitive_tick(connection, *, now: datetime, enabled: bool) -> dict:
+def cognitive_tick(
+    connection,
+    *,
+    now: datetime,
+    enabled: bool,
+    expected_profile_revision: int | None = None,
+) -> dict:
     """L0/L1 and one bounded local activity; never calls a provider or sends a message."""
     if not enabled:
         return {'action':'wait','reason_code':'cognition_disabled'}
     connection.execute('BEGIN IMMEDIATE')
     try:
+        if (
+            expected_profile_revision is not None
+            and current_profile_revision(connection) != expected_profile_revision
+        ):
+            connection.rollback()
+            return {'action': 'wait', 'reason_code': 'autonomy_policy_changed'}
         created = synchronize_thoughts(connection,now=now)
         thoughts = list_thoughts(connection,now=now)
         candidates = [t for t in thoughts if t['status']=='open' and t['next_activation_at']<=utc_text(now)]

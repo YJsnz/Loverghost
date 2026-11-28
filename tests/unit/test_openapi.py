@@ -32,6 +32,8 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/auth/logout", "post"),
         ("/readyz", "get"),
         ("/v1/admin/overview", "get"),
+        ("/v1/admin/autonomy-profile", "get"),
+        ("/v1/admin/autonomy-profile", "put"),
         ("/v1/admin/audit", "get"),
         ("/v1/admin/export", "get"),
         ("/v1/chat/messages", "get"),
@@ -96,6 +98,10 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "LearningTaskRecord" in contract["components"]["schemas"]
     assert "SkillRecord" in contract["components"]["schemas"]
     assert "AdminOverview" in contract["components"]["schemas"]
+    assert "AutonomyProfile" in contract["components"]["schemas"]
+    assert "AutonomyProfileLimits" in contract["components"]["schemas"]
+    assert "AutonomyProfileSnapshot" in contract["components"]["schemas"]
+    assert "AutonomyProfileUpdate" in contract["components"]["schemas"]
     assert "ManagementSnapshot" in contract["components"]["schemas"]
     assert "AuditList" in contract["components"]["schemas"]
     assert "PersonalDataExport" in contract["components"]["schemas"]
@@ -105,6 +111,7 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     )
     for path, method in (
         ("/v1/intentions", "post"),
+        ("/v1/admin/autonomy-profile", "put"),
         ("/v1/intentions/{id}/transition", "post"),
         ("/v1/feedback", "post"),
         ("/v1/cognition/research", "post"),

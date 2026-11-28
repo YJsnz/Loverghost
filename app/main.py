@@ -88,6 +88,7 @@ def create_app(
         wechat_adapter=channel_adapter,
         wechat_proactive_enabled=(app_settings.channels.wechat_enabled and app_settings.channels.wechat_proactive_enabled),
         share_channel=("personal_wechat" if app_settings.channels.wechat_enabled and app_settings.channels.wechat_proactive_enabled else None),
+        settings=app_settings,
     )
 
     @asynccontextmanager

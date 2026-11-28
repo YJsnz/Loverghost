@@ -382,6 +382,46 @@
                 <button type="button" data-workspace="memory">审核长期记忆 <span aria-hidden="true">↗</span></button>
               </nav>
             </section>
+            <section class="autonomy-controls" aria-labelledby="autonomy-controls-title">
+              <div class="autonomy-controls-heading">
+                <div>
+                  <p class="eyebrow"><span class="eyebrow-line"></span>你来定边界</p>
+                  <h3 id="autonomy-controls-title">自主行为权限</h3>
+                  <p>这里设置个人偏好。服务器配置是硬上限；保存后下一轮调度生效，已进入发送中的消息无法撤回。</p>
+                </div>
+                <button class="quiet-button" id="refresh-autonomy-profile" type="button">刷新</button>
+              </div>
+              <p class="memory-notice" id="autonomy-profile-status" role="status" aria-live="polite" hidden></p>
+              <form class="autonomy-policy-form" id="autonomy-policy-form">
+                <label class="autonomy-toggle">
+                  <input id="autonomy-enabled-input" type="checkbox">
+                  <span><strong>开启持续自主认知</strong><small>继续整理思绪、更新动机，并按授权类别处理候选。</small></span>
+                </label>
+                <fieldset class="autonomy-category-fieldset" id="autonomy-category-fieldset">
+                  <legend>允许处理的行为类别</legend>
+                  <div class="autonomy-category-list" id="autonomy-category-list"></div>
+                  <p class="autonomy-form-note" id="autonomy-category-note">类别只能从服务器明确开放的清单中选择。</p>
+                </fieldset>
+                <div class="autonomy-frequency-grid">
+                  <label for="autonomy-daily-limit">非必要主动消息每日上限
+                    <input id="autonomy-daily-limit" type="number" min="0" max="20" step="1" required>
+                    <small id="autonomy-daily-cap-note"></small>
+                  </label>
+                  <label for="autonomy-min-interval">两次主动消息最短间隔（分钟）
+                    <input id="autonomy-min-interval" type="number" min="0" max="10080" step="1" required>
+                    <small id="autonomy-interval-floor-note"></small>
+                  </label>
+                </div>
+                <label class="autonomy-toggle autonomy-wechat-toggle">
+                  <input id="autonomy-wechat-proactive" type="checkbox">
+                  <span><strong>允许主动发送到个人微信</strong><small>只对有来源、通过类别/静默/频率/预算门控的消息生效。开启前会再次确认。</small></span>
+                </label>
+                <div class="autonomy-form-actions">
+                  <button class="primary-button" id="save-autonomy-profile" type="submit">保存权限设置</button>
+                  <span id="autonomy-policy-effective" aria-live="polite"></span>
+                </div>
+              </form>
+            </section>
             <div class="admin-grid">
               <section class="admin-card" aria-labelledby="admin-workers-title">
                 <h3 id="admin-workers-title">服务与数据</h3>

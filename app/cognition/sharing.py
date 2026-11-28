@@ -6,13 +6,27 @@ from uuid import uuid5, UUID
 from app.memory.store import utc_text
 from app.cognition.policy import choose_behavior
 from app.autonomy.intentions import _time_segment
+from app.autonomy.preferences import current_profile_revision
 
 
-def prepare_research_shares(connection, *, now, enabled, allowed_categories, timezone_name, channel=None):
+def prepare_research_shares(
+    connection,
+    *,
+    now,
+    enabled,
+    allowed_categories,
+    timezone_name,
+    channel=None,
+    expected_profile_revision: int | None = None,
+):
     if not enabled:
         return 0
     connection.execute('BEGIN IMMEDIATE')
     try:
+        if (expected_profile_revision is not None
+                and current_profile_revision(connection) != expected_profile_revision):
+            connection.rollback()
+            return 0
         rows=connection.execute("SELECT r.*,s.tool_run_id,i.status AS intention_status FROM cognitive_research r JOIN public_sources s ON s.id=r.source_id "
             "JOIN thought_pool t ON t.id=r.thought_id LEFT JOIN intentions i ON i.id=r.intention_id WHERE r.status='completed' AND (r.intention_id IS NULL OR (? IS NOT NULL AND i.status IN ('proposed','ready'))) "
             "AND t.status!='cancelled' AND t.expires_at>? ORDER BY r.created_at,r.id LIMIT 8",(channel,utc_text(now))).fetchall()

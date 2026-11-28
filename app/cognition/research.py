@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field
 from app.budget.service import Reservation, reserve_model_call, settle_model_call, mark_model_call_uncertain, cancel_model_call
 from app.cognition.thought_pool import list_thoughts
+from app.autonomy.preferences import current_profile_revision
 from app.growth.sources import read_and_record_source
 from app.growth.web_read import _safe_url, PublicReadError
 from app.memory.store import utc_text
@@ -82,7 +83,7 @@ class ResearchWorker:
         finally:
             connection.close()
 
-    async def run_once(self):
+    async def run_once(self, *, expected_profile_revision: int | None = None):
         settings=self.settings
         if not (settings.autonomy.enabled and settings.learning.enabled and settings.web_read.enabled
                 and 'cognitive_research' in settings.autonomy.allowed_categories):
@@ -93,6 +94,10 @@ class ResearchWorker:
         job=None
         try:
             connection.execute('BEGIN IMMEDIATE')
+            if (expected_profile_revision is not None
+                    and current_profile_revision(connection) != expected_profile_revision):
+                connection.rollback()
+                return 'policy_changed'
             valid={t['id'] for t in list_thoughts(connection,now=self.clock.now())}
             jobs=connection.execute("SELECT * FROM cognitive_research WHERE status='queued' ORDER BY created_at,id LIMIT 8").fetchall()
             for row in jobs:
@@ -116,8 +121,21 @@ class ResearchWorker:
             urls=json.loads(job['urls_json'])
             # The URL list is approved by the operator, never expanded by a model.
             source=await asyncio.to_thread(self._read, urls[job['depth'] % len(urls)], job['id'])
+            # Public reading may take long enough for the operator to revoke autonomy.
+            # Recheck under the write lock before reserving budget or invoking a model.
+            connection.execute('BEGIN IMMEDIATE')
+            if (expected_profile_revision is not None
+                    and current_profile_revision(connection) != expected_profile_revision):
+                connection.execute(
+                    "UPDATE cognitive_research SET status='cancelled',source_id=?,"
+                    "error_code='autonomy_permission_revoked',updated_at=? WHERE id=?",
+                    (source['id'],utc_text(self.clock.now()),job['id']),
+                )
+                connection.commit()
+                return 'policy_changed'
             connection.execute("UPDATE cognitive_research SET status='thinking',source_id=?,updated_at=? WHERE id=?",
                                (source['id'],utc_text(self.clock.now()),job['id']))
+            connection.commit()
             provider_name=getattr(self.provider,'provider','mock')
             model=getattr(self.provider,'model_id','mock-v1')
             estimate=getattr(self.provider,'estimate_cost_micro',lambda i,o:0)(settings.model.max_input_tokens,settings.model.max_output_tokens)

@@ -241,6 +241,28 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 .growth-panel { padding: 27px 0 30px; }
 .admin-panel { padding: 27px 0 30px; }
 .admin-toolbar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.autonomy-controls { margin: 16px 0; border: 1px solid var(--line); border-radius: 5px; padding: 16px; background: rgba(251, 252, 249, .82); }
+.autonomy-controls-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.autonomy-controls-heading h3 { margin: 0; font: 500 17px/1.5 var(--display); }
+.autonomy-controls-heading p:last-child { max-width: 620px; margin: 6px 0 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
+.autonomy-policy-form { display: grid; gap: 14px; margin-top: 14px; }
+.autonomy-toggle { display: flex; align-items: flex-start; gap: 10px; color: var(--ink); font-size: 11px; line-height: 1.6; }
+.autonomy-toggle input, .autonomy-category-option input { flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--pine); }
+.autonomy-toggle span { display: grid; gap: 3px; }
+.autonomy-toggle small { color: var(--muted); font-size: 9px; line-height: 1.6; }
+.autonomy-category-fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 4px; padding: 10px; }
+.autonomy-category-fieldset legend { padding: 0 4px; color: var(--ink); font-size: 10px; }
+.autonomy-category-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.autonomy-category-option { display: flex; align-items: flex-start; gap: 8px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.autonomy-form-note { margin: 9px 0 0; color: var(--muted); font-size: 9px; line-height: 1.6; }
+.autonomy-frequency-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.autonomy-frequency-grid label { display: grid; gap: 5px; color: var(--ink); font-size: 10px; }
+.autonomy-frequency-grid input { width: 100%; min-width: 0; height: 38px; border: 1px solid var(--line); border-radius: 3px; padding: 0 9px; background: var(--surface); color: var(--ink); font-size: 11px; }
+.autonomy-frequency-grid small { color: var(--muted); font-size: 9px; line-height: 1.5; }
+.autonomy-form-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.autonomy-form-actions .primary-button { width: auto; min-width: 170px; margin: 0; }
+#autonomy-policy-effective { color: var(--muted); font-size: 10px; line-height: 1.6; }
+.autonomy-policy-form :disabled { opacity: .62; }
 .admin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
 .management-dashboard { position: relative; overflow: hidden; margin: 18px 0 22px; border: 1px solid #303a56; border-radius: 10px; padding: clamp(18px, 3vw, 28px); color: #eef0ff; background: radial-gradient(ellipse at 96% 0%, rgba(91, 106, 190, .24), transparent 34rem), #0c1121; box-shadow: 0 16px 38px rgba(17, 26, 49, .12); }
 .dashboard-heading { position: relative; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; min-height: 94px; }
@@ -354,6 +376,8 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
   .growth-grid { grid-template-columns: 1fr; }
   .growth-card-wide { grid-column: auto; }
   .admin-grid { grid-template-columns: 1fr; }
+  .autonomy-controls { padding: 12px; }
+  .autonomy-category-list, .autonomy-frequency-grid { grid-template-columns: 1fr; }
   .dashboard-heading { min-height: 110px; }
   .dashboard-pulse { top: 3px; right: -2px; width: 40%; opacity: .45; }
   .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }

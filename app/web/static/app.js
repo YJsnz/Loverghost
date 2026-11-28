@@ -91,6 +91,20 @@ const adminQueues = document.querySelector("#admin-queues");
 const adminTools = document.querySelector("#admin-tools");
 const adminAuditList = document.querySelector("#admin-audit-list");
 const adminAuditEmpty = document.querySelector("#admin-audit-empty");
+const autonomyProfileForm = document.querySelector("#autonomy-policy-form");
+const autonomyProfileStatus = document.querySelector("#autonomy-profile-status");
+const autonomyEnabledInput = document.querySelector("#autonomy-enabled-input");
+const autonomyCategoryFieldset = document.querySelector("#autonomy-category-fieldset");
+const autonomyCategoryList = document.querySelector("#autonomy-category-list");
+const autonomyCategoryNote = document.querySelector("#autonomy-category-note");
+const autonomyDailyLimitInput = document.querySelector("#autonomy-daily-limit");
+const autonomyDailyCapNote = document.querySelector("#autonomy-daily-cap-note");
+const autonomyMinIntervalInput = document.querySelector("#autonomy-min-interval");
+const autonomyIntervalFloorNote = document.querySelector("#autonomy-interval-floor-note");
+const autonomyWechatInput = document.querySelector("#autonomy-wechat-proactive");
+const autonomyPolicyEffective = document.querySelector("#autonomy-policy-effective");
+const saveAutonomyProfileButton = document.querySelector("#save-autonomy-profile");
+const refreshAutonomyProfileButton = document.querySelector("#refresh-autonomy-profile");
 const dashboardSignal = document.querySelector("#dashboard-signal");
 const dashboardHealth = document.querySelector("#dashboard-health");
 const dashboardRuntime = document.querySelector("#dashboard-runtime");
@@ -109,6 +123,9 @@ const conversationId = "primary";
 let csrfToken = null;
 let nextCursor = null;
 let pendingInstallPrompt = null;
+let autonomyProfileRevision = 0;
+let autonomyCeilingFingerprint = "";
+let currentWechatProactivePreference = false;
 let pendingSubmission = null;
 let activeWatchId = null;
 let memorySearchTimer = null;
@@ -1186,6 +1203,121 @@ function renderAdminAudit(entry) {
   adminAuditList.append(item);
 }
 
+const autonomyCategoryLabels = {
+  cognitive_research: "自主资料探索",
+  cognitive_share: "准备主动交流",
+  world_followup: "生活安排跟进",
+  intention_reminder: "持续意图提醒",
+};
+
+function setAutonomyProfileStatus(message, kind = "normal") {
+  autonomyProfileStatus.textContent = message;
+  autonomyProfileStatus.hidden = !message;
+  autonomyProfileStatus.classList.toggle("is-error", kind === "error");
+}
+
+function renderAutonomyProfile(snapshot) {
+  const { profile, effective, limits } = snapshot;
+  autonomyProfileRevision = snapshot.revision;
+  autonomyCeilingFingerprint = snapshot.ceiling_fingerprint;
+  currentWechatProactivePreference = profile.wechat_proactive_enabled;
+  autonomyEnabledInput.checked = profile.autonomy_enabled;
+  autonomyEnabledInput.disabled = !limits.autonomy_ceiling_enabled;
+  autonomyCategoryFieldset.disabled = !limits.autonomy_ceiling_enabled;
+  autonomyCategoryList.replaceChildren();
+  for (const category of limits.allowed_categories) {
+    const label = document.createElement("label");
+    label.className = "autonomy-category-option";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.name = "allowed-category";
+    input.value = category;
+    input.checked = profile.allowed_categories.includes(category);
+    const name = document.createElement("span");
+    name.textContent = autonomyCategoryLabels[category] || category;
+    label.append(input, name);
+    autonomyCategoryList.append(label);
+  }
+  autonomyCategoryNote.textContent = limits.allowed_categories.length
+    ? "只能选择服务器明确开放的类别。自主资料探索还要求服务器同时开放学习和公开资料读取。"
+    : "服务器当前没有开放任何自主行为类别。";
+  autonomyDailyLimitInput.max = String(limits.max_nonessential_messages_daily);
+  autonomyDailyLimitInput.value = String(profile.max_nonessential_messages_daily);
+  autonomyDailyLimitInput.disabled = !limits.autonomy_ceiling_enabled;
+  autonomyDailyCapNote.textContent = `服务器上限：${limits.max_nonessential_messages_daily} 条/日`;
+  autonomyMinIntervalInput.min = String(limits.minimum_interval_floor);
+  autonomyMinIntervalInput.value = String(Math.max(
+    profile.minimum_interval_minutes,
+    limits.minimum_interval_floor,
+  ));
+  autonomyMinIntervalInput.disabled = !limits.autonomy_ceiling_enabled;
+  autonomyIntervalFloorNote.textContent = `服务器最低间隔：${limits.minimum_interval_floor} 分钟；静默时段：${limits.quiet_start}–${limits.quiet_end}`;
+  autonomyWechatInput.checked = profile.wechat_proactive_enabled;
+  autonomyWechatInput.disabled = !limits.wechat_proactive_available;
+  autonomyPolicyEffective.textContent = snapshot.state === "review_required"
+    ? "服务器权限发生变化，当前自主行为已暂停；保存即确认当前上限。"
+    : snapshot.state === "invalid"
+      ? "已保存策略不符合当前安全规则；当前采用关闭状态，请重新保存。"
+      : limits.restore_quarantined
+        ? "恢复隔离中，自主行为保持关闭。"
+        : effective.autonomy_enabled
+          ? `已启用 · 有效类别 ${effective.allowed_categories.length} 项 · 微信主动发送${effective.wechat_proactive_enabled ? "已授权" : "关闭"}`
+          : "自主行为当前关闭。";
+  saveAutonomyProfileButton.disabled = limits.restore_quarantined;
+}
+
+async function loadAutonomyProfile() {
+  const snapshot = await memoryRequest("/v1/admin/autonomy-profile");
+  renderAutonomyProfile(snapshot);
+  if (snapshot.state === "review_required") {
+    setAutonomyProfileStatus("服务器硬上限有变化；旧权限不会沿用，请检查并重新保存。", "error");
+  } else if (snapshot.state === "invalid") {
+    setAutonomyProfileStatus("保存的权限格式无效；当前已按关闭处理。请重新保存一份有效设置。", "error");
+  } else {
+    setAutonomyProfileStatus("");
+  }
+}
+
+async function saveAutonomyProfile(event) {
+  event.preventDefault();
+  const wechatProactive = autonomyWechatInput.checked;
+  if (wechatProactive && !currentWechatProactivePreference
+    && !window.confirm("确认允许 LoverGhost 在服务器上按当前预算、静默时段和频率设置，主动向你的个人微信发送合格消息吗？")) {
+    return;
+  }
+  const allowedCategories = Array.from(
+    autonomyCategoryList.querySelectorAll('input[name="allowed-category"]:checked'),
+    (input) => input.value,
+  );
+  saveAutonomyProfileButton.disabled = true;
+  try {
+    const snapshot = await memoryRequest("/v1/admin/autonomy-profile", {
+      method: "PUT",
+      body: JSON.stringify({
+        revision: autonomyProfileRevision,
+        ceiling_fingerprint: autonomyCeilingFingerprint,
+        profile: {
+          autonomy_enabled: autonomyEnabledInput.checked,
+          allowed_categories: allowedCategories,
+          max_nonessential_messages_daily: Number(autonomyDailyLimitInput.value),
+          minimum_interval_minutes: Number(autonomyMinIntervalInput.value),
+          wechat_proactive_enabled: wechatProactive,
+        },
+      }),
+    });
+    renderAutonomyProfile(snapshot);
+    const cancelled = snapshot.cancelled_pending_count;
+    await loadAdmin();
+    setAutonomyProfileStatus(
+      `权限已保存，下一轮调度生效${cancelled ? `，已撤销 ${cancelled} 条待发送消息` : ""}。`,
+    );
+  } catch (error) {
+    setAutonomyProfileStatus(error.message || "权限保存失败。请刷新后重试。", "error");
+  } finally {
+    saveAutonomyProfileButton.disabled = false;
+  }
+}
+
 async function loadAdmin() {
   refreshAdminButton.disabled = true;
   try {
@@ -1193,6 +1325,7 @@ async function loadAdmin() {
       memoryRequest("/v1/admin/overview"),
       memoryRequest("/v1/admin/audit?limit=50"),
     ]);
+    await loadAutonomyProfile();
     renderManagementDashboard(overview);
     adminStatus.textContent = `服务${overview.status === "ready" ? "就绪" : "降级"} · schema v${overview.schema_version}${overview.restore_quarantined ? " · 恢复隔离中，自主调度保持关闭" : ""}`;
     adminStatus.classList.toggle("is-error", overview.status !== "ready" || overview.restore_quarantined);
@@ -1812,6 +1945,12 @@ refreshStateButton.addEventListener("click", () => void loadWorldState());
 refreshCognitionButton.addEventListener("click", () => void loadCognition());
 refreshGrowthButton.addEventListener("click", () => void loadGrowth());
 refreshAdminButton.addEventListener("click", () => void loadAdmin());
+refreshAutonomyProfileButton.addEventListener("click", () => {
+  void loadAutonomyProfile().catch((error) => {
+    setAutonomyProfileStatus(error.message || "权限读取失败。", "error");
+  });
+});
+autonomyProfileForm.addEventListener("submit", (event) => void saveAutonomyProfile(event));
 exportAdminButton.addEventListener("click", () => void exportAdminData());
 sourceReadForm.addEventListener("submit", (event) => {
   event.preventDefault();

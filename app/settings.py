@@ -86,8 +86,8 @@ class AutonomyConfig(StrictConfig):
     allowed_categories: list[str] = Field(default_factory=list, max_length=32)
     quiet_start: str
     quiet_end: str
-    max_nonessential_messages_daily: int = Field(ge=0)
-    min_message_interval_minutes: int = Field(ge=0)
+    max_nonessential_messages_daily: int = Field(ge=0, le=20)
+    min_message_interval_minutes: int = Field(ge=0, le=10_080)
     notify_threshold: float = Field(ge=0, le=1)
     prepare_threshold: float = Field(ge=0, le=1)
     max_candidates: int = Field(ge=1, le=8)

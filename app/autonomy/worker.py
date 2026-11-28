@@ -9,7 +9,9 @@ from app.cognition.policy import learn_explicit_feedback
 from app.cognition.sharing import prepare_research_shares
 from app.autonomy.motivation import refresh_motivated_intentions
 from app.cognition.loop import cognitive_tick
+from app.autonomy.preferences import get_autonomy_profile
 from app.clock import Clock
+from app.settings import Settings
 from app.storage.db import open_database
 
 
@@ -33,6 +35,7 @@ class AutonomyWorker:
         wechat_adapter=None,
         wechat_proactive_enabled: bool = False,
         share_channel: str | None = None,
+        settings: Settings,
     ) -> None:
         if tick_seconds < 1:
             raise ValueError("autonomy tick interval must be positive")
@@ -52,25 +55,52 @@ class AutonomyWorker:
         self.wechat_adapter = wechat_adapter
         self.wechat_proactive_enabled = wechat_proactive_enabled
         self.share_channel = share_channel
+        self.settings = settings
+
+    def _runtime_policy(self, connection) -> dict[str, object]:
+        snapshot = get_autonomy_profile(
+            connection,
+            settings=self.settings,
+            runtime_enabled=self.enabled,
+        )
+        effective = snapshot.effective
+        return {
+            "autonomy_enabled": effective.autonomy_enabled,
+            "allowed_categories": tuple(effective.allowed_categories),
+            "max_messages_daily": effective.max_nonessential_messages_daily,
+            "minimum_interval_minutes": effective.minimum_interval_minutes,
+            "wechat_proactive_enabled": effective.wechat_proactive_enabled,
+            "policy_revision": snapshot.revision,
+        }
 
     def run_once(self) -> int:
         connection = open_database(self.db_path)
         try:
+            runtime = self._runtime_policy(connection)
             policy = {
-                "autonomy_enabled": self.enabled,
-                "allowed_categories": self.allowed_categories,
+                "autonomy_enabled": runtime["autonomy_enabled"],
+                "allowed_categories": runtime["allowed_categories"],
                 "timezone_name": self.timezone_name,
                 "quiet_start": self.quiet_start,
                 "quiet_end": self.quiet_end,
-                "max_messages_daily": self.max_messages_daily,
-                "minimum_interval_minutes": self.minimum_interval_minutes,
+                "max_messages_daily": runtime["max_messages_daily"],
+                "minimum_interval_minutes": runtime["minimum_interval_minutes"],
                 "budget_available_micro": self.budget_available_micro,
                 "notify_threshold": self.notify_threshold,
+                "expected_profile_revision": runtime["policy_revision"],
             }
-            cognitive_tick(connection, now=self.clock.now(), enabled=self.enabled)
+            cognitive_tick(
+                connection,
+                now=self.clock.now(),
+                enabled=bool(runtime["autonomy_enabled"]),
+                expected_profile_revision=int(runtime["policy_revision"]),
+            )
             refresh_motivated_intentions(
-                connection, now=self.clock.now(), enabled=self.enabled,
-                allowed_categories=self.allowed_categories,
+                connection,
+                now=self.clock.now(),
+                enabled=bool(runtime["autonomy_enabled"]),
+                allowed_categories=runtime["allowed_categories"],
+                expected_profile_revision=int(runtime["policy_revision"]),
             )
             learn_explicit_feedback(connection)
             delivered = deliver_pending_web_outbox(
@@ -82,15 +112,16 @@ class AutonomyWorker:
             due = process_due_intentions(
                 connection,
                 now=self.clock.now(),
-                autonomy_enabled=self.enabled,
-                allowed_categories=self.allowed_categories,
+                autonomy_enabled=bool(runtime["autonomy_enabled"]),
+                allowed_categories=runtime["allowed_categories"],
                 timezone_name=self.timezone_name,
                 quiet_start=self.quiet_start,
                 quiet_end=self.quiet_end,
-                max_messages_daily=self.max_messages_daily,
-                minimum_interval_minutes=self.minimum_interval_minutes,
+                max_messages_daily=int(runtime["max_messages_daily"]),
+                minimum_interval_minutes=int(runtime["minimum_interval_minutes"]),
                 budget_available_micro=self.budget_available_micro,
                 notify_threshold=self.notify_threshold,
+                expected_profile_revision=int(runtime["policy_revision"]),
             )
             return delivered + due
         finally:
@@ -100,32 +131,60 @@ class AutonomyWorker:
         while not stop.is_set():
             with contextlib.suppress(Exception):
                 self.run_once()
-                if self.research_worker is not None:
-                    await self.research_worker.run_once()
-                    connection = open_database(self.db_path)
-                    try:
+                connection = open_database(self.db_path)
+                try:
+                    runtime = self._runtime_policy(connection)
+                finally:
+                    connection.close()
+                if (
+                    self.research_worker is not None
+                    and runtime["autonomy_enabled"]
+                    and "cognitive_research" in runtime["allowed_categories"]
+                ):
+                    await self.research_worker.run_once(
+                        expected_profile_revision=int(runtime["policy_revision"])
+                    )
+                connection = open_database(self.db_path)
+                try:
+                    runtime = self._runtime_policy(connection)
+                    if runtime["autonomy_enabled"]:
                         prepare_research_shares(
-                            connection, now=self.clock.now(), enabled=self.enabled,
-                            allowed_categories=self.allowed_categories,
-                            timezone_name=self.timezone_name, channel=self.share_channel,
+                            connection,
+                            now=self.clock.now(),
+                            enabled=True,
+                            allowed_categories=runtime["allowed_categories"],
+                            timezone_name=self.timezone_name,
+                            channel=(
+                                self.share_channel
+                                if runtime["wechat_proactive_enabled"]
+                                else None
+                            ),
+                            expected_profile_revision=int(runtime["policy_revision"]),
                         )
-                    finally:
-                        connection.close()
-                if self.wechat_adapter is not None and self.wechat_proactive_enabled:
-                    connection = open_database(self.db_path)
-                    try:
+                finally:
+                    connection.close()
+                connection = open_database(self.db_path)
+                try:
+                    runtime = self._runtime_policy(connection)
+                    if self.wechat_adapter is not None and runtime["wechat_proactive_enabled"]:
                         await deliver_pending_wechat_outbox(
-                            connection, adapter=self.wechat_adapter, now=self.clock.now(),
-                            autonomy_enabled=self.enabled, channel_enabled=True,
-                            allowed_categories=self.allowed_categories,
-                            timezone_name=self.timezone_name, quiet_start=self.quiet_start,
-                            quiet_end=self.quiet_end, max_messages_daily=self.max_messages_daily,
-                            minimum_interval_minutes=self.minimum_interval_minutes,
+                            connection,
+                            adapter=self.wechat_adapter,
+                            now=self.clock.now(),
+                            autonomy_enabled=bool(runtime["autonomy_enabled"]),
+                            channel_enabled=bool(runtime["wechat_proactive_enabled"]),
+                            allowed_categories=runtime["allowed_categories"],
+                            timezone_name=self.timezone_name,
+                            quiet_start=self.quiet_start,
+                            quiet_end=self.quiet_end,
+                            max_messages_daily=int(runtime["max_messages_daily"]),
+                            minimum_interval_minutes=int(runtime["minimum_interval_minutes"]),
                             budget_available_micro=self.budget_available_micro,
                             notify_threshold=self.notify_threshold,
+                            expected_profile_revision=int(runtime["policy_revision"]),
                         )
-                    finally:
-                        connection.close()
+                finally:
+                    connection.close()
             try:
                 await asyncio.wait_for(stop.wait(), timeout=self.tick_seconds)
             except TimeoutError:

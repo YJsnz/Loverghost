@@ -33,13 +33,15 @@
 `GET /v1/state` 返回严格校验的自我快照、当前非终态意图和近期已核实活动；活动只包含成功工具、完成时间和 evidence ID，不返回工具结果引用。`GET /v1/world/events` 返回事件日期精度、IANA 时区、证据、修订关系及按事件时区推导的 `overdue` 展示标志；月份精度按月末判断。`POST /v1/world/events` 用 CSRF 与 `Idempotency-Key` 创建管理员明确录入的安排，可明确保存未知日期；`PATCH /v1/world/events/{event_id}` 以 revision + 幂等键更新状态并写审计。聊天只接受有限的明确“记住/更正”日期句式，时间缺失时不补具体时刻。
 
 ## 8. 当前本地意图与反馈接口
-`GET /v1/intentions` 读取持久意图；`POST /v1/intentions` 创建 `proposed` 意图并要求 CSRF、幂等键；`POST /v1/intentions/{id}/transition` 通过 revision 执行 start/pause/resume/complete/cancel。complete 仅记录用户明确完成确认，不声称工具执行。启用全局开关并将 `intention_reminder` 加入 `allowed_categories` 后，FakeClock 可验证的 scheduler 在到期时排入 outbox；当前真实微信通道尚不消费主动通知 outbox。普通聊天回复已通过原生 iLink 适配器投递，但默认关闭，仅在 `LIFEAGENT_WECHAT_ENABLED=true` 且本地完成扫码后启动。`POST /v1/feedback` 接受对现有 action 的显式 helpful/irrelevant/disturbing/stop 反馈；stop 会持久禁用该类别，并取消尚未发送的同类 outbox。其他显式反馈按类别/用户时段更新持久 Beta 统计，样本达到 10 才以不超过 0.1 的幅度调整分数，静默不产生样本；通知入队和本地投递各自复核阈值。通知策略确定性门拒绝全局关闭、未授权类别、stop 类别、静默时段、超频、过期及未知/不足预算。主动微信推送仍关闭。
+`GET /v1/intentions` 读取持久意图；`POST /v1/intentions` 创建 `proposed` 意图并要求 CSRF、幂等键；`POST /v1/intentions/{id}/transition` 通过 revision 执行 start/pause/resume/complete/cancel。complete 仅记录用户明确完成确认，不声称工具执行。启用服务器总开关与个人 profile 中的类别授权后，FakeClock 可验证的 scheduler 在到期时排入 outbox；个人微信 outbox dispatcher 已接入程序，但真实主动推送仍未验收。普通聊天回复已通过原生 iLink 适配器投递，但默认关闭，仅在 `LIFEAGENT_WECHAT_ENABLED=true` 且本地完成扫码后启动。`POST /v1/feedback` 接受对现有 action 的显式 helpful/irrelevant/disturbing/stop 反馈；stop 会持久禁用该类别，并取消尚未发送的同类 outbox。其他显式反馈按类别/用户时段更新持久 Beta 统计，样本达到 10 才以不超过 0.1 的幅度调整分数，静默不产生样本；通知入队和本地投递各自复核阈值。通知策略确定性门拒绝全局关闭、未授权类别、stop 类别、静默时段、超频、过期及未知/不足预算。默认 profile 和主动微信推送均关闭。
 
 个人微信配置由 `python -m app.cli weixin-login` 在交互终端中通过二维码完成，并写入本地忽略目录的凭据文件；适配器长轮询仅接受扫码账号 owner 的私聊，使用稳定的 provider event 摘要去重，回复沿用原消息上下文。原始微信账号 ID 和上下文 token 不写入聊天表或日志。iLink 目前由腾讯 OpenClaw 插件协议实现参考，没有独立 Python SDK 保证；真实兼容性需通过本机收发验收。
 
 当记忆删除选择同时删除来源时，预览将列出来源事件、消息、关联生活事件和相关更正版本；确认在同一 SQLite 事务中删除正文、脱敏来源事件并把生活事件改为不含原文/日期/证据的墓碑。只删记忆时，来源对话与独立生活安排保留；删除抑制标记阻止从原对话重新生成该类记忆。每次确认删除另将只含对象 ID 的标记 fsync 到 `<数据库路径>.deletions.jsonl`，来源资料删除也会记录 tool_run ID；该日志可与加密备份中的快照合并，以防较旧备份恢复出已删除内容。备份仅保存在用户指定本地路径；不自动上传或排程。
 
 运维接口包括 `GET /readyz`、`GET /v1/admin/overview`、`GET /v1/admin/audit` 和 `GET /v1/admin/export`。overview 只返回 worker、预算整数、事件/outbox/tool/model 状态计数、迁移版本、恢复隔离标记，以及不含内容的管理快照：本进程运行秒数、当前有效已确认记忆数、未结项意图数、模型路由 ID、微信开关/凭据文件存在标志/实际轮询连接状态、自主和学习开关。该快照不展示路径、密钥或消息，不对模型做健康探测；响应 `Cache-Control: no-store`。audit 不含聊天正文；export 最大 25 MiB，包含个人数据表但排除管理员摘要、会话表与 provider request ID。备份 CLI 使用 AES-256-GCM 与 scrypt 口令派生；恢复只写新路径、先验证 GCM 标签和 SQLite 完整性、重放删除、撤销会话/审批、取消 pending 投递并将 sending 置为 unknown，随后强制进入恢复隔离。完整全库删除仍需逐项审视依赖表和未来新表，不能仅凭已有删除日志宣称无遗漏。
+
+自主权限通过专用 `GET/PUT /v1/admin/autonomy-profile` 管理，不开放通用 settings 编辑。响应拆分用户偏好、当前有效策略和服务器上限；PUT 要求 session、CSRF、revision 与已读取的能力指纹，写入既有 `settings`/`audit_log` 表，不新增数据库迁移。类别、微信主动发送、每日条数和最短间隔都不能越过服务器配置；DeepSeek 路由、费用、频道、安静时段或权限上限变化时，先前策略会变为 `review_required` 并 fail-closed，过期页面也无法保存覆盖。权限收紧时保守撤销所有 pending outbox；进入 `sending` 后的外部结果保留未知，不声称已撤回。
 
 ## 9. 当前本地公开资料、学习与技能接口
 

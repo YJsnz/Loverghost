@@ -8,7 +8,15 @@ from fastapi.responses import JSONResponse
 
 from app.admin.schemas import AdminOverview, AuditList, AuditRecord
 from app.admin.service import ExportTooLarge, build_data_export, get_overview, list_audit
-from app.auth.guards import error_response, require_session
+from app.autonomy.preferences import (
+    AutonomyProfileConflict,
+    AutonomyProfileSnapshot,
+    AutonomyProfileUpdate,
+    AutonomyProfileViolation,
+    get_autonomy_profile,
+    update_autonomy_profile,
+)
+from app.auth.guards import error_response, request_csrf_is_valid, require_session
 from app.clock import Clock
 from app.storage.db import open_database
 
@@ -16,6 +24,60 @@ MAX_EXPORT_BYTES = 25 * 1024 * 1024
 
 
 def register_admin_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> None:
+    @app.get(
+        "/v1/admin/autonomy-profile",
+        response_model=AutonomyProfileSnapshot,
+        summary="读取自主行为用户策略与服务器硬上限",
+    )
+    def admin_autonomy_profile(
+        request: Request, response: Response
+    ) -> AutonomyProfileSnapshot | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            result = get_autonomy_profile(
+                connection,
+                settings=request.app.state.settings,
+                restore_quarantined=bool(request.app.state.restore_quarantined),
+            )
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
+    @app.put(
+        "/v1/admin/autonomy-profile",
+        response_model=AutonomyProfileSnapshot,
+        summary="更新受服务器硬上限约束的自主行为用户策略",
+    )
+    def update_admin_autonomy_profile(
+        payload: AutonomyProfileUpdate, request: Request, response: Response
+    ) -> AutonomyProfileSnapshot | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            if not request_csrf_is_valid(session, request):
+                return error_response(403, "csrf_invalid", "CSRF 令牌无效")
+            result = update_autonomy_profile(
+                connection,
+                update=payload,
+                settings=request.app.state.settings,
+                now=clock.now(),
+                restore_quarantined=bool(request.app.state.restore_quarantined),
+            )
+        except AutonomyProfileConflict:
+            return error_response(409, "profile_revision_conflict", "自主策略已被更新，请刷新后再保存。")
+        except AutonomyProfileViolation as exc:
+            return error_response(exc.status_code, exc.code, str(exc))
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
     @app.get("/v1/admin/overview", response_model=AdminOverview, summary="读取管理总览")
     def admin_overview(request: Request, response: Response) -> AdminOverview | JSONResponse:
         connection = open_database(db_path)
