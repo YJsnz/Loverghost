@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timezone
 
 from app.chat.store import enqueue_message, get_event_status
@@ -8,6 +9,7 @@ from app.chat.worker import ChatWorker
 from app.budget.service import reserve_model_call, settle_model_call
 from app.clock import FakeClock
 from app.providers.base import ModelResult
+from app.providers.deepseek import CHAT_COMPLETIONS_URL, DeepSeekProvider
 from app.state.self_model import get_self_state
 from app.storage.db import migrate, open_database
 
@@ -112,6 +114,128 @@ def test_mock_worker_completes_event_and_persists_zero_cost_call(tmp_path) -> No
         assert connection.execute(
             "SELECT COUNT(*) FROM budget_periods WHERE used_micro=0 AND reserved_micro=0"
         ).fetchone()[0] == 2
+    finally:
+        connection.close()
+
+
+def test_deepseek_worker_reserves_ceiling_and_settles_usage_without_live_network(tmp_path) -> None:
+    database = tmp_path / "lifeagent.db"
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    event = _enqueue(database, now, key="deepseek-synthetic")
+    response = {
+        "id": "synthetic-deepseek-id",
+        "choices": [
+            {
+                "message": {"role": "assistant", "content": "合成的 DeepSeek 回复。"},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {
+            "prompt_tokens": 30,
+            "completion_tokens": 20,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 30,
+        },
+    }
+    sent = []
+
+    def transport(request, _timeout):
+        sent.append((request.full_url, json.loads(request.data)))
+        return json.dumps(response, ensure_ascii=False).encode("utf-8")
+
+    provider = DeepSeekProvider(
+        api_key="synthetic-api-key",
+        model_id="deepseek-flash",
+        reasoning_effort="low",
+        timeout_seconds=10,
+        max_input_tokens=6_000,
+        input_price_micro_cny_per_million_tokens=2_200_000,
+        output_price_micro_cny_per_million_tokens=9_000_000,
+        transport=transport,
+    )
+    worker = ChatWorker(
+        database,
+        FakeClock(now),
+        provider=provider,
+        timeout_seconds=10,
+        lease_seconds=20,
+        daily_budget_micro=500_000,
+        monthly_budget_micro=15_000_000,
+    )
+
+    assert asyncio.run(worker.run_once()) is True
+    assert len(sent) == 1
+    assert sent[0][0] == CHAT_COMPLETIONS_URL
+    assert sent[0][1]["reasoning_effort"] == "low"
+
+    connection = open_database(database)
+    try:
+        call = connection.execute(
+            "SELECT provider,model,status,reserved_micro,actual_micro,usage_json,price_version "
+            "FROM model_calls WHERE event_id=?",
+            (event.event_id,),
+        ).fetchone()
+        assert call["provider"] == "deepseek"
+        assert call["model"] == "deepseek-flash"
+        assert call["status"] == "settled"
+        assert call["reserved_micro"] == 18_600
+        assert call["actual_micro"] == 246
+        assert "configured_price_ceiling" in call["usage_json"]
+        assert call["price_version"].startswith("cny-mtok-i2200000-o9000000")
+        reply = connection.execute(
+            "SELECT content FROM messages WHERE event_id=? AND role='assistant'",
+            (event.event_id,),
+        ).fetchone()
+        assert reply["content"] == "合成的 DeepSeek 回复。"
+    finally:
+        connection.close()
+
+
+def test_deepseek_worker_does_not_retry_uncertain_paid_call(tmp_path) -> None:
+    database = tmp_path / "lifeagent.db"
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    event = _enqueue(database, now, key="deepseek-timeout")
+
+    def transport(_request, _timeout):
+        raise TimeoutError("synthetic network timeout")
+
+    provider = DeepSeekProvider(
+        api_key="synthetic-api-key",
+        model_id="deepseek-flash",
+        reasoning_effort="low",
+        timeout_seconds=10,
+        max_input_tokens=6_000,
+        input_price_micro_cny_per_million_tokens=2_200_000,
+        output_price_micro_cny_per_million_tokens=9_000_000,
+        transport=transport,
+    )
+    worker = ChatWorker(
+        database,
+        FakeClock(now),
+        provider=provider,
+        max_retries=3,
+        timeout_seconds=10,
+        lease_seconds=20,
+    )
+
+    assert asyncio.run(worker.run_once()) is True
+    connection = open_database(database)
+    try:
+        status = get_event_status(connection, event.event_id)
+        assert status == {
+            "event_id": event.event_id,
+            "status": "dead",
+            "error_code": "provider_timeout",
+        }
+        model_call = connection.execute(
+            "SELECT status,reserved_micro FROM model_calls WHERE event_id=?",
+            (event.event_id,),
+        ).fetchone()
+        assert model_call["status"] == "uncertain"
+        assert model_call["reserved_micro"] == 18_600
+        assert connection.execute(
+            "SELECT attempts FROM events WHERE id=?", (event.event_id,)
+        ).fetchone()[0] == 1
     finally:
         connection.close()
 

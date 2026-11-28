@@ -29,13 +29,14 @@
 ## 当前结论
 
 - **范围纠正（2026-11-28）：** 用户已明确聊天主入口必须绑定**个人微信**。此前仓库规范将 Web 定为必选、微信列为可选，因此此前 M0–M6 结论只代表 Web/Mock 本地工程阶段门，不代表符合现在的产品要求。个人微信原生适配器、扫码绑定、真实私聊入站、用户确认手机可见回复，以及停服后再次启动恢复长轮询均已在本机验证。产品整体仍未完成：模型是 Mock、主动通知未接入、Linux 2 GiB/72 小时 soak 未验收。
+- **模型接入进展（2026-11-28）：** DeepSeek-V4.1-Flash 的 API ID 与 low 思考强度已按官方文档核实，可选 provider 和费用门控已本地实现并通过合成测试；运行配置仍默认 Mock，未配置密钥、未发起真实 API 请求。产品整体仍未完成：主动通知未接入，Linux 2 GiB/72 小时 soak 未验收。
 - **产品规范：已形成可用基线。** 单用户、中文优先、默认 Mock/无外发、SQLite 持久化、分阶段验收和明确的安全边界都已写入文档。
 - **已有工程实现：** Web/Mock 范围的 M0–M6 本地可验证项按此前规格完成；M5 增加运行管理总览、readiness、脱敏审计、个人数据导出、AES-GCM 加密 SQLite 快照、追加式删除日志、恢复重放及恢复隔离。M6 补齐聊天注入边界测试、30 天确定性回放和 Mock soak 工具。上述历史实现与本次确认的微信主入口要求有差距，不能据此宣称产品完整。
 - **阶段：** CPython 3.12.16 虚拟环境与锁依赖已建立。微信改动后的完整回归 **124 passed in 35.71s**，无跳过；微信/设置/聊天存储专项 **19 passed in 1.39s**，`git diff --check` 通过。此前前端语法、OpenAPI/YAML、验收 JSON 验证仍有效。T20 固定集为 10/10 事实检索、20/20 日期/精度状态；T17 恶意聊天不改变 persona snapshot、设置、记忆或出站状态。M5 浏览器管理总览/导出流程此前已通过。
 - **新通道实现：** `app/channels/weixin.py` 通过 LifeAgent 原生 Python iLink 适配器实现二维码登录、凭据本地原子保存、长轮询、owner 私聊白名单、拒绝群聊、文字/语音转写文本入站、稳定摘要去重、上下文回复和发送状态分类；`app/main.py` 将入站持久化到 SQLite 并调用现有 Mock worker。默认通道关闭；本机真实单聊回复已由用户确认可见，重启后长轮询恢复、既有事件未重复。
 - **验证范围：** M2 浏览器流程验证登录、读取自我限制、保存具体日期/月份安排，以及“计划中→进行中→已完成”；M3 流程覆盖意图确认、到期本地提醒及 stop 反馈。双步删除和来源/更正事件清理通过临时 SQLite 自动化测试验证。
 - **个人微信通道：本机 T19 核心验收通过。** 扫码绑定成功；用户主动私聊已落 SQLite，Mock 回复的发送状态为 `sent`，且用户确认手机端实际收到。停止服务后重启，长轮询重新建立、ready 正常，消息和事件数保持不变。凭据和游标 ACL 仅授予当前 Windows 账户。此验收仅覆盖当前账号的 owner 私聊文字往返与服务重启恢复；不覆盖主动推送、媒体、断网故障注入或生产稳定性。
-- **其他外部能力：BLOCKED_EXTERNAL。** DeepSeek 实际模型/价格/结构化输出、腾讯 iLink 协议兼容性、Linux 2 GiB/72 小时运行及生产部署仍未核实；继续保持 Mock 和无外发默认值。
+- **其他外部能力：BLOCKED_EXTERNAL。** DeepSeek 账户密钥、真实 usage/账单和服务端错误语义尚未验收；腾讯 iLink 协议兼容性、Linux 2 GiB/72 小时运行及生产部署仍未核实；继续保持 Mock 和无外发默认值。
 
 ## 规范质量评估
 
@@ -61,7 +62,7 @@
 |---|---|---|
 | R01 | T19、`tests/unit/test_weixin_channel.py` | **本机核心验收通过**：真实账号扫码绑定、owner 私聊入站、用户确认收到回复及重启后长轮询恢复；本机 Web 仍仅供管理/调试 |
 | R02 | T01、T11、T19、`tests/unit/test_channels.py`、`tests/unit/test_weixin_channel.py` | **本机单聊闭环通过**：严格入站契约、owner 白名单、群聊拒绝、SQLite 持久事件、Mock worker 回复、发送状态与重启恢复均有测试/实测；主动推送和媒体不在当前实现范围 |
-| R03 | T02、`tests/unit/test_chat_worker.py` | Mock 超时重试、退避及非法结构拒绝通过；真实供应商 429/5xx/Retry-After 语义 `BLOCKED_EXTERNAL` |
+| R03 | T02、`tests/unit/test_chat_worker.py`、`tests/unit/test_provider.py` | Mock 超时重试、退避及非法结构拒绝通过；DeepSeek 429/401/5xx 使用合成 HTTP 响应验证错误分类、脱敏和未知费用保留；真实服务语义及 Retry-After 仍 `BLOCKED_EXTERNAL` |
 | R04 | T17、`tests/unit/test_chat_worker.py` | 恶意聊天不会修改 persona snapshot/settings/权限或触发动作；普通与技术回答风格仍未作真人质量评测 |
 | R05 | T06 | 自我快照严格校验；意图只读自持久表；活动须成功结果与 evidence ID；模型上下文不暴露结果引用 |
 | R06 | T04、T05、T20 | 中文检索、来源、确认/更正、删除抑制通过；T20 固定事实检索 10/10（100%） |
@@ -109,7 +110,7 @@
 - **本机环境：** 已创建 `.venv`，并通过 `.python-version` 固定 Python 3.12.16；活动克隆为 `D:\Code\loverghost-publish`。原始导入目录 `D:\Code\loverghost` 不执行 `git init`。
 - **依赖：** `uv.lock` 已固定 Python 3.12.16 环境的运行与测试依赖；预算时区使用 `tzdata`，避免 Windows 缺少 IANA 时区数据库。
 - **SQLite：** 当前 Python 构建使用 FTS5，WAL 和 online backup 快照均有本地测试；T20 30 天固定轨迹回放通过（事实检索与事件状态各 100%）。
-- **第三方能力：** 官方 DeepSeek 模型 ID、输入/输出价格与结构化输出行为；腾讯 iLink 协议兼容性、账号凭据寿命、真实消息幂等/状态行为；NanoBot 仍只是其他渠道的候选项。价格未知前禁止真实付费调用。
+- **第三方能力：** DeepSeek 官方模型 ID、low 思考参数及当前价目已核对；账户密钥、真实 API 响应、账单与隐私/服务条款的部署审查未完成。腾讯 iLink 协议兼容性、账号凭据寿命、真实消息幂等/状态行为；NanoBot 仍只是其他渠道的候选项。价格配置未经管理员核实时禁止真实付费调用。
 - **生产部署：** Linux 2GB 内存、TLS/反向代理、权限隔离、供应商额度硬上限、异机加密备份恢复和真实 72h 运行，必须在适用环境单独实测；未经授权不部署、不发送。
 
 ## 本轮证据与限制
@@ -185,7 +186,7 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - **T18 soak 工具：** `app/evaluation/soak.py` 与 `lifeagent mock-soak` 在隔离临时库循环发送合成 Mock 消息，重复提交同一幂等键，记录完成数、幂等重放、重复、错误、p95、RSS 和运行环境。Windows 冒烟命令 `.\.venv\Scripts\python.exe -m app.cli mock-soak --duration-seconds 0.1 --interval-seconds 0.01` 输出 `BLOCKED_EXTERNAL`；实际采样约 0.109 秒、2 条完成、重复 0、错误 0、p95 32 ms、RSS 41,197,568 字节。它未在 Linux 运行，也未接近 72 小时，因此 T18 不通过、不冒称通过。可在符合目标的 Linux 环境按 README 命令重跑。
 - **OpenAPI 对齐：** 初始 OpenAPI 有 8 个实际不存在的通用占位操作。按 ADR-11 去掉未实现的 actions/activities/approvals/audit/budget/settings 路径；它们的管理展示由现有管理总览/审计、自我状态及技能专用审批接口承担，动态权限变更继续禁止。`GET /v1/world/events/{event_id}` 已实现认证读取和 404 行为；`tests/unit/test_openapi.py` 现在比较实际与契约全部 path/method 集合。
 - **最终全量回归：** `.venv\Scripts\python.exe -m pytest -q` 输出 **109 passed in 36.20s**，无跳过。`node --check app\web\static\app.js`、验收 JSON/OpenAPI YAML 解析、`git diff --check` 均退出码 0。已知 Git LF→CRLF 提示不影响退出码。
-- **M6 外部阻塞：** T18 需要目标 Linux、内存上限 ≤2 GiB 和连续 72h；T19 的 owner 私聊往返与重启恢复已通过本机验收。DeepSeek 价格/密钥、公网 provider、生产部署及异机恢复均未验证并保持 `BLOCKED_EXTERNAL`。当前未运行真实模型、未付费或部署。
+- **M6 外部阻塞：** T18 需要目标 Linux、内存上限 ≤2 GiB 和连续 72h；T19 的 owner 私聊往返与重启恢复已通过本机验收。DeepSeek 账户密钥/真实调用/账单、隐私条款部署审查、公网 provider、生产部署及异机恢复仍未验证并保持 `BLOCKED_EXTERNAL`。当前未运行真实模型、未付费或部署。
 
 ## 个人微信原生适配器（本地实现及 T19 核心项已验收）
 
@@ -195,3 +196,14 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - 验证：微信专项及聊天存储/设置回归 **19 passed in 1.39s**；全仓库回归 **124 passed in 35.71s**，均无跳过。真实登录后，腾讯长轮询返回游标，账号私聊消息成功写入本地 SQLite；用户确认 Mock 回复实际显示。服务停止/重启后长轮询恢复，既有事件未重复处理。网络断开故障注入和长时间稳定性未验证。
 - 实测：用户确认收到 Mock 回复后停止服务；重新启动后 `/readyz=ready`、长轮询连接已建立，SQLite 中仍为 1 个用户消息、1 个 assistant 回复、1 个事件，无重复处理。重启后未再发送新消息；网络断开故障注入和长期稳定性尚未验证。
 - 限制：当前只在用户发起私聊时原路回复，未接入主动通知 outbox；iLink 独立协议不是腾讯保证的 Python SDK。模型仍是 Mock，因此此结果证明通道收发，不代表真实 AI 服务已接通或产品 M6 全部完成。
+
+## DeepSeek-V4.1-Flash provider（本地实现，真实调用未验收）
+
+- 型号与思考强度：官方 API ID `deepseek-flash`，对应 V4.1-Flash-1017；请求设置 `reasoning_effort=low`。工具不传给模型，响应只读取最终 `content`，丢弃 `reasoning_content`。每次请求发送当前聊天正文及本地选取的记忆/生活状态，不上传 SQLite 或完整历史；DeepSeek API 本身无状态。
+- 配置：默认 `provider=mock`。切换 DeepSeek 需要本机进程环境提供 API key、模型 ID、已核实的人民币输入/输出峰值价格上限及 `prices_verified=true`；密钥不进入 `Settings`、数据库或日志。endpoint 固定 DeepSeek 官方 HTTPS 地址，不能自定义主机。
+- 费用门控：调用前按最大输入/输出 token 目标计算整数微元预留；provider 用 UTF-8 字节长度及每条消息开销做保守输入拒绝门槛（这是 token 上限代理，未使用供应商 tokenizer）。输入按峰值未命中价计算，响应 usage 按配置的单价上限估算结算并记录 `cost_basis`；这不是外部账单逐笔对账。价格配置不准确或供应商调价时仍可能发生单次超预算，系统会记录并阻止后续处理；外部账户硬额度需另行设置。未知调用结果记为 `uncertain` 且不会自动重发。
+- 需求映射：R03 → `app/providers/deepseek.py`、`app/providers/factory.py`、`app/chat/worker.py`、`tests/unit/test_provider.py`、`tests/unit/test_chat_worker.py`；配置/密钥门控 → `app/settings.py`、`config/defaults.yaml`、`config/.env.example`、`tests/unit/test_settings.py`。配置说明及隐私范围 → `README.md`、`docs/02_架构与接口.md`、ADR-13。
+- 定向测试：`.venv\Scripts\python.exe -m pytest tests\unit\test_settings.py tests\unit\test_provider.py tests\unit\test_chat_worker.py tests\unit\test_main.py -q`，**23 passed in 1.57s**。
+- 全量本地回归：`.venv\Scripts\python.exe -m pytest -q`，**132 passed in 37.48s**，无跳过。T20 固定集 `PASS`（10/10 记忆事实问题、20/20 生活事件记录、external_calls=0）；最近一次 T18 Windows 短时 Mock soak 输出 `BLOCKED_EXTERNAL`（约 0.14 秒、2 条完成、重复 0、错误 0、p95 47ms、工作集峰值 42,057,728 bytes，未满足 Linux/2 GiB/72 小时门）。`node --check app\web\static\app.js` 与 `git diff --check` 退出码 0。
+- 启动冒烟：为临时 SQLite 执行迁移后通过 FastAPI TestClient 启动默认 Mock app；`/healthz=200`、`/readyz=200 ready`。未连接真实微信、未访问 DeepSeek API、未读取密钥、未付费或部署。初次不迁移的临时库返回 not_ready，符合 readiness 规则。
+- 仍待验收：API key 有效性、服务端真实请求/usage/cache 字段、真实费用/峰谷价结算和网络错误语义，均 `BLOCKED_EXTERNAL`。启用前还须核对当前价格和隐私条款，并明确授权个人聊天/记忆上下文发往云 API。当前代码不包含最近聊天回合，后续若要增强“接着刚才聊”的体验，应只增加受 token 上限约束的短期回合窗口，不发送全量聊天记录。

@@ -35,7 +35,7 @@ from app.chat.worker import ChatWorker
 from app.clock import Clock, SystemClock
 from app.memory.api import register_memory_routes
 from app.growth.api import register_growth_routes
-from app.providers.mock import MockProvider
+from app.providers.factory import create_model_provider
 from app.settings import Settings, load_settings
 from app.storage.db import open_database, SCHEMA_VERSION
 from app.world_api import register_world_routes
@@ -55,9 +55,10 @@ def create_app(
     worker = ChatWorker(
         database_path,
         app_clock,
-        provider=MockProvider(),
+        provider=create_model_provider(app_settings),
         timeout_seconds=app_settings.model.timeout_seconds,
         max_retries=app_settings.model.max_retries,
+        max_input_tokens=app_settings.model.max_input_tokens,
         max_output_tokens=app_settings.model.max_output_tokens,
         daily_budget_micro=app_settings.budget.daily_micro,
         monthly_budget_micro=app_settings.budget.monthly_micro,

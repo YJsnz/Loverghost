@@ -8,6 +8,9 @@ def test_default_settings_keep_external_actions_off() -> None:
     settings = load_settings()
 
     assert settings.model.provider == "mock"
+    assert settings.model.reasoning_effort == "low"
+    assert settings.model.input_price_micro_cny_per_million_tokens == 0
+    assert settings.model.output_price_micro_cny_per_million_tokens == 0
     assert settings.model.prices_verified is False
     assert settings.autonomy.enabled is False
     assert settings.autonomy.allowed_categories == []
@@ -40,10 +43,44 @@ def test_settings_reject_unknown_fields() -> None:
         Settings.model_validate(values)
 
 
-def test_unimplemented_real_provider_cannot_be_selected(monkeypatch) -> None:
+def test_deepseek_requires_model_and_verified_price_ceilings(monkeypatch) -> None:
     monkeypatch.setenv("LIFEAGENT_PROVIDER", "deepseek")
 
     with pytest.raises(ValidationError):
+        load_settings()
+
+    monkeypatch.setenv("DEEPSEEK_MODEL_ID", "deepseek-flash")
+    monkeypatch.setenv("DEEPSEEK_INPUT_PRICE_MICRO_CNY_PER_MILLION_TOKENS", "2200000")
+    monkeypatch.setenv("DEEPSEEK_OUTPUT_PRICE_MICRO_CNY_PER_MILLION_TOKENS", "9000000")
+    monkeypatch.setenv("LIFEAGENT_MODEL_PRICES_VERIFIED", "true")
+    monkeypatch.setenv("LIFEAGENT_REASONING_EFFORT", "low")
+    settings = load_settings()
+
+    assert settings.model.provider == "deepseek"
+    assert settings.model.model_id == "deepseek-flash"
+    assert settings.model.reasoning_effort == "low"
+    assert settings.model.prices_verified is True
+    assert settings.model.input_price_micro_cny_per_million_tokens == 2_200_000
+    assert settings.model.output_price_micro_cny_per_million_tokens == 9_000_000
+
+    monkeypatch.setenv("LIFEAGENT_MODEL_PRICES_VERIFIED", "false")
+    with pytest.raises(ValidationError):
+        load_settings()
+
+
+def test_deepseek_rejects_unknown_models_and_malformed_price_environment(monkeypatch) -> None:
+    monkeypatch.setenv("LIFEAGENT_PROVIDER", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_MODEL_ID", "unknown-model")
+    monkeypatch.setenv("DEEPSEEK_INPUT_PRICE_MICRO_CNY_PER_MILLION_TOKENS", "1")
+    monkeypatch.setenv("DEEPSEEK_OUTPUT_PRICE_MICRO_CNY_PER_MILLION_TOKENS", "1")
+    monkeypatch.setenv("LIFEAGENT_MODEL_PRICES_VERIFIED", "true")
+
+    with pytest.raises(ValidationError):
+        load_settings()
+
+    monkeypatch.setenv("DEEPSEEK_MODEL_ID", "deepseek-flash")
+    monkeypatch.setenv("DEEPSEEK_INPUT_PRICE_MICRO_CNY_PER_MILLION_TOKENS", "not-a-number")
+    with pytest.raises(ValueError, match="must be an integer"):
         load_settings()
 
 

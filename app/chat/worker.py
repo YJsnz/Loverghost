@@ -24,6 +24,7 @@ from app.clock import Clock
 from app.memory.extraction import propose_from_chat
 from app.memory.store import retrieve_active_context
 from app.providers.base import ChatMessage, ModelProvider, ModelRequest, ModelResult
+from app.providers.deepseek import DeepSeekCallError
 from app.providers.mock import MockProvider
 from app.state.self_model import get_self_state, self_system_instruction
 from app.storage.db import open_database
@@ -72,6 +73,7 @@ class ChatWorker:
         *,
         timeout_seconds: int = 45,
         max_retries: int = 2,
+        max_input_tokens: int = 6_000,
         max_output_tokens: int = 600,
         lease_seconds: int = 60,
         poll_interval_seconds: float = 0.2,
@@ -85,8 +87,14 @@ class ChatWorker:
         self.db_path = str(db_path)
         self.clock = clock
         self.provider = provider or MockProvider()
+        self.provider_name = getattr(self.provider, "provider", "mock")
+        self.provider_model = getattr(self.provider, "model_id", "mock-v1")
+        self.provider_price_version = getattr(
+            self.provider, "price_version", f"{self.provider_name}-v1"
+        )
         self.timeout_seconds = timeout_seconds
         self.max_attempts = max_retries + 1
+        self.max_input_tokens = max_input_tokens
         self.max_output_tokens = max_output_tokens
         self.lease_seconds = lease_seconds
         self.poll_interval_seconds = poll_interval_seconds
@@ -322,19 +330,25 @@ class ChatWorker:
                 deadline=started_at + timedelta(seconds=self.timeout_seconds),
             )
             model_call_id = str(uuid5(MODEL_CALL_NAMESPACE, f"{job.event_id}:{job.attempts}"))
+            estimate_cost = getattr(self.provider, "estimate_cost_micro", None)
+            estimate_micro = (
+                estimate_cost(self.max_input_tokens, self.max_output_tokens)
+                if callable(estimate_cost)
+                else 0
+            )
             reservation = reserve_model_call(
                 self.db_path,
                 call_id=model_call_id,
                 event_id=job.event_id,
-                provider="mock",
-                model="mock-v1",
+                provider=self.provider_name,
+                model=self.provider_model,
                 purpose="chat",
                 now=started_at,
-                estimate_micro=0,
+                estimate_micro=estimate_micro,
                 daily_limit_micro=self.daily_budget_micro,
                 monthly_limit_micro=self.monthly_budget_micro,
                 timezone_name=self.budget_timezone,
-                price_version="mock-v1",
+                price_version=self.provider_price_version,
             )
             raw_result = await asyncio.wait_for(
                 self.provider.generate(request),
@@ -350,17 +364,29 @@ class ChatWorker:
                 reservation = None
                 self._fail(job, "provider_failed")
                 return True
-            if result.provider != "mock" or result.model != "mock-v1":
-                self._finish_reservation(reservation, uncertain=False)
+            if result.provider != self.provider_name or result.model != self.provider_model:
+                self._finish_reservation(
+                    reservation,
+                    uncertain=self.provider_name == "deepseek",
+                )
                 reservation = None
                 self._dead(job, "provider_not_enabled")
                 return True
             reply = ChatReply(text=result.text)
+            cost_for_usage = getattr(self.provider, "cost_for_usage_micro", None)
+            actual_micro = cost_for_usage(result.usage) if callable(cost_for_usage) else 0
+            mode = "mock" if self.provider_name == "mock" else "external"
+            cost_basis = "mock" if self.provider_name == "mock" else "configured_price_ceiling"
             over_budget = settle_model_call(
                 self.db_path,
                 reservation,
-                actual_micro=0,
-                usage={**result.usage, "cost_micro": 0, "mode": "mock"},
+                actual_micro=actual_micro,
+                usage={
+                    **result.usage,
+                    "cost_micro": actual_micro,
+                    "mode": mode,
+                    "cost_basis": cost_basis,
+                },
                 provider_request_id=result.provider_request_id,
                 finished_at=self.clock.now(),
             )
@@ -373,16 +399,34 @@ class ChatWorker:
             self._dead(job, "budget_exhausted")
         except asyncio.CancelledError:
             self._finish_reservation(reservation, uncertain=True)
+            if self.provider_name == "deepseek":
+                self._dead(job, "provider_outcome_uncertain")
             raise
         except TimeoutError:
             self._finish_reservation(reservation, uncertain=True)
-            self._fail(job, "provider_timeout")
+            if self.provider_name == "deepseek":
+                self._dead(job, "provider_outcome_uncertain")
+            else:
+                self._fail(job, "provider_timeout")
+        except DeepSeekCallError as exc:
+            self._finish_reservation(reservation, uncertain=exc.uncertain)
+            reservation = None
+            if exc.retryable:
+                self._fail(job, exc.code)
+            else:
+                self._dead(job, exc.code)
         except ValidationError:
             self._finish_reservation(reservation, uncertain=True)
-            self._fail(job, "invalid_provider_result")
+            if self.provider_name == "deepseek":
+                self._dead(job, "provider_outcome_uncertain")
+            else:
+                self._fail(job, "invalid_provider_result")
         except Exception:
             self._finish_reservation(reservation, uncertain=True)
-            self._fail(job, "provider_error")
+            if self.provider_name == "deepseek":
+                self._dead(job, "provider_outcome_uncertain")
+            else:
+                self._fail(job, "provider_error")
         return True
 
     async def serve(self, stop: asyncio.Event) -> None:

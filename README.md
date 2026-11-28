@@ -2,7 +2,7 @@
 
 交付基线：设计 V3.0 / 工程规范 1.0 · 2026-11-28
 
-LifeAgent 是单用户、中文优先的数字伙伴工程。产品主聊天入口是个人微信；LifeAgent 现已实现基于腾讯 iLink Bot 协议的原生 Python 适配器，不需要安装或运行 OpenClaw。本机已完成二维码绑定、真实私聊往返和重启后轮询恢复；**模型仍是 Mock，主动通知与生产验收未完成，因此产品整体尚未完成**。Web 页面仅作为本机管理/开发调试入口，不能替代个人微信聊天。Linux 2GB/72 小时 soak 仍标记 `BLOCKED_EXTERNAL`。通道只在收到 owner 私聊后回复，不做主动推送；技能/生成代码运行、真实模型调用与生产部署均未启用。LifeAgent 是暂定工程名，可配置显示名称，默认时区 Asia/Shanghai（可配置）。不包含模型训练、真实意识或实体机器人。
+LifeAgent 是单用户、中文优先的数字伙伴工程。产品主聊天入口是个人微信；LifeAgent 现已实现基于腾讯 iLink Bot 协议的原生 Python 适配器，不需要安装或运行 OpenClaw。本机已完成二维码绑定、真实私聊往返和重启后轮询恢复；**DeepSeek V4.1 Flash (`deepseek-flash`，low) provider 已完成代码接入和本地合成测试，但默认仍是 Mock，真实模型调用未验收；主动通知与生产验收也未完成，因此产品整体尚未完成**。Web 页面仅作为本机管理/开发调试入口，不能替代个人微信聊天。Linux 2GB/72 小时 soak 仍标记 `BLOCKED_EXTERNAL`。通道只在收到 owner 私聊后回复，不做主动推送；技能/生成代码运行、真实模型调用与生产部署均未启用。LifeAgent 是暂定工程名，可配置显示名称，默认时区 Asia/Shanghai（可配置）。不包含模型训练、真实意识或实体机器人。
 
 ## 给编码 Agent 的阅读顺序
 
@@ -27,7 +27,7 @@ LifeAgent 是单用户、中文优先的数字伙伴工程。产品主聊天入�
 
 ## 本地开发与运行
 
-当前本机原型提供单管理员认证、CSRF 防护、Web/Mock 调试聊天、日/月预算账本、中文生活状态与意图管理、资料与成长页面、运维总览和个人数据导出。个人微信适配器已实现二维码绑定流程、owner 私聊白名单、长轮询、持久事件去重和原消息上下文回复；真实微信收发尚未验收。默认 `LIFEAGENT_WECHAT_ENABLED=false`，不会启动微信轮询或产生外部副作用。公开 HTTPS 读取默认关闭；启用后只读取显式提交的匿名公共地址，且保存证据与内容哈希。本地搜索仅搜索已保存摘录，不接真实搜索 provider。课程需显式登记并引用已完成工具记录；技能仅允许受限 DSL，固定评估和人工审批不会开启生产执行。提醒仍由 Mock/本机环境验证，主动微信推送未实现。项目固定使用 CPython 3.12.16，`.venv` 与 uv 管理的 `.python` 运行时都位于项目目录；`.venv/`、`.python/` 不提交到 Git。首次设置需先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv：
+当前本机原型提供单管理员认证、CSRF 防护、Web/Mock 调试聊天、日/月预算账本、中文生活状态与意图管理、资料与成长页面、运维总览和个人数据导出。个人微信适配器已实现二维码绑定流程、owner 私聊白名单、长轮询、持久事件去重和原消息上下文回复；owner 私聊往返及重启恢复已在本机验收。默认 `LIFEAGENT_WECHAT_ENABLED=false`，不会启动微信轮询或产生外部副作用。公开 HTTPS 读取默认关闭；启用后只读取显式提交的匿名公共地址，且保存证据与内容哈希。本地搜索仅搜索已保存摘录，不接真实搜索 provider。课程需显式登记并引用已完成工具记录；技能仅允许受限 DSL，固定评估和人工审批不会开启生产执行。提醒仍由 Mock/本机环境验证，主动微信推送未实现。项目固定使用 CPython 3.12.16，`.venv` 与 uv 管理的 `.python` 运行时都位于项目目录；`.venv/`、`.python/` 不提交到 Git。首次设置需先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv：
 
 ```powershell
 $env:UV_PYTHON_INSTALL_DIR = Join-Path (Get-Location) '.python'
@@ -67,7 +67,15 @@ $env:LIFEAGENT_WECHAT_CREDENTIALS = '.\data\weixin-account.json'
 
 恢复目标必须是新路径。恢复会验证认证标签、SQLite 完整性并重放删除日志，清除旧会话、撤销待决审批、取消待发送队列、把发送中的结果标为未知，然后进入恢复隔离。检查隔离库和审计结果后，管理员在本机显式运行 `.\.venv\Scripts\python.exe -m app.cli restore-ack --db <恢复数据库>` 并输入确认短语；该命令要求交互终端，清除隔离后需重启应用，主动功能仍只按当前配置运行。备份口令需另行妥善保管；遗失无法恢复。本版本不自动安排定时任务或上传备份。
 
-当前只接受 Mock provider，真实模型调用、真实渠道发送与远程部署均未启用。预算以整数微元在 SQLite 中按用户时区原子预留和结算；Mock 调用记录零费用。聊天中明确使用“记住：我喜欢/目标/计划……”可提出候选，确认后才进入后续上下文；“记住：我的考试日期还没定”会保存为未知日期，不会猜测具体时间。“记忆”页支持搜索、更正与双步预览删除；“生活状态”页展示能力边界、持久意图、已核实活动和生活安排，并支持安排状态维护。来源删除会清理关联消息和生活事件更正链。运行 `\.venv\Scripts\python.exe -m pytest` 可复现本机测试；完整测试报告与阶段状态见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)。真实外部能力仍标记为 `BLOCKED_EXTERNAL`。
+默认仍使用 Mock。DeepSeek provider 虽已接入，但真实模型调用、真实渠道发送与远程部署均未验收。预算以整数微元在 SQLite 中按用户时区原子预留和结算；Mock 调用记录零费用。聊天中明确使用“记住：我喜欢/目标/计划……”可提出候选，确认后才进入后续上下文；“记住：我的考试日期还没定”会保存为未知日期，不会猜测具体时间。“记忆”页支持搜索、更正与双步预览删除；“生活状态”页展示能力边界、持久意图、已核实活动和生活安排，并支持安排状态维护。来源删除会清理关联消息和生活事件更正链。运行 `\.venv\Scripts\python.exe -m pytest` 可复现本机测试；完整测试报告与阶段状态见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)。真实外部能力仍标记为 `BLOCKED_EXTERNAL`。
+
+### 可选 DeepSeek 主模型
+
+默认 provider 必须保持 `mock`。若后续决定启用 DeepSeek，需要在本机运行环境显式设置 `LIFEAGENT_PROVIDER=deepseek`、`DEEPSEEK_MODEL_ID=deepseek-flash`、`LIFEAGENT_REASONING_EFFORT=low`、`DEEPSEEK_API_KEY`、两个价格上限和 `LIFEAGENT_MODEL_PRICES_VERIFIED=true`。缺少有效 API key 或任何价格门时，应用拒绝启动；API 地址固定为 `https://api.deepseek.com/chat/completions`，不支持自定义转发主机。
+
+`DEEPSEEK_INPUT_PRICE_MICRO_CNY_PER_MILLION_TOKENS` 与 `DEEPSEEK_OUTPUT_PRICE_MICRO_CNY_PER_MILLION_TOKENS` 的单位都是“微元人民币 / 百万 token”。应按官方当前峰值单价将美元换算为人民币并留缓冲，价格变化后重新核对。每次调用按输入上限 6000 token（含 reasoning 预算的输出上限 600 token）预留；API 返回 usage 后按配置的保守价格上限结算，这不是供应商账单逐笔对账。调用前还会用 UTF-8 字节数和每条消息的固定开销做保守输入门控，可能拒绝较长上下文。
+
+模型请求会将本轮正文和选中的记忆/生活状态发送到 DeepSeek API；缓存命中可能降低重复前缀费用，但不能阻止数据传输。Live DeepSeek 请求需要单独配置密钥、价格及预算并经用户授权；仓库测试只注入合成响应，不会调用供应商。
 
 ## M6 本地验收
 

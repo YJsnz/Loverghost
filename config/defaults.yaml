@@ -7,10 +7,13 @@ server: {host: 127.0.0.1, port: 8000, workers: 1}
 model:
   provider: mock
   model_id: null
+  reasoning_effort: low
   timeout_seconds: 45
   max_retries: 2
   max_input_tokens: 6000
   max_output_tokens: 600
+  input_price_micro_cny_per_million_tokens: 0
+  output_price_micro_cny_per_million_tokens: 0
   prices_verified: false
 budget:
   currency: CNY

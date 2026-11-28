@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -47,13 +47,30 @@ class ServerConfig(StrictConfig):
 
 
 class ModelConfig(StrictConfig):
-    provider: Literal["mock"]
+    provider: Literal["mock", "deepseek"]
     model_id: str | None
+    reasoning_effort: Literal["low", "high", "max"] = "low"
     timeout_seconds: int = Field(gt=0, le=300)
     max_retries: int = Field(ge=0, le=5)
-    max_input_tokens: int = Field(gt=0)
-    max_output_tokens: int = Field(gt=0)
+    max_input_tokens: int = Field(gt=0, le=1_000_000)
+    max_output_tokens: int = Field(gt=0, le=8_192)
+    input_price_micro_cny_per_million_tokens: int = Field(ge=0)
+    output_price_micro_cny_per_million_tokens: int = Field(ge=0)
     prices_verified: bool
+
+    @model_validator(mode="after")
+    def validate_provider_configuration(self) -> ModelConfig:
+        if self.provider == "deepseek":
+            if self.model_id not in {"deepseek-flash", "deepseek-v4-pro"}:
+                raise ValueError("DeepSeek model_id must name a currently supported model")
+            if not self.prices_verified:
+                raise ValueError("DeepSeek requires verified price ceilings")
+            if (
+                self.input_price_micro_cny_per_million_tokens <= 0
+                or self.output_price_micro_cny_per_million_tokens <= 0
+            ):
+                raise ValueError("DeepSeek requires positive input and output price ceilings")
+        return self
 
 
 class BudgetConfig(StrictConfig):
@@ -151,10 +168,42 @@ def load_settings(path: str | Path = DEFAULT_SETTINGS_PATH) -> Settings:
     model_values = values.get("model")
     if not isinstance(model_values, dict):
         raise ValueError("settings file must contain a model mapping")
+    model_overrides: dict[str, object] = {}
     provider = os.environ.get("LIFEAGENT_PROVIDER")
     if provider:
+        model_overrides["provider"] = provider.strip()
+    model_id = os.environ.get("DEEPSEEK_MODEL_ID")
+    if model_id and model_id.strip():
+        model_overrides["model_id"] = model_id.strip()
+    reasoning_effort = os.environ.get("LIFEAGENT_REASONING_EFFORT")
+    if reasoning_effort:
+        model_overrides["reasoning_effort"] = reasoning_effort.strip().lower()
+    for env_name, config_name in (
+        (
+            "DEEPSEEK_INPUT_PRICE_MICRO_CNY_PER_MILLION_TOKENS",
+            "input_price_micro_cny_per_million_tokens",
+        ),
+        (
+            "DEEPSEEK_OUTPUT_PRICE_MICRO_CNY_PER_MILLION_TOKENS",
+            "output_price_micro_cny_per_million_tokens",
+        ),
+    ):
+        raw_value = os.environ.get(env_name)
+        if raw_value is not None:
+            try:
+                model_overrides[config_name] = int(raw_value)
+            except ValueError as exc:
+                raise ValueError(f"{env_name} must be an integer") from exc
+    prices_verified = os.environ.get("LIFEAGENT_MODEL_PRICES_VERIFIED")
+    if prices_verified is not None:
+        enabled_values = {"1": True, "true": True, "0": False, "false": False}
+        normalized = prices_verified.strip().lower()
+        if normalized not in enabled_values:
+            raise ValueError("LIFEAGENT_MODEL_PRICES_VERIFIED must be true or false")
+        model_overrides["prices_verified"] = enabled_values[normalized]
+    if model_overrides:
         values = dict(values)
-        values["model"] = {**model_values, "provider": provider}
+        values["model"] = {**model_values, **model_overrides}
     wechat_enabled = os.environ.get("LIFEAGENT_WECHAT_ENABLED")
     if wechat_enabled is not None:
         enabled_values = {"1": True, "true": True, "0": False, "false": False}
