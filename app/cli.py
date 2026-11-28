@@ -100,7 +100,28 @@ def main(argv: list[str] | None = None) -> int:
         default=".local/weixin-login.svg",
         help="temporary local SVG path for scanning (default: .local/weixin-login.svg)",
     )
+    cognition_status = commands.add_parser('cognition-status', help='inspect local cognitive state without model calls')
+    cognition_status.add_argument('--db', default=os.environ.get('LIFEAGENT_DB','./data/lifeagent.db'))
     args = parser.parse_args(argv)
+
+    if args.command == 'cognition-status':
+        from app.cognition.thought_pool import list_thoughts
+        if not Path(args.db).is_file():
+            print('database_not_found', file=sys.stderr)
+            return 2
+        connection = open_database(args.db)
+        try:
+            thoughts = list_thoughts(connection, now=SystemClock().now())
+            drives = connection.execute('SELECT * FROM cognitive_drives WHERE id=1').fetchone()
+            report = {'thoughts': thoughts, 'drives': dict(drives) if drives else None,
+                      'external_action_enabled_by_this_command': False}
+        except (sqlite3.Error, ValueError):
+            print('cognition_status_unavailable_migrate_database_first', file=sys.stderr)
+            return 2
+        finally:
+            connection.close()
+        print(json.dumps(report, ensure_ascii=True, indent=2))
+        return 0
 
     if args.command == "import-memory-seed":
         database_path = Path(args.db).expanduser()
