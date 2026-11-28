@@ -13,8 +13,35 @@ def test_migration_is_repeatable_and_enables_wal(tmp_path) -> None:
         assert migrate(connection) is True
         assert migrate(connection) is False
         assert connection.execute(
-            "SELECT version FROM schema_migrations"
-        ).fetchone()["version"] == 1
+            "SELECT MAX(version) AS version FROM schema_migrations"
+        ).fetchone()["version"] == 2
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='auth_sessions'"
+        ).fetchone() is not None
+        admin_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(admin_accounts)")
+        }
+        assert admin_columns == {
+            "id",
+            "password_salt",
+            "password_hash",
+            "created_at",
+            "updated_at",
+        }
+
+        connection.execute(
+            "INSERT INTO admin_accounts VALUES (?, ?, ?, ?, ?)",
+            ("admin", b"s" * 16, b"h" * 32, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+        )
+        connection.execute(
+            "INSERT INTO auth_sessions VALUES (?, ?, ?, ?, NULL)",
+            (b"t" * 32, b"c" * 32, "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"),
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "INSERT INTO auth_sessions VALUES (?, ?, ?, ?, NULL)",
+                (b"x", b"c" * 32, "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"),
+            )
     finally:
         connection.close()
 
@@ -32,5 +59,36 @@ def test_migration_rolls_back_all_schema_changes_on_failure(tmp_path) -> None:
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='partial_change'"
         ).fetchone() is None
+    finally:
+        connection.close()
+
+
+def test_migration_upgrades_existing_schema_version(tmp_path) -> None:
+    connection = open_database(tmp_path / "lifeagent.db")
+    try:
+        assert migrate(connection, target_version=1) is True
+        assert connection.execute(
+            "SELECT MAX(version) FROM schema_migrations"
+        ).fetchone()[0] == 1
+
+        assert migrate(connection) is True
+        assert connection.execute(
+            "SELECT MAX(version) FROM schema_migrations"
+        ).fetchone()[0] == 2
+    finally:
+        connection.close()
+
+
+def test_migration_rejects_gapped_version_history(tmp_path) -> None:
+    connection = open_database(tmp_path / "lifeagent.db")
+    try:
+        connection.execute(
+            "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES (2, '2026-01-01T00:00:00Z')"
+        )
+        with pytest.raises(RuntimeError, match="version gap"):
+            migrate(connection)
     finally:
         connection.close()

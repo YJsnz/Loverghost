@@ -38,4 +38,4 @@ uv sync --locked --extra test --no-install-project
 \.venv\Scripts\python -m pytest
 ```
 
-目前仅接受 Mock provider；真实模型和渠道尚未实现。Python 3.12 下 11 项单元测试通过，临时数据库迁移及完整性检查通过；独立 Uvicorn 进程启动尚未验证。
+目前仅接受 Mock provider；真实模型和渠道尚未实现。M0 基线有 11 项单元测试通过；M1 认证存储基础已加入，当前 Python 3.12 测试集为 13 项且全部通过。临时数据库迁移及完整性检查已在 M0 验证；独立 Uvicorn 进程启动尚未验证。登录接口仍未实现。

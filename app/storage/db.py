@@ -5,8 +5,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+INITIAL_SCHEMA_VERSION = 1
 DEFAULT_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "spec" / "schema.sql"
+DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
+MIGRATIONS = {
+    2: DEFAULT_MIGRATIONS_DIR / "0002_auth_sessions.sql",
+}
 
 
 def open_database(path: str | Path) -> sqlite3.Connection:
@@ -26,30 +31,54 @@ def open_database(path: str | Path) -> sqlite3.Connection:
 def migrate(
     connection: sqlite3.Connection,
     schema_path: str | Path = DEFAULT_SCHEMA_PATH,
+    migrations: dict[int, str | Path] = MIGRATIONS,
+    target_version: int = SCHEMA_VERSION,
 ) -> bool:
-    """Apply the initial idempotent schema; return True only when it was applied."""
-    has_migrations = connection.execute(
+    """Apply each missing migration transactionally; return whether anything changed."""
+    if target_version < INITIAL_SCHEMA_VERSION or target_version > SCHEMA_VERSION:
+        raise ValueError("target_version is outside the supported schema range")
+
+    migration_table = connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
     ).fetchone()
-    if has_migrations:
-        applied = connection.execute(
-            "SELECT 1 FROM schema_migrations WHERE version = ?",
-            (SCHEMA_VERSION,),
-        ).fetchone()
-        if applied:
-            return False
-        raise RuntimeError("schema_migrations exists without the supported schema version")
+    if migration_table:
+        applied_versions = [
+            row[0]
+            for row in connection.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            )
+        ]
+        if not applied_versions:
+            raise RuntimeError("schema_migrations exists without an applied version")
+        current_version = applied_versions[-1]
+        if applied_versions != list(range(1, current_version + 1)):
+            raise RuntimeError("schema_migrations contains a version gap")
+    else:
+        current_version = 0
 
-    schema = Path(schema_path).read_text(encoding="utf-8")
-    try:
-        connection.executescript(f"BEGIN IMMEDIATE;\n{schema}")
-        applied_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-        connection.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-            (SCHEMA_VERSION, applied_at),
-        )
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    return True
+    if current_version > SCHEMA_VERSION:
+        raise RuntimeError("database schema is newer than this application")
+
+    applied_any = False
+    for version in range(current_version + 1, target_version + 1):
+        if version == INITIAL_SCHEMA_VERSION:
+            migration_path = Path(schema_path)
+        else:
+            try:
+                migration_path = Path(migrations[version])
+            except KeyError as exc:
+                raise RuntimeError(f"missing migration for schema version {version}") from exc
+        script = migration_path.read_text(encoding="utf-8")
+        try:
+            connection.executescript(f"BEGIN IMMEDIATE;\n{script}")
+            applied_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            connection.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                (version, applied_at),
+            )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        applied_any = True
+    return applied_any
