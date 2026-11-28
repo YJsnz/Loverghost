@@ -65,6 +65,8 @@ def get_overview(
     worker_status: dict[str, bool],
     autonomy_required: bool,
     management_status: dict[str, object],
+    effective_daily_budget_micro: int | None = None,
+    effective_monthly_budget_micro: int | None = None,
 ) -> dict[str, object]:
     local_now = now.astimezone(ZoneInfo(timezone_name))
     utc_now = now.astimezone(timezone.utc).isoformat(timespec="microseconds")
@@ -76,10 +78,21 @@ def get_overview(
             "WHERE period_type=? AND period_key=?",
             (period_type, period_key),
         ).fetchone()
+        configured_limit = (
+            effective_daily_budget_micro
+            if period_type == "day"
+            else effective_monthly_budget_micro
+        )
+        effective_limit = (
+            configured_limit
+            if configured_limit is not None
+            else row["limit_micro"] if row else 0
+        )
         budgets.append({
             "period_type": period_type,
             "period_key": period_key,
             "limit_micro": row["limit_micro"] if row else 0,
+            "effective_limit_micro": effective_limit,
             "used_micro": row["used_micro"] if row else 0,
             "reserved_micro": row["reserved_micro"] if row else 0,
             "uncertain_micro": row["uncertain_micro"] if row else 0,

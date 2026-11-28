@@ -43,6 +43,8 @@
 
 自主权限通过专用 `GET/PUT /v1/admin/autonomy-profile` 管理，不开放通用 settings 编辑。响应拆分用户偏好、当前有效策略和服务器上限；PUT 要求 session、CSRF、revision 与已读取的能力指纹，写入既有 `settings`/`audit_log` 表，不新增数据库迁移。类别、微信主动发送、每日条数和最短间隔都不能越过服务器配置；DeepSeek 路由、费用、频道、安静时段或权限上限变化时，先前策略会变为 `review_required` 并 fail-closed，过期页面也无法保存覆盖。权限收紧时保守撤销所有 pending outbox；进入 `sending` 后的外部结果保留未知，不声称已撤回。
 
+个人模型预算使用 `daily_model_budget_micro` 与 `monthly_model_budget_micro`（人民币微元）；`null` 表示沿用服务器上限。有效额度始终是用户上限与服务器上限的较小值。聊天与自主研究在模型调用预留时都读取当前 profile revision，并在预算账本事务内核对 revision；保存发生并发变化时重新读取策略，不能用旧页面的宽松额度建立新预留。降低预算不会撤销已开始的模型请求；未知费用继续按预算账本规则占额。预算账本数值使用已配置价格上限估算，不能替代 DeepSeek 真实账单。
+
 ## 9. 当前本地公开资料、学习与技能接口
 
 `GET /v1/growth/capabilities` 报告配置开关；`GET /v1/sources?query=` 仅在本地已保存摘录中检索。`POST /v1/sources/read` 使用 HTTPS、DNS 公网校验与 IP 固定连接、逐跳重定向复核、响应上限、每日配额、`Idempotency-Key` 和来源哈希；读请求默认关闭。`GET /v1/tool-runs` 不返回原始 URL 参数或正文；删除来源会清理摘录并脱敏工具证据。公网查询内容未经 AI 汇总，当前不接真实搜索 provider。

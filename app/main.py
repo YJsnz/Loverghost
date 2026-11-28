@@ -69,6 +69,7 @@ def create_app(
         budget_timezone=app_settings.identity.timezone,
         user_timezone=app_settings.identity.timezone,
         history_retention_days=app_settings.memory.raw_chat_retention_days,
+        settings=app_settings,
     )
     research_worker = ResearchWorker(database_path, app_clock, app_settings, worker.provider)
     autonomy_worker = AutonomyWorker(

@@ -32,6 +32,18 @@ class Provider:
             'open_questions':['合成后续问题'],'next_action':'share'}),provider='mock',model='mock-v1',status='ok')
 
 
+class CostedProvider(Provider):
+    def __init__(self):
+        self.calls=0
+
+    def estimate_cost_micro(self,_input_tokens,_output_tokens):
+        return 1
+
+    async def generate(self,request):
+        self.calls+=1
+        return await super().generate(request)
+
+
 def setup(tmp_path,monkeypatch):
     import app.growth.sources as sources
     monkeypatch.setattr(sources,'read_public_url',lambda *a,**kw:ReadResult('https://example.org','合成标题','合成内容','a'*64))
@@ -159,6 +171,31 @@ def test_revocation_during_public_read_prevents_model_call(tmp_path,monkeypatch)
     assert job['source_id'] is not None
     assert job['error_code']=='autonomy_permission_revoked'
     assert c.execute("SELECT count(*) FROM tool_runs WHERE status='succeeded'").fetchone()[0]==1
+    assert c.execute('SELECT count(*) FROM model_calls').fetchone()[0]==0
+    c.close()
+
+
+@pytest.mark.parametrize('period',['day','month'])
+def test_research_respects_personal_budget_before_model_call(tmp_path,monkeypatch,period):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    c=open_database(path)
+    current=get_autonomy_profile(c,settings=settings)
+    limited=AutonomyProfile(autonomy_enabled=True,allowed_categories=['cognitive_research'],
+        max_nonessential_messages_daily=1,
+        minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
+        daily_model_budget_micro=0 if period=='day' else settings.budget.daily_micro,
+        monthly_model_budget_micro=0 if period=='month' else settings.budget.monthly_micro)
+    saved=update_autonomy_profile(c,update=AutonomyProfileUpdate(revision=current.revision,
+        ceiling_fingerprint=current.ceiling_fingerprint,profile=limited),settings=settings,now=NOW)
+    c.close()
+
+    provider=CostedProvider()
+    worker=ResearchWorker(path,FakeClock(NOW),settings,provider)
+    assert asyncio.run(worker.run_once(expected_profile_revision=saved.revision))=='blocked'
+    assert provider.calls==0
+    c=open_database(path)
+    assert c.execute('SELECT status,error_code FROM cognitive_research WHERE id=?',(identity,)).fetchone()[0]=='blocked'
+    assert c.execute('SELECT count(*) FROM tool_runs WHERE status=\'succeeded\'').fetchone()[0]==1
     assert c.execute('SELECT count(*) FROM model_calls').fetchone()[0]==0
     c.close()
 

@@ -9,9 +9,9 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field
-from app.budget.service import Reservation, reserve_model_call, settle_model_call, mark_model_call_uncertain, cancel_model_call
+from app.budget.service import BudgetPolicyChanged, Reservation, reserve_model_call, settle_model_call, mark_model_call_uncertain, cancel_model_call
 from app.cognition.thought_pool import list_thoughts
-from app.autonomy.preferences import current_profile_revision
+from app.autonomy.preferences import current_profile_revision, get_autonomy_profile
 from app.growth.sources import read_and_record_source
 from app.growth.web_read import _safe_url, PublicReadError
 from app.memory.store import utc_text
@@ -92,10 +92,13 @@ class ResearchWorker:
         reservation=None
         call_started=False
         job=None
+        policy_revision=None
         try:
             connection.execute('BEGIN IMMEDIATE')
+            profile = get_autonomy_profile(connection, settings=settings)
+            policy_revision = profile.revision
             if (expected_profile_revision is not None
-                    and current_profile_revision(connection) != expected_profile_revision):
+                    and policy_revision != expected_profile_revision):
                 connection.rollback()
                 return 'policy_changed'
             valid={t['id'] for t in list_thoughts(connection,now=self.clock.now())}
@@ -124,8 +127,7 @@ class ResearchWorker:
             # Public reading may take long enough for the operator to revoke autonomy.
             # Recheck under the write lock before reserving budget or invoking a model.
             connection.execute('BEGIN IMMEDIATE')
-            if (expected_profile_revision is not None
-                    and current_profile_revision(connection) != expected_profile_revision):
+            if current_profile_revision(connection) != policy_revision:
                 connection.execute(
                     "UPDATE cognitive_research SET status='cancelled',source_id=?,"
                     "error_code='autonomy_permission_revoked',updated_at=? WHERE id=?",
@@ -141,14 +143,17 @@ class ResearchWorker:
             estimate=getattr(self.provider,'estimate_cost_micro',lambda i,o:0)(settings.model.max_input_tokens,settings.model.max_output_tokens)
             spent=connection.execute("SELECT coalesce(sum(reserved_micro),0) FROM model_calls WHERE purpose='cognition' "
                                      "AND started_at>=? AND started_at<? AND status NOT IN ('cancelled')",window).fetchone()[0]
-            if spent+estimate>int(settings.budget.daily_micro*settings.budget.background_fraction):
+            daily_budget=min(settings.budget.daily_micro,profile.effective.daily_model_budget_micro)
+            monthly_budget=min(settings.budget.monthly_micro,profile.effective.monthly_model_budget_micro)
+            if spent+estimate>int(daily_budget*settings.budget.background_fraction):
                 raise ValueError('background_budget_exceeded')
             call_id=str(uuid4())
             connection.execute("UPDATE cognitive_research SET model_call_id=? WHERE id=?",(call_id,job['id']))
             reservation=reserve_model_call(self.db_path,call_id=call_id,event_id=None,provider=provider_name,
                 model=model,purpose='cognition',now=self.clock.now(),estimate_micro=estimate,
-                daily_limit_micro=settings.budget.daily_micro,monthly_limit_micro=settings.budget.monthly_micro,
-                timezone_name=settings.identity.timezone,price_version=getattr(self.provider,'price_version','mock-v1'))
+                daily_limit_micro=daily_budget,monthly_limit_micro=monthly_budget,
+                timezone_name=settings.identity.timezone,price_version=getattr(self.provider,'price_version','mock-v1'),
+                expected_profile_revision=policy_revision)
             request=ModelRequest(request_id=UUID(job['id']),purpose='cognition',max_output_tokens=settings.model.max_output_tokens,
                 deadline=self.clock.now()+timedelta(seconds=settings.model.timeout_seconds),messages=[
                 ChatMessage(role='system',content='你是 LoverGhost 的资料研究器。只输出 JSON，字段 summary、evidence_ids、open_questions、next_action。'
@@ -187,6 +192,19 @@ class ResearchWorker:
                     utc_text(self.clock.now()),utc_text(self.clock.now())))
             connection.commit()
             return 'completed'
+        except BudgetPolicyChanged:
+            if connection.in_transaction:
+                connection.rollback()
+            if reservation:
+                cancel_model_call(self.db_path,reservation,finished_at=self.clock.now())
+                reservation=None
+            if job:
+                connection.execute(
+                    "UPDATE cognitive_research SET status='cancelled',model_call_id=NULL,"
+                    "error_code='autonomy_permission_revoked',updated_at=? WHERE id=?",
+                    (utc_text(self.clock.now()),job['id']),
+                )
+            return 'policy_changed'
         except asyncio.CancelledError:
             if reservation:
                 mark_model_call_uncertain(self.db_path,reservation,finished_at=self.clock.now())

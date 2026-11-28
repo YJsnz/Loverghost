@@ -13,6 +13,7 @@ class BudgetSnapshot(AdminSchema):
     period_type: Literal["day", "month"]
     period_key: str
     limit_micro: int
+    effective_limit_micro: int
     used_micro: int
     reserved_micro: int
     uncertain_micro: int

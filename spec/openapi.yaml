@@ -1272,10 +1272,11 @@ components:
         period_type: {type: string, enum: [day, month]}
         period_key: {type: string}
         limit_micro: {type: integer, minimum: 0}
+        effective_limit_micro: {type: integer, minimum: 0}
         used_micro: {type: integer, minimum: 0}
         reserved_micro: {type: integer, minimum: 0}
         uncertain_micro: {type: integer, minimum: 0}
-      required: [period_type, period_key, limit_micro, used_micro, reserved_micro, uncertain_micro]
+      required: [period_type, period_key, limit_micro, effective_limit_micro, used_micro, reserved_micro, uncertain_micro]
     ManagementSnapshot:
       type: object
       additionalProperties: false
@@ -1319,6 +1320,8 @@ components:
         max_nonessential_messages_daily: {type: integer, minimum: 0, maximum: 20}
         minimum_interval_minutes: {type: integer, minimum: 0, maximum: 10080}
         wechat_proactive_enabled: {type: boolean}
+        daily_model_budget_micro: {type: [integer, 'null'], minimum: 0}
+        monthly_model_budget_micro: {type: [integer, 'null'], minimum: 0}
       required: [max_nonessential_messages_daily, minimum_interval_minutes]
     AutonomyProfileLimits:
       type: object
@@ -1331,8 +1334,10 @@ components:
         quiet_end: {type: string}
         max_nonessential_messages_daily: {type: integer, minimum: 0, maximum: 20}
         minimum_interval_floor: {type: integer, minimum: 0, maximum: 10080}
+        daily_model_budget_micro: {type: integer, minimum: 0}
+        monthly_model_budget_micro: {type: integer, minimum: 0}
         wechat_proactive_available: {type: boolean}
-      required: [autonomy_ceiling_enabled, restore_quarantined, allowed_categories, quiet_start, quiet_end, max_nonessential_messages_daily, minimum_interval_floor, wechat_proactive_available]
+      required: [autonomy_ceiling_enabled, restore_quarantined, allowed_categories, quiet_start, quiet_end, max_nonessential_messages_daily, minimum_interval_floor, daily_model_budget_micro, monthly_model_budget_micro, wechat_proactive_available]
     AutonomyProfileSnapshot:
       type: object
       additionalProperties: false

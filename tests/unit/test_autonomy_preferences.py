@@ -131,6 +131,8 @@ def test_server_limits_reject_expansion_and_research_without_both_capabilities(t
             ({"max_nonessential_messages_daily": 3}, "daily_limit_exceeds_server_cap"),
             ({"minimum_interval_minutes": 30}, "message_interval_below_server_floor"),
             ({"allowed_categories": ["cognitive_research"]}, "category_not_server_allowed"),
+            ({"daily_model_budget_micro": settings.budget.daily_micro + 1}, "daily_budget_exceeds_server_cap"),
+            ({"monthly_model_budget_micro": settings.budget.monthly_micro + 1}, "monthly_budget_exceeds_server_cap"),
         ):
             response = client.put(
                 "/v1/admin/autonomy-profile",
@@ -143,6 +145,67 @@ def test_server_limits_reject_expansion_and_research_without_both_capabilities(t
             )
             assert response.status_code == 400
             assert response.json()["error"]["code"] == code
+
+
+def test_personal_model_budgets_are_persisted_and_clamped_to_server_limits(tmp_path) -> None:
+    database = tmp_path / "autonomy-budget-profile.db"
+    _database(database)
+    settings = _settings()
+    connection = open_database(database)
+    try:
+        original = get_autonomy_profile(connection, settings=settings)
+        profile = _profile().model_copy(update={
+            "daily_model_budget_micro": settings.budget.daily_micro // 2,
+            "monthly_model_budget_micro": settings.budget.monthly_micro // 2,
+        })
+        saved = update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=0, ceiling_fingerprint=original.ceiling_fingerprint, profile=profile
+            ),
+            settings=settings,
+            now=NOW,
+        )
+        assert saved.profile.daily_model_budget_micro == settings.budget.daily_micro // 2
+        assert saved.profile.monthly_model_budget_micro == settings.budget.monthly_micro // 2
+        assert saved.effective.daily_model_budget_micro == settings.budget.daily_micro // 2
+        assert saved.effective.monthly_model_budget_micro == settings.budget.monthly_micro // 2
+        restored = get_autonomy_profile(connection, settings=settings)
+        assert restored.revision == 1
+        assert restored.effective.daily_model_budget_micro == settings.budget.daily_micro // 2
+        assert restored.effective.monthly_model_budget_micro == settings.budget.monthly_micro // 2
+    finally:
+        connection.close()
+
+
+def test_legacy_profile_without_personal_budgets_inherits_server_limits(tmp_path) -> None:
+    database = tmp_path / "legacy-autonomy-profile.db"
+    _database(database)
+    settings = _settings()
+    connection = open_database(database)
+    try:
+        fingerprint = get_autonomy_profile(connection, settings=settings).ceiling_fingerprint
+        legacy_profile = {
+            "autonomy_enabled": False,
+            "allowed_categories": [],
+            "max_nonessential_messages_daily": 0,
+            "minimum_interval_minutes": settings.autonomy.min_message_interval_minutes,
+            "wechat_proactive_enabled": False,
+        }
+        connection.execute(
+            "INSERT INTO settings(key,value_json,revision,updated_at) VALUES (?,?,1,?)",
+            (
+                "autonomy.user_profile.v1",
+                json.dumps({"version": 1, "ceiling_fingerprint": fingerprint, "profile": legacy_profile}),
+                NOW.isoformat(),
+            ),
+        )
+        snapshot = get_autonomy_profile(connection, settings=settings)
+        assert snapshot.state == "configured"
+        assert snapshot.effective.daily_model_budget_micro == settings.budget.daily_micro
+        assert snapshot.effective.monthly_model_budget_micro == settings.budget.monthly_micro
+    finally:
+        connection.close()
 
 
 def test_changed_server_ceiling_fails_closed_until_admin_reviews_profile(tmp_path) -> None:

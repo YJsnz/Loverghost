@@ -6,10 +6,10 @@
 ## 当前权威结论（V4.0 目标基线，按用户最新愿景修订）
 
 - **产品目标：** 以个人微信为主要日常交流入口，在用户控制的服务器上运行；中文对话要自然连贯，记忆用户明确分享的生活与计划，基于真实活动形成话题，在授权范围内协助日程、目标、复盘与学习。手机 PWA 是状态和权限控制台，不替代微信聊天。完整愿景与分期验收见 `docs/11_V4_持续认知与自主发展目标.md`。
-- **本地验证：** 本轮全量回归 **176 passed in 44.13s**；权限配置/自主/动机/研究/OpenAPI 定向回归 **36 passed in 9.08s**。测试子进程清除了继承的 `LIFEAGENT_*` / `DEEPSEEK_*` 环境变量以验证 Mock 默认值，未改动用户环境。Python `compileall`、`app.js`/Service Worker `node --check`、OpenAPI YAML 与两份 spec JSON 解析、`git diff --check` 均通过；所有测试使用 Mock/临时数据库，未触发 DeepSeek、外网研究、微信外发、用户数据库迁移或部署。
+- **本地验证：** 本轮个人日/月预算功能全量回归 **184 passed in 52.91s**；权限/预算/聊天/研究/管理 API 定向回归 **49 passed in 12.86s**。测试子进程清除了继承的 `LIFEAGENT_*` / `DEEPSEEK_*` 环境变量以验证 Mock 默认值，未改动用户环境。Python `compileall`、`app.js`/Service Worker `node --check`、OpenAPI YAML 与两份 spec JSON 解析、`git diff --check` 均通过；所有测试使用 Mock/临时数据库，未触发 DeepSeek、外网研究、微信外发、用户数据库迁移或部署。
 - **P0 运行、微信与手机入口：** Python 3.12.16、锁依赖、SQLite/WAL、个人微信原生 iLink owner 私聊回复和重启恢复曾在本机验证；响应式 PWA 静态壳和真实管理指标已实现。Linux 服务器、HTTPS、当前账号再验收、真实手机安装及 2 GiB/72h 长测仍未完成。
 - **P1 人格、记忆与生活模型：** 有稳定风格提示、近期会话窗口、来源化长期记忆、更正/删除、自我状态、日程/生活事件和意图。俏皮温暖且严肃场景可靠仍需真人评测；生活事件覆盖和自然语义理解未达到产品验收。
-- **P2 持续自主认知：** 有持久思绪/动机、有限词项关联、意图调度、研究流程、显式反馈策略和认知页面。新增首版手机自主偏好：总开关、服务器 allowlist 类别、主动频率、个人微信授权；有 session/CSRF/revision、能力指纹、审计、硬上限和撤销 pending 队列。本地已测，但持续自发思考、复杂行为竞争与长期自然度仍未完成。
+- **P2 持续自主认知：** 有持久思绪/动机、有限词项关联、意图调度、研究流程、显式反馈策略和认知页面。手机自主偏好已覆盖总开关、服务器 allowlist 类别、主动频率、个人日/月模型预算和微信授权；有 session/CSRF/revision、能力指纹、审计、硬上限和待发撤销。模型预算预留同时约束聊天和后台研究；本地验证，不代表真实账单对账。持续自发思考、复杂行为竞争与长期自然度仍未完成。
 - **P3 数字生活与主动交流：** 有人工确认 URL 的只读研究、摘要证据、候选分享和微信 outbox dispatcher；真实自主学习质量、自然主动话题和主动微信送达未验收。发送默认关闭。
 - **P4 生活管理与发展：** 有日程/意图维护和课程、受限 DSL 技能原型；日/周生活回顾、依据可查的生活建议、经独立测试证明的技能成长尚未实现。
 - **模型与基础设施：** Mock 默认、DeepSeek 可选并有预算/密钥门；真实 API 与账单未验收。SQLite 加密备份、恢复隔离和删除重放有本地测试；生产密钥、Linux 部署及长期运行仍是外部验收项。
@@ -57,7 +57,7 @@
 1. 安全边界能落到系统结构：默认拒绝、预算预留、动作审批、Outbox、租约、幂等、审计、删除依赖和 Mock 优先都有明确要求。
 2. 记忆、自主行为、安全与运维的阶段划分具备可复用基础；原先把 Web/Mock 当成产品聊天闭环的 M1 范围需要按个人微信主通道重开。
 3. 不把模型输出当执行证据；拒绝伪造已读、已发、已完成状态，并把外部调用未知结果作为单独状态处理。
-4. 数据契约已有 SQL、事件 JSON Schema、OpenAPI 路径基线及 T01–T20 验收场景，可作为后续追踪起点。
+4. 数据契约已有 SQL、事件 JSON Schema、OpenAPI 路径基线及 T01–T21 验收场景，可作为后续追踪起点。
 
 ### 最初评审缺口及当前状态
 
@@ -95,7 +95,8 @@
 | R21 | T16、`tests/unit/test_backup.py`、`tests/unit/test_cli_backup.py` | AES-GCM 备份、隔离恢复、较新删除日志重放、session 清除、pending 取消、sending unknown、错误口令/篡改拒绝均通过；异机/生产恢复为外部环境待验 |
 | R24 | `tests/unit/test_admin_api.py`、`tests/unit/test_web.py`、`tests/unit/test_openapi.py` | 手机默认管理页、PWA manifest/静态壳、真实服务指标和敏感字段保护有本地验证；真实手机安装、HTTPS 与服务器连接未验收 |
 | R25 | T04/T20、`tests/unit/test_world.py`、`tests/unit/test_autonomy.py` | 生活事件、日程状态、目标/意图维护已有来源与时区测试；日/周生活回顾和分析建议尚未实现 |
-| R26 | `tests/unit/test_autonomy_preferences.py`、`tests/unit/test_research.py`、`tests/unit/test_openapi.py` | 手机 profile 的开关/类别/日频率/间隔/微信授权、服务器硬上限、能力变化失效、旧页面拒绝保存、调度/研究 revision 复核、CSRF/审计和 pending 撤销已本地覆盖；个人静默时间与模型费用上限尚未开放，主动微信实发未验收 |
+| R26 | `tests/unit/test_autonomy_preferences.py`、`tests/unit/test_research.py`、`tests/unit/test_openapi.py` | 手机 profile 的开关/类别/日频率/间隔/微信授权、服务器硬上限、能力变化失效、旧页面拒绝保存、调度/研究 revision 复核、CSRF/审计和 pending 撤销已本地覆盖；个人静默时间仍未开放，主动微信实发未验收 |
+| R28 / T21 | `tests/unit/test_autonomy_preferences.py`、`tests/unit/test_budget.py`、`tests/unit/test_chat_worker.py`、`tests/unit/test_research.py`、`tests/unit/test_admin_api.py` | 个人日/月费用上限不能超过服务器 cap；聊天与后台研究根据 profile revision 预留模型预算，旧 revision 不得建立新预留；管理总览显示有效上限。Mock/合成 provider 测试覆盖，不代表真实价格或账单对账 |
 | R27 | 无 | 用户选择时间与来源的生活解析/建议界面和评估尚未实现；不能把通用研究摘要当生活回顾 |
 | R22、R23 | 无 | P2，当前不纳入交付；另立范围与验收 |
 
@@ -292,7 +293,7 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - **PWA 状态壳已交付：** manifest、安装图标、根作用域 Service Worker 和响应式管理 UI 已实现；离线只缓存公开静态壳，所有 API/认证和个人数据直连服务器，不缓存也不伪造。此前验收命令和未验证项见下方“PWA 静态壳交付”。
 - **真实管理指标已交付：** 手机首页读后端当前运行时长、有效记忆/意图数量、预算、模型配置、微信连接、自主/学习状态；敏感字段不返回、不探测模型。此前 API 和 Web 验收见下方“手机管理首页真实状态卡片交付”。
 - **R26 首版用户策略已实现：** `AutonomyProfile` 复用既有 `settings` 与 `audit_log` 表，不新增 migration 或通用配置 API。管理端可改自主总开关、服务器允许类别子集、每日非必要消息数、更长的最小间隔和个人微信主动发送授权。session/CSRF/revision、能力指纹、fail-closed、服务器上限校验、审计及收紧时 pending outbox 撤销均已加入。
-- **当前明确范围：** 静默时段和个人 API 费用上限暂不由用户 profile 修改；必须后续有统一费用预算和夜间策略接口再开放。真实手机安装、HTTPS/Linux 部署、真实 DeepSeek 和真实微信主动发送没有由本地测试代替。
+- **当前明确范围：** 个人 API 日/月额度可在服务器 cap 内设置，并由聊天/研究预算预留执行；本地预算账本按 configured price ceiling 估算，不替代服务商账单。静默时段暂不由用户 profile 修改。真实手机安装、HTTPS/Linux 部署、真实 DeepSeek 和真实微信主动发送没有由本地测试代替。
 - **本轮安全边界：** 未读取或迁移实际用户数据库、未连接微信/外网、未触发 DeepSeek 或付费、未部署远端；配置修改只在测试临时库中验证。权限变更后 worker 在下一调度周期读取新版本；已进入 `sending` 的外部操作不能保证撤回。
 - **竞态验证：** 调度器在写意图/outbox 的事务中校验 profile revision；研究 worker 在 claim 事务中也校验预期 revision。权限已变更的旧 tick 不能继续 claim 新研究任务，相关请求仍在队列且没有创建 tool run 或模型调用账本。
 

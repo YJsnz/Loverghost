@@ -7,6 +7,7 @@ import pytest
 
 from app.budget.service import (
     BudgetExceeded,
+    BudgetPolicyChanged,
     cancel_model_call,
     mark_model_call_uncertain,
     reserve_model_call,
@@ -83,6 +84,43 @@ def test_budget_reservation_and_settlement_update_both_periods(tmp_path) -> None
             "SELECT status,reserved_micro,actual_micro FROM model_calls WHERE id='call-1'"
         ).fetchone()
         assert tuple(call) == ("settled", 60, 40)
+    finally:
+        connection.close()
+
+
+def test_reservation_rejects_a_stale_user_budget_revision_before_writing(tmp_path) -> None:
+    database = tmp_path / "stale-budget-profile.db"
+    _initialize(database)
+    connection = open_database(database)
+    try:
+        connection.execute(
+            "INSERT INTO settings(key,value_json,revision,updated_at) VALUES ('autonomy.user_profile.v1','{}',2,?)",
+            (NOW.isoformat(),),
+        )
+    finally:
+        connection.close()
+
+    with pytest.raises(BudgetPolicyChanged):
+        reserve_model_call(
+            database,
+            call_id="stale-profile-call",
+            event_id=None,
+            provider="mock",
+            model="mock-v1",
+            purpose="chat",
+            now=NOW,
+            estimate_micro=1,
+            daily_limit_micro=100,
+            monthly_limit_micro=100,
+            timezone_name="UTC",
+            price_version="test",
+            expected_profile_revision=1,
+        )
+
+    connection = open_database(database)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM budget_periods").fetchone()[0] == 0
     finally:
         connection.close()
 

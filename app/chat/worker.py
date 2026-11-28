@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.budget.service import (
     BudgetExceeded,
+    BudgetPolicyChanged,
     Reservation,
     cancel_model_call,
     mark_model_call_uncertain,
@@ -21,6 +22,7 @@ from app.budget.service import (
     settle_model_call,
 )
 from app.cognition.thought_pool import list_thoughts
+from app.autonomy.preferences import get_autonomy_profile
 from app.clock import Clock
 from app.memory.extraction import propose_from_chat
 from app.memory.store import retrieve_active_context
@@ -28,6 +30,7 @@ from app.providers.base import ChatMessage, ModelProvider, ModelRequest, ModelRe
 from app.providers.deepseek import DeepSeekCallError
 from app.providers.mock import MockProvider
 from app.state.self_model import get_self_state, self_system_instruction
+from app.settings import Settings, load_settings
 from app.storage.db import open_database
 from app.world import record_explicit_chat_event, retrieve_world_context
 
@@ -83,6 +86,7 @@ class ChatWorker:
         budget_timezone: str = "Asia/Shanghai",
         user_timezone: str = "Asia/Shanghai",
         history_retention_days: int = 90,
+        settings: Settings | None = None,
     ) -> None:
         if timeout_seconds <= 0 or max_retries < 0 or lease_seconds <= timeout_seconds:
             raise ValueError("worker timeout and lease settings are invalid")
@@ -105,6 +109,19 @@ class ChatWorker:
         self.budget_timezone = budget_timezone
         self.user_timezone = user_timezone
         self.history_retention_days = history_retention_days
+        self.settings = settings or load_settings()
+
+    def _model_budget_limits(self) -> tuple[int, int, int]:
+        connection = open_database(self.db_path)
+        try:
+            profile = get_autonomy_profile(connection, settings=self.settings)
+        finally:
+            connection.close()
+        return (
+            min(self.daily_budget_micro, profile.effective.daily_model_budget_micro),
+            min(self.monthly_budget_micro, profile.effective.monthly_model_budget_micro),
+            profile.revision,
+        )
 
     def _claim(self) -> ClaimedEvent | None:
         now = self.clock.now()
@@ -346,20 +363,30 @@ class ChatWorker:
                 if callable(estimate_cost)
                 else 0
             )
-            reservation = reserve_model_call(
-                self.db_path,
-                call_id=model_call_id,
-                event_id=job.event_id,
-                provider=self.provider_name,
-                model=self.provider_model,
-                purpose="chat",
-                now=started_at,
-                estimate_micro=estimate_micro,
-                daily_limit_micro=self.daily_budget_micro,
-                monthly_limit_micro=self.monthly_budget_micro,
-                timezone_name=self.budget_timezone,
-                price_version=self.provider_price_version,
-            )
+            for _attempt in range(3):
+                daily_limit, monthly_limit, profile_revision = self._model_budget_limits()
+                try:
+                    reservation = reserve_model_call(
+                        self.db_path,
+                        call_id=model_call_id,
+                        event_id=job.event_id,
+                        provider=self.provider_name,
+                        model=self.provider_model,
+                        purpose="chat",
+                        now=started_at,
+                        estimate_micro=estimate_micro,
+                        daily_limit_micro=daily_limit,
+                        monthly_limit_micro=monthly_limit,
+                        timezone_name=self.budget_timezone,
+                        price_version=self.provider_price_version,
+                        expected_profile_revision=profile_revision,
+                    )
+                    break
+                except BudgetPolicyChanged:
+                    continue
+            else:
+                self._fail(job, "budget_policy_changed")
+                return True
             raw_result = await asyncio.wait_for(
                 self.provider.generate(request),
                 timeout=self.timeout_seconds,

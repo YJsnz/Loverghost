@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.autonomy.preferences import current_profile_revision
 from app.storage.db import open_database
 
 
@@ -18,6 +19,10 @@ class BudgetExceeded(RuntimeError):
 
 class InvalidReservation(RuntimeError):
     pass
+
+
+class BudgetPolicyChanged(RuntimeError):
+    """The user budget changed after a caller computed its effective limits."""
 
 
 @dataclass(frozen=True)
@@ -58,6 +63,7 @@ def reserve_model_call(
     monthly_limit_micro: int,
     timezone_name: str,
     price_version: str,
+    expected_profile_revision: int | None = None,
 ) -> Reservation:
     if estimate_micro < 0 or daily_limit_micro < 0 or monthly_limit_micro < 0:
         raise ValueError("budget values must be non-negative")
@@ -66,6 +72,11 @@ def reserve_model_call(
     connection = open_database(db_path)
     try:
         connection.execute("BEGIN IMMEDIATE")
+        if (
+            expected_profile_revision is not None
+            and current_profile_revision(connection) != expected_profile_revision
+        ):
+            raise BudgetPolicyChanged("autonomy budget profile changed")
         for period_type, period_key, limit_micro in (
             ("day", day_key, daily_limit_micro),
             ("month", month_key, monthly_limit_micro),

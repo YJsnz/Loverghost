@@ -117,6 +117,11 @@ def register_admin_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> No
                 "wechat_connected": bool(getattr(channel_adapter, "connected", False)),
                 "wechat_proactive_enabled": settings.channels.wechat_proactive_enabled,
             }
+            autonomy_profile = get_autonomy_profile(
+                connection,
+                settings=settings,
+                restore_quarantined=bool(request.app.state.restore_quarantined),
+            )
             result = get_overview(
                 connection,
                 now=clock.now(),
@@ -124,6 +129,8 @@ def register_admin_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> No
                 worker_status=worker_status,
                 autonomy_required=autonomy_required,
                 management_status=management_status,
+                effective_daily_budget_micro=autonomy_profile.effective.daily_model_budget_micro,
+                effective_monthly_budget_micro=autonomy_profile.effective.monthly_model_budget_micro,
             )
         finally:
             connection.close()

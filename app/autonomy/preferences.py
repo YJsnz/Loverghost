@@ -29,6 +29,8 @@ class AutonomyProfile(_StrictModel):
     max_nonessential_messages_daily: int = Field(ge=0, le=MAX_USER_DAILY_MESSAGES)
     minimum_interval_minutes: int = Field(ge=0, le=MAX_USER_INTERVAL_MINUTES)
     wechat_proactive_enabled: bool = False
+    daily_model_budget_micro: int | None = Field(default=None, ge=0)
+    monthly_model_budget_micro: int | None = Field(default=None, ge=0)
 
     @field_validator("allowed_categories")
     @classmethod
@@ -62,6 +64,8 @@ class AutonomyProfileLimits(_StrictModel):
     quiet_end: str
     max_nonessential_messages_daily: int = Field(ge=0, le=MAX_USER_DAILY_MESSAGES)
     minimum_interval_floor: int = Field(ge=0, le=MAX_USER_INTERVAL_MINUTES)
+    daily_model_budget_micro: int = Field(ge=0)
+    monthly_model_budget_micro: int = Field(ge=0)
     wechat_proactive_available: bool
 
 
@@ -154,6 +158,8 @@ def _limits(settings: Settings, *, restore_quarantined: bool) -> AutonomyProfile
         quiet_end=settings.autonomy.quiet_end,
         max_nonessential_messages_daily=settings.autonomy.max_nonessential_messages_daily,
         minimum_interval_floor=settings.autonomy.min_message_interval_minutes,
+        daily_model_budget_micro=settings.budget.daily_micro,
+        monthly_model_budget_micro=settings.budget.monthly_micro,
         wechat_proactive_available=(
             settings.channels.wechat_enabled
             and settings.channels.wechat_proactive_enabled
@@ -169,6 +175,8 @@ def _default_profile(settings: Settings) -> AutonomyProfile:
         max_nonessential_messages_daily=0,
         minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
         wechat_proactive_enabled=False,
+        daily_model_budget_micro=settings.budget.daily_micro,
+        monthly_model_budget_micro=settings.budget.monthly_micro,
     )
 
 
@@ -179,6 +187,14 @@ def _profile_within_limits(profile: AutonomyProfile, limits: AutonomyProfileLimi
         and profile.minimum_interval_minutes >= limits.minimum_interval_floor
         and profile.minimum_interval_minutes <= MAX_USER_INTERVAL_MINUTES
         and profile.max_nonessential_messages_daily <= MAX_USER_DAILY_MESSAGES
+        and (
+            profile.daily_model_budget_micro is None
+            or profile.daily_model_budget_micro <= limits.daily_model_budget_micro
+        )
+        and (
+            profile.monthly_model_budget_micro is None
+            or profile.monthly_model_budget_micro <= limits.monthly_model_budget_micro
+        )
         and (not profile.wechat_proactive_enabled or limits.wechat_proactive_available)
     )
 
@@ -202,6 +218,18 @@ def _effective_profile(
         ),
         minimum_interval_minutes=max(
             profile.minimum_interval_minutes, limits.minimum_interval_floor
+        ),
+        daily_model_budget_micro=min(
+            limits.daily_model_budget_micro
+            if profile.daily_model_budget_micro is None
+            else profile.daily_model_budget_micro,
+            limits.daily_model_budget_micro,
+        ),
+        monthly_model_budget_micro=min(
+            limits.monthly_model_budget_micro
+            if profile.monthly_model_budget_micro is None
+            else profile.monthly_model_budget_micro,
+            limits.monthly_model_budget_micro,
         ),
         wechat_proactive_enabled=(
             enabled
@@ -280,6 +308,20 @@ def _validate_update(
         raise AutonomyProfileViolation(
             "message_interval_below_server_floor", "主动消息间隔不能短于服务器下限。", status_code=400
         )
+    if (
+        profile.daily_model_budget_micro is not None
+        and profile.daily_model_budget_micro > limits.daily_model_budget_micro
+    ):
+        raise AutonomyProfileViolation(
+            "daily_budget_exceeds_server_cap", "每日模型费用上限不能超过服务器上限。", status_code=400
+        )
+    if (
+        profile.monthly_model_budget_micro is not None
+        and profile.monthly_model_budget_micro > limits.monthly_model_budget_micro
+    ):
+        raise AutonomyProfileViolation(
+            "monthly_budget_exceeds_server_cap", "每月模型费用上限不能超过服务器上限。", status_code=400
+        )
     if profile.autonomy_enabled and not limits.autonomy_ceiling_enabled:
         raise AutonomyProfileViolation(
             "autonomy_disabled_by_server", "服务器尚未开放自主行为总开关。"
@@ -309,6 +351,16 @@ def _cancel_withdrawn_outbox(
         or not set(previous.allowed_categories).issubset(updated.allowed_categories)
         or updated.max_nonessential_messages_daily < previous.max_nonessential_messages_daily
         or updated.minimum_interval_minutes > previous.minimum_interval_minutes
+        or (
+            updated.daily_model_budget_micro is not None
+            and previous.daily_model_budget_micro is not None
+            and updated.daily_model_budget_micro < previous.daily_model_budget_micro
+        )
+        or (
+            updated.monthly_model_budget_micro is not None
+            and previous.monthly_model_budget_micro is not None
+            and updated.monthly_model_budget_micro < previous.monthly_model_budget_micro
+        )
         or (previous.wechat_proactive_enabled and not updated.wechat_proactive_enabled)
     )
     rows = connection.execute(

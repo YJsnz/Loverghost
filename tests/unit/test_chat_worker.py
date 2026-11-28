@@ -7,9 +7,16 @@ from datetime import datetime, timezone
 from app.chat.store import enqueue_message, get_event_status
 from app.chat.worker import ChatWorker
 from app.budget.service import reserve_model_call, settle_model_call
+from app.autonomy.preferences import (
+    AutonomyProfile,
+    AutonomyProfileUpdate,
+    get_autonomy_profile,
+    update_autonomy_profile,
+)
 from app.clock import FakeClock
 from app.providers.base import ModelResult
 from app.providers.deepseek import CHAT_COMPLETIONS_URL, DeepSeekProvider
+from app.settings import load_settings
 from app.state.self_model import get_self_state
 from app.storage.db import migrate, open_database
 
@@ -44,6 +51,15 @@ class CapturingProvider:
             status="ok",
             usage={},
         )
+
+
+class CostedCapturingProvider(CapturingProvider):
+    provider = "mock"
+    model_id = "mock-v1"
+    price_version = "mock-v1"
+
+    def estimate_cost_micro(self, _input_tokens, _output_tokens):
+        return 1
 
 
 def _enqueue(
@@ -114,6 +130,123 @@ def test_mock_worker_completes_event_and_persists_zero_cost_call(tmp_path) -> No
         assert connection.execute(
             "SELECT COUNT(*) FROM budget_periods WHERE used_micro=0 AND reserved_micro=0"
         ).fetchone()[0] == 2
+    finally:
+        connection.close()
+
+
+def test_chat_worker_obeys_personal_daily_and_monthly_budget_caps(tmp_path) -> None:
+    for period in ("day", "month"):
+        database = tmp_path / f"personal-{period}-budget.db"
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        event = _enqueue(database, now, key=f"personal-{period}-budget")
+        settings = load_settings()
+        connection = open_database(database)
+        try:
+            current = get_autonomy_profile(connection, settings=settings)
+            profile = AutonomyProfile(
+                autonomy_enabled=False,
+                allowed_categories=[],
+                max_nonessential_messages_daily=0,
+                minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
+                daily_model_budget_micro=0 if period == "day" else settings.budget.daily_micro,
+                monthly_model_budget_micro=0 if period == "month" else settings.budget.monthly_micro,
+            )
+            update_autonomy_profile(
+                connection,
+                update=AutonomyProfileUpdate(
+                    revision=current.revision,
+                    ceiling_fingerprint=current.ceiling_fingerprint,
+                    profile=profile,
+                ),
+                settings=settings,
+                now=now,
+            )
+        finally:
+            connection.close()
+
+        provider = CostedCapturingProvider()
+        worker = ChatWorker(
+            database,
+            FakeClock(now),
+            provider=provider,
+            daily_budget_micro=settings.budget.daily_micro,
+            monthly_budget_micro=settings.budget.monthly_micro,
+            settings=settings,
+        )
+        assert asyncio.run(worker.run_once()) is True
+        assert provider.request is None
+        connection = open_database(database)
+        try:
+            assert get_event_status(connection, event.event_id)["error_code"] == "budget_exhausted"
+            assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
+        finally:
+            connection.close()
+
+
+def test_chat_worker_refreshes_profile_when_budget_changes_before_reservation(tmp_path, monkeypatch) -> None:
+    import app.chat.worker as worker_module
+
+    database = tmp_path / "budget-revision-race.db"
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    event = _enqueue(database, now, key="budget-revision-race")
+    settings = load_settings()
+    connection = open_database(database)
+    try:
+        current = get_autonomy_profile(connection, settings=settings)
+        update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=current.revision,
+                ceiling_fingerprint=current.ceiling_fingerprint,
+                profile=AutonomyProfile(
+                    autonomy_enabled=False,
+                    allowed_categories=[],
+                    max_nonessential_messages_daily=0,
+                    minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
+                    daily_model_budget_micro=settings.budget.daily_micro // 2,
+                    monthly_model_budget_micro=settings.budget.monthly_micro,
+                ),
+            ),
+            settings=settings,
+            now=now,
+        )
+    finally:
+        connection.close()
+
+    real_reserve = worker_module.reserve_model_call
+    changed = False
+
+    def revoke_before_reservation(*args, **kwargs):
+        nonlocal changed
+        if not changed:
+            connection = open_database(database)
+            try:
+                current = get_autonomy_profile(connection, settings=settings)
+                update_autonomy_profile(
+                    connection,
+                    update=AutonomyProfileUpdate(
+                        revision=current.revision,
+                        ceiling_fingerprint=current.ceiling_fingerprint,
+                        profile=current.profile.model_copy(update={"daily_model_budget_micro": 0}),
+                    ),
+                    settings=settings,
+                    now=now,
+                )
+            finally:
+                connection.close()
+            changed = True
+        return real_reserve(*args, **kwargs)
+
+    monkeypatch.setattr(worker_module, "reserve_model_call", revoke_before_reservation)
+    provider = CostedCapturingProvider()
+    worker = ChatWorker(database, FakeClock(now), provider=provider, settings=settings)
+    assert asyncio.run(worker.run_once()) is True
+    assert changed is True
+    assert provider.request is None
+    connection = open_database(database)
+    try:
+        assert get_event_status(connection, event.event_id)["error_code"] == "budget_exhausted"
+        assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
     finally:
         connection.close()
 

@@ -101,6 +101,10 @@ const autonomyDailyLimitInput = document.querySelector("#autonomy-daily-limit");
 const autonomyDailyCapNote = document.querySelector("#autonomy-daily-cap-note");
 const autonomyMinIntervalInput = document.querySelector("#autonomy-min-interval");
 const autonomyIntervalFloorNote = document.querySelector("#autonomy-interval-floor-note");
+const autonomyDailyBudgetInput = document.querySelector("#autonomy-daily-budget");
+const autonomyDailyBudgetNote = document.querySelector("#autonomy-daily-budget-note");
+const autonomyMonthlyBudgetInput = document.querySelector("#autonomy-monthly-budget");
+const autonomyMonthlyBudgetNote = document.querySelector("#autonomy-monthly-budget-note");
 const autonomyWechatInput = document.querySelector("#autonomy-wechat-proactive");
 const autonomyPolicyEffective = document.querySelector("#autonomy-policy-effective");
 const saveAutonomyProfileButton = document.querySelector("#save-autonomy-profile");
@@ -1124,7 +1128,7 @@ function renderAdminBudget(budget) {
   const detail = document.createElement("p");
   detail.className = "growth-meta";
   const cny = (value) => `¥${(value / 1_000_000).toFixed(4)}`;
-  detail.textContent = `上限 ${cny(budget.limit_micro)} · 已用 ${cny(budget.used_micro)} · 预留 ${cny(budget.reserved_micro)} · 未知 ${cny(budget.uncertain_micro)}`;
+  detail.textContent = `有效上限 ${cny(budget.effective_limit_micro)} · 已用 ${cny(budget.used_micro)} · 预留 ${cny(budget.reserved_micro)} · 未知 ${cny(budget.uncertain_micro)}`;
   item.append(title, detail);
   adminBudgets.append(item);
 }
@@ -1216,6 +1220,25 @@ function setAutonomyProfileStatus(message, kind = "normal") {
   autonomyProfileStatus.classList.toggle("is-error", kind === "error");
 }
 
+function budgetMicroToYuan(value) {
+  return (value / 1_000_000).toFixed(2);
+}
+
+function budgetMicroToYuanInput(value) {
+  return (value / 1_000_000)
+    .toFixed(6)
+    .replace(/(\.\d*?)0+$/, "$1")
+    .replace(/\.$/, "");
+}
+
+function budgetYuanToMicro(input) {
+  const yuan = Number(input.value);
+  if (!Number.isFinite(yuan) || yuan < 0) {
+    throw new Error("费用上限必须是非负金额。");
+  }
+  return Math.round(yuan * 1_000_000);
+}
+
 function renderAutonomyProfile(snapshot) {
   const { profile, effective, limits } = snapshot;
   autonomyProfileRevision = snapshot.revision;
@@ -1252,6 +1275,14 @@ function renderAutonomyProfile(snapshot) {
   ));
   autonomyMinIntervalInput.disabled = !limits.autonomy_ceiling_enabled;
   autonomyIntervalFloorNote.textContent = `服务器最低间隔：${limits.minimum_interval_floor} 分钟；静默时段：${limits.quiet_start}–${limits.quiet_end}`;
+  const dailyBudget = profile.daily_model_budget_micro ?? limits.daily_model_budget_micro;
+  const monthlyBudget = profile.monthly_model_budget_micro ?? limits.monthly_model_budget_micro;
+  autonomyDailyBudgetInput.max = budgetMicroToYuanInput(limits.daily_model_budget_micro);
+  autonomyDailyBudgetInput.value = budgetMicroToYuanInput(dailyBudget);
+  autonomyDailyBudgetNote.textContent = `服务器每日上限：¥${budgetMicroToYuan(limits.daily_model_budget_micro)}；按本地预算账本计量`;
+  autonomyMonthlyBudgetInput.max = budgetMicroToYuanInput(limits.monthly_model_budget_micro);
+  autonomyMonthlyBudgetInput.value = budgetMicroToYuanInput(monthlyBudget);
+  autonomyMonthlyBudgetNote.textContent = `服务器每月上限：¥${budgetMicroToYuan(limits.monthly_model_budget_micro)}；真实账单以服务商为准`;
   autonomyWechatInput.checked = profile.wechat_proactive_enabled;
   autonomyWechatInput.disabled = !limits.wechat_proactive_available;
   autonomyPolicyEffective.textContent = snapshot.state === "review_required"
@@ -1301,6 +1332,8 @@ async function saveAutonomyProfile(event) {
           allowed_categories: allowedCategories,
           max_nonessential_messages_daily: Number(autonomyDailyLimitInput.value),
           minimum_interval_minutes: Number(autonomyMinIntervalInput.value),
+          daily_model_budget_micro: budgetYuanToMicro(autonomyDailyBudgetInput),
+          monthly_model_budget_micro: budgetYuanToMicro(autonomyMonthlyBudgetInput),
           wechat_proactive_enabled: wechatProactive,
         },
       }),
@@ -1309,7 +1342,7 @@ async function saveAutonomyProfile(event) {
     const cancelled = snapshot.cancelled_pending_count;
     await loadAdmin();
     setAutonomyProfileStatus(
-      `权限已保存，下一轮调度生效${cancelled ? `，已撤销 ${cancelled} 条待发送消息` : ""}。`,
+      `设置已保存；新模型调用按新预算预留，自主行为在下一轮调度读取新权限${cancelled ? `，已撤销 ${cancelled} 条待发送消息` : ""}。`,
     );
   } catch (error) {
     setAutonomyProfileStatus(error.message || "权限保存失败。请刷新后重试。", "error");

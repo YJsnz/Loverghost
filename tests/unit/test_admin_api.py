@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from fastapi.testclient import TestClient
 
 from app.auth.admin import initialize_admin
+from app.autonomy.preferences import AutonomyProfile, AutonomyProfileUpdate, get_autonomy_profile, update_autonomy_profile
 from app.clock import FakeClock
 from app.main import create_app
 from app.settings import load_settings
@@ -13,6 +14,46 @@ from app.storage.db import migrate, open_database
 
 PASSWORD = "合成测试密码-管理总览测试"
 NOW = datetime(2026, 7, 5, 12, tzinfo=timezone.utc)
+
+
+def test_admin_overview_displays_effective_personal_budget_caps(tmp_path) -> None:
+    database = tmp_path / "personal-budget-overview.db"
+    settings = load_settings()
+    connection = open_database(database)
+    try:
+        migrate(connection)
+        initialize_admin(connection, PASSWORD)
+        current = get_autonomy_profile(connection, settings=settings)
+        daily_cap = settings.budget.daily_micro // 2
+        monthly_cap = settings.budget.monthly_micro // 2
+        update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=current.revision,
+                ceiling_fingerprint=current.ceiling_fingerprint,
+                profile=AutonomyProfile(
+                    autonomy_enabled=False,
+                    allowed_categories=[],
+                    max_nonessential_messages_daily=0,
+                    minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
+                    daily_model_budget_micro=daily_cap,
+                    monthly_model_budget_micro=monthly_cap,
+                ),
+            ),
+            settings=settings,
+            now=NOW,
+        )
+    finally:
+        connection.close()
+
+    with TestClient(create_app(settings=settings, db_path=database, clock=FakeClock(NOW))) as client:
+        client.post("/v1/auth/login", json={"password": PASSWORD})
+        overview = client.get("/v1/admin/overview").json()
+
+    budgets = {item["period_type"]: item for item in overview["budgets"]}
+    assert budgets["day"]["effective_limit_micro"] == daily_cap
+    assert budgets["month"]["effective_limit_micro"] == monthly_cap
+    assert budgets["day"]["limit_micro"] == 0
 
 
 def test_admin_overview_is_authenticated_and_reports_real_database_state(tmp_path) -> None:
@@ -92,6 +133,7 @@ def test_admin_overview_is_authenticated_and_reports_real_database_state(tmp_pat
             "period_type": "day",
             "period_key": "2026-07-05",
             "limit_micro": 500,
+            "effective_limit_micro": settings.budget.daily_micro,
             "used_micro": 120,
             "reserved_micro": 30,
             "uncertain_micro": 20,
