@@ -63,6 +63,7 @@
             <button class="workspace-tab is-active" id="chat-tab" type="button" aria-selected="true" aria-controls="chat-panel">对话</button>
             <button class="workspace-tab" id="memory-tab" type="button" aria-selected="false" aria-controls="memory-panel">记忆</button>
             <button class="workspace-tab" id="state-tab" type="button" aria-selected="false" aria-controls="state-panel">生活状态</button>
+            <button class="workspace-tab" id="growth-tab" type="button" aria-selected="false" aria-controls="growth-panel">资料与成长</button>
           </nav>
 
           <div id="chat-panel">
@@ -207,6 +208,78 @@
                 <button class="primary-button" type="submit">保存安排</button>
               </form>
             </details>
+          </section>
+
+          <section class="growth-panel" id="growth-panel" aria-labelledby="growth-title" hidden>
+            <div class="memory-heading">
+              <div>
+                <p class="eyebrow"><span class="eyebrow-line"></span>资料与成长</p>
+                <h2 id="growth-title">只读获取，证据留存，技能先审后用。</h2>
+                <p class="lead">网页内容始终作为不可信资料展示。课程练习必须引用已完成的工具记录；候选技能仅使用受限文本 DSL，运行能力保持关闭。</p>
+              </div>
+              <button class="quiet-button" id="refresh-growth" type="button">刷新</button>
+            </div>
+            <p class="memory-notice" id="growth-capabilities" role="status" aria-live="polite"></p>
+            <p class="memory-notice" id="growth-notice" role="status" aria-live="polite" hidden></p>
+
+            <div class="growth-grid">
+              <section class="growth-card" aria-labelledby="sources-title">
+                <h3 id="sources-title">公开资料</h3>
+                <p>只读取 HTTPS 公共地址，不发送 Cookie 或密钥；重定向会再次检查目标地址。</p>
+                <form class="growth-form" id="source-read-form">
+                  <label for="source-url">资料网址</label>
+                  <input id="source-url" name="url" type="url" maxlength="2048" placeholder="https://..." required>
+                  <button class="primary-button" type="submit">读取并保存来源</button>
+                </form>
+                <label class="growth-search-label" for="source-search">搜索已保存摘录</label>
+                <input class="growth-search" id="source-search" type="search" maxlength="200" placeholder="在已读取资料中查找">
+                <ol class="growth-list" id="source-list"></ol>
+                <p class="growth-empty" id="source-empty" hidden>尚未保存公开资料。</p>
+              </section>
+
+              <section class="growth-card" aria-labelledby="learning-title">
+                <h3 id="learning-title">课程任务</h3>
+                <p>系统按进步、目标价值、知识缺口和预算排序；启动只标记课程状态，不会自动调用模型或工具。每次练习需引用已经完成的工具记录。</p>
+                <form class="growth-form" id="learning-task-form">
+                  <label for="learning-goal">能力目标</label>
+                  <input id="learning-goal" name="goal" maxlength="500" required>
+                  <div class="growth-number-grid">
+                    <label>目标价值<input name="goal_value" type="number" min="0" max="1" step="0.1" value="0.7" required></label>
+                    <label>知识缺口<input name="knowledge_gap" type="number" min="0" max="1" step="0.1" value="0.6" required></label>
+                    <label>先前损失<input name="loss_previous" type="number" min="0" max="1" step="0.1" value="0.5" required></label>
+                    <label>近期损失<input name="loss_recent" type="number" min="0" max="1" step="0.1" value="0.5" required></label>
+                  </div>
+                  <label for="learning-cost">估算预算（微元）</label>
+                  <input id="learning-cost" name="estimated_cost_micro" type="number" min="0" step="1" value="0" required>
+                  <button class="primary-button" type="submit">保存课程候选</button>
+                </form>
+                <div class="growth-inline-actions"><button class="quiet-button" id="recommend-learning" type="button">推荐下一项</button><span id="learning-recommendation"></span></div>
+                <ol class="growth-list" id="learning-list"></ol>
+                <p class="growth-empty" id="learning-empty" hidden>还没有课程任务。</p>
+              </section>
+
+              <section class="growth-card growth-card-wide" aria-labelledby="skills-title">
+                <h3 id="skills-title">技能候选与版本</h3>
+                <p>当前仅支持固定的“规范化文本摘录” DSL。评估使用 10 条独立样例；批准绑定版本哈希与范围，但不会开启生产运行。</p>
+                <form class="growth-form growth-skill-form" id="skill-create-form">
+                  <label for="skill-id">技能 ID</label>
+                  <input id="skill-id" name="skill_id" maxlength="80" pattern="[a-z][a-z0-9_.-]{0,79}" placeholder="excerpt_formatter" required>
+                  <label for="skill-name">名称</label>
+                  <input id="skill-name" name="name" maxlength="120" required>
+                  <label for="skill-max-chars">最长字符</label>
+                  <input id="skill-max-chars" name="max_chars" type="number" min="1" max="3000" value="1200" required>
+                  <button class="primary-button" type="submit">创建技能候选</button>
+                </form>
+                <ol class="growth-list" id="skill-list"></ol>
+                <p class="growth-empty" id="skill-empty" hidden>还没有技能版本。</p>
+              </section>
+
+              <section class="growth-card growth-card-wide" aria-labelledby="tool-runs-title">
+                <h3 id="tool-runs-title">工具结果与证据</h3>
+                <ol class="growth-list" id="tool-run-list"></ol>
+                <p class="growth-empty" id="tool-runs-empty" hidden>尚无公开资料读取记录。</p>
+              </section>
+            </div>
           </section>
         </section>
       </main>

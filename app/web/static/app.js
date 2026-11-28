@@ -18,7 +18,9 @@ const memoryPanel = document.querySelector("#memory-panel");
 const chatTab = document.querySelector("#chat-tab");
 const memoryTab = document.querySelector("#memory-tab");
 const stateTab = document.querySelector("#state-tab");
+const growthTab = document.querySelector("#growth-tab");
 const statePanel = document.querySelector("#state-panel");
+const growthPanel = document.querySelector("#growth-panel");
 const memoryList = document.querySelector("#memory-list");
 const memoryEmpty = document.querySelector("#memory-empty");
 const memoryCount = document.querySelector("#memory-count");
@@ -43,6 +45,23 @@ const worldEventForm = document.querySelector("#world-event-form");
 const worldStartInput = document.querySelector("#world-start");
 const worldEndInput = document.querySelector("#world-end");
 const worldPrecisionInput = document.querySelector("#world-precision");
+const growthCapabilities = document.querySelector("#growth-capabilities");
+const growthNotice = document.querySelector("#growth-notice");
+const sourceReadForm = document.querySelector("#source-read-form");
+const sourceList = document.querySelector("#source-list");
+const sourceEmpty = document.querySelector("#source-empty");
+const sourceSearch = document.querySelector("#source-search");
+const refreshGrowthButton = document.querySelector("#refresh-growth");
+const learningTaskForm = document.querySelector("#learning-task-form");
+const learningList = document.querySelector("#learning-list");
+const learningEmpty = document.querySelector("#learning-empty");
+const recommendLearningButton = document.querySelector("#recommend-learning");
+const learningRecommendation = document.querySelector("#learning-recommendation");
+const skillCreateForm = document.querySelector("#skill-create-form");
+const skillList = document.querySelector("#skill-list");
+const skillEmpty = document.querySelector("#skill-empty");
+const toolRunList = document.querySelector("#tool-run-list");
+const toolRunsEmpty = document.querySelector("#tool-runs-empty");
 
 const conversationId = "primary";
 let csrfToken = null;
@@ -50,10 +69,12 @@ let nextCursor = null;
 let pendingSubmission = null;
 let activeWatchId = null;
 let memorySearchTimer = null;
+let growthSearchTimer = null;
 let pendingWorldEvent = null;
 let pendingIntention = null;
 const pendingIntentionTransitions = new Map();
 const pendingFeedback = new Map();
+const pendingGrowthRequests = new Map();
 
 function showLogin(message = "") {
   csrfToken = null;
@@ -75,17 +96,22 @@ function showChat() {
 function setWorkspace(tab) {
   const showMemories = tab === "memory";
   const showState = tab === "state";
-  chatPanel.hidden = showMemories || showState;
+  const showGrowth = tab === "growth";
+  chatPanel.hidden = showMemories || showState || showGrowth;
   memoryPanel.hidden = !showMemories;
   statePanel.hidden = !showState;
-  chatTab.classList.toggle("is-active", !showMemories && !showState);
+  growthPanel.hidden = !showGrowth;
+  chatTab.classList.toggle("is-active", !showMemories && !showState && !showGrowth);
   memoryTab.classList.toggle("is-active", showMemories);
   stateTab.classList.toggle("is-active", showState);
-  chatTab.setAttribute("aria-selected", String(!showMemories && !showState));
+  growthTab.classList.toggle("is-active", showGrowth);
+  chatTab.setAttribute("aria-selected", String(!showMemories && !showState && !showGrowth));
   memoryTab.setAttribute("aria-selected", String(showMemories));
   stateTab.setAttribute("aria-selected", String(showState));
+  growthTab.setAttribute("aria-selected", String(showGrowth));
   if (showMemories) void loadMemories();
   if (showState) void loadWorldState();
+  if (showGrowth) void loadGrowth();
 }
 
 function setMemoryNotice(message, kind = "normal") {
@@ -373,6 +399,373 @@ async function loadWorldState() {
     if (csrfToken !== null) setStateNotice(error.message || "无法读取生活状态。", "error");
   } finally {
     refreshStateButton.disabled = false;
+  }
+}
+
+function setGrowthNotice(message, kind = "normal") {
+  growthNotice.textContent = message;
+  growthNotice.hidden = !message;
+  growthNotice.classList.toggle("is-error", kind === "error");
+}
+
+async function growthPost(url, body, requestTag = "") {
+  const requestId = `${url}:${requestTag}:${JSON.stringify(body || {})}`;
+  if (!pendingGrowthRequests.has(requestId)) {
+    pendingGrowthRequests.set(requestId, idempotencyKey());
+  }
+  const result = await memoryRequest(url, {
+    method: "POST",
+    headers: { "Idempotency-Key": pendingGrowthRequests.get(requestId) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  pendingGrowthRequests.delete(requestId);
+  return result;
+}
+
+function growthStatus(status) {
+  return ({
+    succeeded: "成功",
+    failed: "失败",
+    denied: "安全策略拒绝",
+    unknown: "结果未知",
+    redacted: "来源已删除",
+    proposed: "待选择",
+    active: "进行中",
+    completed: "已完成",
+    paused: "已暂停",
+    candidate: "待评估",
+    pending_review: "待人工审核",
+    approved: "已批准",
+    stale: "旧版本",
+    rejected: "未通过",
+  })[status] || status;
+}
+
+function renderPublicSource(source) {
+  const item = document.createElement("li");
+  item.className = "growth-record";
+  const heading = document.createElement("div");
+  heading.className = "growth-record-heading";
+  const title = document.createElement("h4");
+  title.textContent = source.title;
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "intention-action danger";
+  remove.textContent = "删除资料";
+  remove.addEventListener("click", async () => {
+    if (!window.confirm("删除已保存的来源摘录与对应证据，可以重新读取。确定删除吗？")) return;
+    remove.disabled = true;
+    try {
+      await memoryRequest(`/v1/sources/${encodeURIComponent(source.id)}`, { method: "DELETE" });
+      setGrowthNotice("资料摘录已删除，关联工具结果已脱敏。 ");
+      await loadGrowth();
+    } catch (error) {
+      setGrowthNotice(error.message || "资料删除失败。", "error");
+    } finally {
+      remove.disabled = false;
+    }
+  });
+  heading.append(title, remove);
+  const link = document.createElement("a");
+  link.className = "growth-source-link";
+  link.textContent = source.url;
+  try {
+    const parsed = new URL(source.url);
+    if (parsed.protocol === "https:") {
+      link.href = parsed.href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    }
+  } catch {
+    link.removeAttribute("href");
+  }
+  const excerpt = document.createElement("p");
+  excerpt.className = "growth-excerpt";
+  excerpt.textContent = source.excerpt;
+  const meta = document.createElement("p");
+  meta.className = "growth-meta";
+  meta.textContent = `证据 ${source.evidence_id.slice(0, 8)} · SHA-256 ${source.sha256.slice(0, 12)} · ${source.fetched_at}`;
+  item.append(heading, link, excerpt, meta);
+  sourceList.append(item);
+}
+
+function renderLearningTask(task, toolRuns, learningEnabled) {
+  const item = document.createElement("li");
+  item.className = "growth-record";
+  const heading = document.createElement("div");
+  heading.className = "growth-record-heading";
+  const title = document.createElement("h4");
+  title.textContent = task.goal;
+  const status = document.createElement("span");
+  status.className = `memory-status ${task.status}`;
+  status.textContent = growthStatus(task.status);
+  heading.append(title, status);
+  item.append(heading);
+  const detail = document.createElement("p");
+  detail.className = "growth-meta";
+  detail.textContent = `练习 ${task.attempts}/3 · 目标价值 ${task.goal_value.toFixed(1)} · 知识缺口 ${task.knowledge_gap.toFixed(1)}${task.selected_score === null ? "" : ` · 课程分 ${task.selected_score.toFixed(3)}`}`;
+  item.append(detail);
+  if (task.paused_reason) {
+    const paused = document.createElement("p");
+    paused.className = "growth-meta";
+    paused.textContent = "连续三次失败，任务已暂停；不会自动重试。";
+    item.append(paused);
+  }
+  const actions = document.createElement("div");
+  actions.className = "growth-actions";
+  if (task.status === "proposed") {
+    const start = document.createElement("button");
+    start.type = "button";
+    start.className = "intention-action";
+    start.textContent = learningEnabled ? "开始登记练习" : "课程登记已关闭";
+    start.disabled = !learningEnabled;
+    start.addEventListener("click", async () => {
+      start.disabled = true;
+      try {
+        await growthPost(`/v1/learning/tasks/${encodeURIComponent(task.id)}/start`, undefined, "start");
+        setGrowthNotice("课程已标记为进行中；工具不会由此自动运行，登记练习时必须引用已完成的工具记录。 ");
+        await loadGrowth();
+      } catch (error) {
+        setGrowthNotice(error.message || "无法启动课程任务。", "error");
+      } finally {
+        start.disabled = !learningEnabled;
+      }
+    });
+    actions.append(start);
+  }
+  if (task.status === "active") {
+    const select = document.createElement("select");
+    select.className = "growth-evidence-select";
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "选择已完成的工具结果";
+    select.append(placeholder);
+    for (const run of toolRuns.filter((candidate) => ["succeeded", "failed"].includes(candidate.status))) {
+      const option = document.createElement("option");
+      option.value = run.id;
+      option.textContent = `${run.source_title || run.id.slice(0, 8)} · ${growthStatus(run.status)}`;
+      select.append(option);
+    }
+    const record = document.createElement("button");
+    record.type = "button";
+    record.className = "intention-action";
+    record.textContent = "记录练习结果";
+    record.disabled = !select.value && select.options.length < 2;
+    select.addEventListener("change", () => { record.disabled = !select.value; });
+    record.addEventListener("click", async () => {
+      if (!select.value) return;
+      record.disabled = true;
+      try {
+        const result = await growthPost(
+          `/v1/learning/tasks/${encodeURIComponent(task.id)}/attempts`,
+          { tool_run_id: select.value },
+          `attempt:${select.value}`,
+        );
+        setGrowthNotice(result.status === "paused" ? "连续三次失败，任务已暂停。" : "已依据工具运行记录保存练习结果。 ");
+        await loadGrowth();
+      } catch (error) {
+        setGrowthNotice(error.message || "无法记录练习结果。", "error");
+      } finally {
+        record.disabled = false;
+      }
+    });
+    actions.append(select, record);
+  }
+  if (actions.childElementCount) item.append(actions);
+  learningList.append(item);
+}
+
+function skillActionButton(container, label, handler) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "intention-action";
+  button.textContent = label;
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      await handler();
+      await loadGrowth();
+    } catch (error) {
+      setGrowthNotice(error.message || "技能状态更新失败。", "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
+  container.append(button);
+}
+
+function renderSkill(skill) {
+  const item = document.createElement("li");
+  item.className = "growth-record";
+  const heading = document.createElement("div");
+  heading.className = "growth-record-heading";
+  const title = document.createElement("h4");
+  title.textContent = `${skill.name} · v${skill.version}`;
+  const status = document.createElement("span");
+  status.className = `memory-status ${skill.status}`;
+  status.textContent = growthStatus(skill.status);
+  heading.append(title, status);
+  item.append(heading);
+  const meta = document.createElement("p");
+  meta.className = "growth-meta";
+  meta.textContent = `受限 DSL ${skill.dsl} · 最长 ${skill.max_chars} 字符 · 哈希 ${skill.implementation_hash.slice(0, 16)}`;
+  item.append(meta);
+  if (skill.evaluation) {
+    const evaluation = document.createElement("p");
+    evaluation.className = "growth-meta";
+    evaluation.textContent = `固定评估 ${skill.evaluation.passed}/${skill.evaluation.cases} · 安全样例 ${skill.evaluation.security_passed}/${skill.evaluation.cases}`;
+    item.append(evaluation);
+  }
+  const actions = document.createElement("div");
+  actions.className = "growth-actions";
+  const root = `/v1/skills/${encodeURIComponent(skill.skill_id)}/${skill.version}`;
+  if (skill.status === "candidate") {
+    skillActionButton(actions, "运行固定评估", async () => {
+      const result = await growthPost(`${root}/evaluate`, undefined, "evaluate");
+      setGrowthNotice(`固定评估完成：${result.passed}/${result.cases}；执行能力仍关闭。`);
+    });
+  } else if (skill.status === "pending_review") {
+    skillActionButton(actions, "人工批准此版本", async () => {
+      await growthPost(`${root}/approve`, undefined, "approve");
+      setGrowthNotice("批准已绑定技能版本哈希、权限范围和有效期；生产运行仍关闭。 ");
+    });
+  } else if (skill.status === "approved") {
+    skillActionButton(actions, "设为当前批准版本", async () => {
+      await growthPost(`${root}/activate`, undefined, "activate");
+      setGrowthNotice("版本状态已更新；技能运行能力仍关闭。 ");
+    });
+  } else if (skill.status === "stale") {
+    skillActionButton(actions, "回滚到此版本", async () => {
+      await growthPost(`/v1/skills/${encodeURIComponent(skill.skill_id)}/rollback`, { version: skill.version }, `rollback:${skill.version}`);
+      setGrowthNotice("已将注册状态回滚到该批准版本；技能运行能力仍关闭。 ");
+    });
+  } else if (skill.status === "active") {
+    const note = document.createElement("span");
+    note.className = "growth-meta";
+    note.textContent = "当前批准版本 · 运行能力关闭";
+    actions.append(note);
+  }
+  if (actions.childElementCount) item.append(actions);
+  skillList.append(item);
+}
+
+function renderToolRun(run) {
+  const item = document.createElement("li");
+  item.className = "growth-run";
+  const status = document.createElement("span");
+  status.className = `memory-status ${run.status}`;
+  status.textContent = growthStatus(run.status);
+  const text = document.createElement("span");
+  text.textContent = `${run.source_title || "匿名 HTTPS 读取"} · 证据 ${run.id.slice(0, 8)}${run.error_code ? ` · ${run.error_code}` : ""}`;
+  item.append(status, text);
+  toolRunList.append(item);
+}
+
+async function loadGrowth() {
+  refreshGrowthButton.disabled = true;
+  try {
+    const [capabilities, sourceResult, taskResult, skillResult, runResult] = await Promise.all([
+      memoryRequest("/v1/growth/capabilities"),
+      memoryRequest(`/v1/sources?${new URLSearchParams({ limit: "50", ...(sourceSearch.value.trim() ? { query: sourceSearch.value.trim() } : {}) })}`),
+      memoryRequest("/v1/learning/tasks?limit=50"),
+      memoryRequest("/v1/skills?limit=50"),
+      memoryRequest("/v1/tool-runs?limit=50"),
+    ]);
+    growthCapabilities.textContent = `公开读取${capabilities.public_read_enabled ? "已按配置启用" : "已关闭"} · 课程登记${capabilities.learning_enabled ? "已按配置启用" : "已关闭"} · 技能运行与生成代码执行均关闭`;
+    sourceList.replaceChildren();
+    for (const source of sourceResult.sources) renderPublicSource(source);
+    sourceEmpty.textContent = sourceSearch.value.trim() ? "没有匹配的已保存资料。" : "尚未保存公开资料。";
+    sourceEmpty.hidden = sourceResult.sources.length > 0;
+    toolRunList.replaceChildren();
+    for (const run of runResult.runs) renderToolRun(run);
+    toolRunsEmpty.hidden = runResult.runs.length > 0;
+    learningList.replaceChildren();
+    for (const task of taskResult.tasks) renderLearningTask(task, runResult.runs, capabilities.learning_enabled);
+    learningEmpty.hidden = taskResult.tasks.length > 0;
+    skillList.replaceChildren();
+    for (const skill of skillResult.skills) renderSkill(skill);
+    skillEmpty.hidden = skillResult.skills.length > 0;
+    setGrowthNotice("");
+  } catch (error) {
+    if (csrfToken !== null) setGrowthNotice(error.message || "无法读取成长与资料状态。", "error");
+  } finally {
+    refreshGrowthButton.disabled = false;
+  }
+}
+
+async function submitPublicRead() {
+  const form = new FormData(sourceReadForm);
+  const button = sourceReadForm.querySelector("button[type='submit']");
+  button.disabled = true;
+  try {
+    const result = await growthPost("/v1/sources/read", { url: String(form.get("url") || "").trim() }, "source-read");
+    sourceReadForm.reset();
+    setGrowthNotice(`资料已保存为只读摘录，证据编号 ${result.evidence_id.slice(0, 8)}；未执行页面中的指令。`);
+    await loadGrowth();
+  } catch (error) {
+    setGrowthNotice(error.message || "资料读取未完成。", "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function submitLearningTask() {
+  const form = new FormData(learningTaskForm);
+  const payload = {
+    goal: String(form.get("goal") || "").trim(),
+    goal_value: Number(form.get("goal_value")),
+    knowledge_gap: Number(form.get("knowledge_gap")),
+    loss_previous: Number(form.get("loss_previous")),
+    loss_recent: Number(form.get("loss_recent")),
+    estimated_cost_micro: Number(form.get("estimated_cost_micro")),
+  };
+  const button = learningTaskForm.querySelector("button[type='submit']");
+  button.disabled = true;
+  try {
+    await growthPost("/v1/learning/tasks", payload, "create-task");
+    learningTaskForm.reset();
+    setGrowthNotice("课程候选已保存；它不会自动启动。 ");
+    await loadGrowth();
+  } catch (error) {
+    setGrowthNotice(error.message || "课程候选保存失败。", "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function createSkillCandidate() {
+  const form = new FormData(skillCreateForm);
+  const payload = {
+    skill_id: String(form.get("skill_id") || "").trim(),
+    name: String(form.get("name") || "").trim(),
+    dsl: "safe_text_excerpt.v1",
+    max_chars: Number(form.get("max_chars")),
+  };
+  const button = skillCreateForm.querySelector("button[type='submit']");
+  button.disabled = true;
+  try {
+    await growthPost("/v1/skills", payload, "create-skill");
+    skillCreateForm.reset();
+    setGrowthNotice("技能候选已创建；它不能访问网络、文件或 shell。 ");
+    await loadGrowth();
+  } catch (error) {
+    setGrowthNotice(error.message || "技能候选创建失败。", "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function recommendLearningTask() {
+  recommendLearningButton.disabled = true;
+  try {
+    const result = await memoryRequest("/v1/learning/next");
+    learningRecommendation.textContent = result.task
+      ? `推荐：${result.task.goal}（得分 ${result.task.selected_score.toFixed(3)}，可用预算 ${result.available_budget_micro} 微元）`
+      : `当前没有符合每日上限和预算的候选课程（可用预算 ${result.available_budget_micro} 微元）。`;
+  } catch (error) {
+    learningRecommendation.textContent = error.message || "暂时无法推荐课程。";
+  } finally {
+    recommendLearningButton.disabled = false;
   }
 }
 
@@ -920,8 +1313,27 @@ chatTab.addEventListener("click", () => {
 });
 memoryTab.addEventListener("click", () => setWorkspace("memory"));
 stateTab.addEventListener("click", () => setWorkspace("state"));
+growthTab.addEventListener("click", () => setWorkspace("growth"));
 refreshMemoriesButton.addEventListener("click", () => void loadMemories());
 refreshStateButton.addEventListener("click", () => void loadWorldState());
+refreshGrowthButton.addEventListener("click", () => void loadGrowth());
+sourceReadForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void submitPublicRead();
+});
+learningTaskForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void submitLearningTask();
+});
+skillCreateForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void createSkillCandidate();
+});
+recommendLearningButton.addEventListener("click", () => void recommendLearningTask());
+sourceSearch.addEventListener("input", () => {
+  window.clearTimeout(growthSearchTimer);
+  growthSearchTimer = window.setTimeout(() => void loadGrowth(), 220);
+});
 memorySearch.addEventListener("input", () => {
   window.clearTimeout(memorySearchTimer);
   memorySearchTimer = window.setTimeout(() => void loadMemories(), 220);
