@@ -5,13 +5,13 @@
 
 ## 当前结论
 
-- **范围纠正（2026-11-28）：** 用户已明确聊天主入口必须绑定**个人微信**。此前仓库规范将 Web 定为必选、微信列为可选，因此此前 M0–M6 结论只代表 Web/Mock 本地工程阶段门，不代表符合现在的产品要求。个人微信原生适配器与模拟协议测试现已实现；真实账号绑定、真实微信入站/回复与重连尚未验收。在 T19 通过前，完整产品状态为**未完成**。本机 Web 聊天只能作为管理/调试原型，不算微信绑定或真实送达。
+- **范围纠正（2026-11-28）：** 用户已明确聊天主入口必须绑定**个人微信**。此前仓库规范将 Web 定为必选、微信列为可选，因此此前 M0–M6 结论只代表 Web/Mock 本地工程阶段门，不代表符合现在的产品要求。个人微信原生适配器与模拟协议测试现已实现；本机扫码登录已成功，真实微信入站/回复与重连尚未验收。在 T19 通过前，完整产品状态为**未完成**。本机 Web 聊天只能作为管理/调试原型，不算微信绑定或真实送达。
 - **产品规范：已形成可用基线。** 单用户、中文优先、默认 Mock/无外发、SQLite 持久化、分阶段验收和明确的安全边界都已写入文档。
 - **已有工程实现：** Web/Mock 范围的 M0–M6 本地可验证项按此前规格完成；M5 增加运行管理总览、readiness、脱敏审计、个人数据导出、AES-GCM 加密 SQLite 快照、追加式删除日志、恢复重放及恢复隔离。M6 补齐聊天注入边界测试、30 天确定性回放和 Mock soak 工具。上述历史实现与本次确认的微信主入口要求有差距，不能据此宣称产品完整。
-- **阶段：** CPython 3.12.16 虚拟环境与锁依赖已建立。微信改动后的完整回归 **122 passed in 56.21s**，无跳过；微信/设置/聊天存储专项 **17 passed in 1.32s**，`git diff --check` 通过。此前前端语法、OpenAPI/YAML、验收 JSON 验证仍有效。T20 固定集为 10/10 事实检索、20/20 日期/精度状态；T17 恶意聊天不改变 persona snapshot、设置、记忆或出站状态。M5 浏览器管理总览/导出流程此前已通过。
-- **新通道实现：** `app/channels/weixin.py` 通过 LifeAgent 原生 Python iLink 适配器实现二维码登录、凭据本地原子保存、长轮询、owner 私聊白名单、拒绝群聊、文字/语音转写文本入站、稳定摘要去重、上下文回复和发送状态分类；`app/main.py` 将入站持久化到 SQLite 并调用现有 Mock worker。默认通道关闭；尚未做真实扫码、实际微信收发与重连。
+- **阶段：** CPython 3.12.16 虚拟环境与锁依赖已建立。微信改动后的完整回归 **124 passed in 35.71s**，无跳过；微信/设置/聊天存储专项 **19 passed in 1.39s**，`git diff --check` 通过。此前前端语法、OpenAPI/YAML、验收 JSON 验证仍有效。T20 固定集为 10/10 事实检索、20/20 日期/精度状态；T17 恶意聊天不改变 persona snapshot、设置、记忆或出站状态。M5 浏览器管理总览/导出流程此前已通过。
+- **新通道实现：** `app/channels/weixin.py` 通过 LifeAgent 原生 Python iLink 适配器实现二维码登录、凭据本地原子保存、长轮询、owner 私聊白名单、拒绝群聊、文字/语音转写文本入站、稳定摘要去重、上下文回复和发送状态分类；`app/main.py` 将入站持久化到 SQLite 并调用现有 Mock worker。默认通道关闭；本机扫码已成功，实际微信收发与重连待验收。
 - **验证范围：** M2 浏览器流程验证登录、读取自我限制、保存具体日期/月份安排，以及“计划中→进行中→已完成”；M3 流程覆盖意图确认、到期本地提醒及 stop 反馈。双步删除和来源/更正事件清理通过临时 SQLite 自动化测试验证。
-- **个人微信通道：本地实现完成，真实连通待验收。** 用户说明目标是微信 AI Bot，并明确授权本机扫码绑定及单聊收发试验。腾讯维护的 `@tencent-weixin/openclaw-weixin` 是 OpenClaw 扩展而非 Python SDK；项目使用其 MIT 源码作协议参考，已完成 Python 原生适配器，不安装或运行 OpenClaw。当前尚未扫码，也没有真实消息收发证据。成功的真实收发前不得标记 T19 通过。
+- **个人微信通道：扫码绑定成功，真实收发待验收。** 用户说明目标是微信 AI Bot，并明确授权本机扫码绑定及单聊收发试验。腾讯维护的 `@tencent-weixin/openclaw-weixin` 是 OpenClaw 扩展而非 Python SDK；项目使用其 MIT 源码作协议参考，已完成 Python 原生适配器，不安装或运行 OpenClaw。凭据文件已保存并确认 ACL 仅当前 Windows 账户可访问；尚未处理真实聊天消息。成功收发与重连验收前不得标记 T19 通过。
 - **其他外部能力：BLOCKED_EXTERNAL。** DeepSeek 实际模型/价格/结构化输出、腾讯 iLink 协议兼容性、Linux 2 GiB/72 小时运行及生产部署仍未核实；继续保持 Mock 和无外发默认值。
 
 ## 规范质量评估
@@ -67,7 +67,7 @@
 
 1. **M0 可行性核查（已完成资料核对）：** 查明腾讯官方仓库与 MIT 许可、二维码授权、入站长轮询、原消息上下文回复以及本地凭据；不把 OpenClaw 插件当成可导入的 Python SDK，也不宣称 iLink 独立协议有稳定性承诺。
 2. **M1 适配器与持久聊天闭环（本地实现完成）：** 已实现二维码登录命令、iLink 长轮询、owner 私聊白名单、群聊拒绝、文字/转写文本入站、事件幂等、SQLite/Mock worker 处理、原消息上下文回复和发送状态恢复；相关单元与集成测试通过。默认关闭，须显式设置 `LIFEAGENT_WECHAT_ENABLED=true`。
-3. **本机真实验收（已获授权，待执行）：** 在本机显示二维码并扫码；用用户主动发来的一条测试文本，核实微信收到 Mock 回复、非 owner/群聊被拒绝、断线/重启后状态和续传行为。记录真实结果及错误，未通过时保持 T19 `BLOCKED_EXTERNAL`。
+3. **本机真实验收（扫码已完成，收发待执行）：** 服务稳定长轮询后，请用户主动发送一条测试文本；核实该条私聊进入本地 SQLite、微信收到 Mock 回复、非 owner/群聊被拒绝、断线/重启后状态和续传行为。记录真实结果及错误，未通过时保持 T19 `BLOCKED_EXTERNAL`。
 
 本机 Web UI 在整个专项中仅作管理和调试。桥接无法满足可靠性/风险要求时必须报告阻塞并给出候选差异，不能把 Web、公众号或企业微信静默换成“已完成”。
 
@@ -162,12 +162,12 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - **T18 soak 工具：** `app/evaluation/soak.py` 与 `lifeagent mock-soak` 在隔离临时库循环发送合成 Mock 消息，重复提交同一幂等键，记录完成数、幂等重放、重复、错误、p95、RSS 和运行环境。Windows 冒烟命令 `.\.venv\Scripts\python.exe -m app.cli mock-soak --duration-seconds 0.1 --interval-seconds 0.01` 输出 `BLOCKED_EXTERNAL`；实际采样约 0.109 秒、2 条完成、重复 0、错误 0、p95 32 ms、RSS 41,197,568 字节。它未在 Linux 运行，也未接近 72 小时，因此 T18 不通过、不冒称通过。可在符合目标的 Linux 环境按 README 命令重跑。
 - **OpenAPI 对齐：** 初始 OpenAPI 有 8 个实际不存在的通用占位操作。按 ADR-11 去掉未实现的 actions/activities/approvals/audit/budget/settings 路径；它们的管理展示由现有管理总览/审计、自我状态及技能专用审批接口承担，动态权限变更继续禁止。`GET /v1/world/events/{event_id}` 已实现认证读取和 404 行为；`tests/unit/test_openapi.py` 现在比较实际与契约全部 path/method 集合。
 - **最终全量回归：** `.venv\Scripts\python.exe -m pytest -q` 输出 **109 passed in 36.20s**，无跳过。`node --check app\web\static\app.js`、验收 JSON/OpenAPI YAML 解析、`git diff --check` 均退出码 0。已知 Git LF→CRLF 提示不影响退出码。
-- **M6 外部阻塞：** T18 需要目标 Linux、内存上限 ≤2 GiB 和连续 72h；T19 需要真实微信账号扫码、私聊收发和重连验收；DeepSeek 价格/密钥、公网 provider、生产部署及异机恢复均未验证并保持 `BLOCKED_EXTERNAL`。当前未扫码、未运行真实模型、未付费或部署。
+- **M6 外部阻塞：** T18 需要目标 Linux、内存上限 ≤2 GiB 和连续 72h；T19 的扫码绑定已通过，真实私聊收发和重连仍待验收；DeepSeek 价格/密钥、公网 provider、生产部署及异机恢复均未验证并保持 `BLOCKED_EXTERNAL`。当前未运行真实模型、未付费或部署。
 
 ## 个人微信原生适配器（本地实现完成，T19 待真实验收）
 
 - 代码：`app/channels/weixin.py` 实现腾讯 iLink Bot 二维码登录、HTTPS API、长轮询、凭据/游标本地保存、owner 私聊白名单、拒绝群聊、文字及语音转写文本入站、上下文回复和安全错误分类。凭据及同步游标使用原子写入，Windows 下 ACL 限制为当前账户，其他系统使用文件模式 `0600`。`app/main.py` 将消息持久化后交给现有 Mock worker；`LIFEAGENT_WECHAT_ENABLED` 默认关闭，开启时仍只使用 Mock 模型回复。
 - CLI：`.venv\Scripts\python.exe -m app.cli weixin-login` 生成临时本地二维码文件并交互处理可选的手机验证码；凭据默认写入 Git 忽略的 `data/weixin-account.json`。启动消息服务前需明确启用微信通道，且只绑定一个 Uvicorn worker。
 - 数据与恢复：原始微信用户 ID 和上下文 token 不进入业务数据库或日志；owner ID 只在本机凭据文件中保存，聊天 payload 使用固定 `owner` 标记。启动时把中断期间的 `sending` 回复恢复为 `unknown`，不自动盲目重发。
-- 验证：微信专项及聊天存储/设置回归 **17 passed in 1.32s**；全仓库回归 **122 passed in 56.21s**，均无跳过。模拟传输测试不能证明腾讯服务、真实账号或真实发送可用。
+- 验证：微信专项及聊天存储/设置回归 **19 passed in 1.39s**；全仓库回归 **124 passed in 35.71s**，均无跳过。用已扫码账号实际调用腾讯长轮询，返回 `get_updates_buf`/`sync_buf` 游标且无 `ret/errcode`，确认成功响应允许状态字段缺省；尚无实际微信聊天消息或发送结果。
 - 尚待：扫码绑定、真实微信入站与原路回复、断线和重启后的续传。完成这些步骤前，T19 与“产品完整”均保持未完成；iLink 独立协议不是腾讯保证的 Python SDK。

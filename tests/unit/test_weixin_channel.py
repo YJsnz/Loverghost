@@ -14,6 +14,7 @@ from app.channels.weixin import (
     WeixinApi,
     WeixinChannelAdapter,
     WeixinCredentials,
+    WeixinError,
     WeixinLoginResult,
     WeixinQrChallenge,
     _provider_event_id,
@@ -119,6 +120,52 @@ def test_get_updates_uses_i_link_headers_and_lossless_json_ids() -> None:
     assert captured["timeout"] == 40
     assert result["message_id"] == 18_446_744_073_709_551_615
     assert json.loads(request.data)["get_updates_buf"] == "cursor"
+
+
+def test_get_updates_accepts_success_response_with_optional_status_fields() -> None:
+    api = WeixinApi(
+        request_urlopen=lambda _request, *, timeout: FakeResponse(
+            {"get_updates_buf": "next-cursor", "sync_buf": "deprecated"}
+        )
+    )
+    response = asyncio.run(api.get_updates(_credentials(), get_updates_buf=""))
+
+    assert response["get_updates_buf"] == "next-cursor"
+    assert "ret" not in response
+
+
+def test_send_text_requires_a_success_acknowledgement() -> None:
+    api = WeixinApi(
+        request_urlopen=lambda _request, *, timeout: FakeResponse({"message_id": "12345"})
+    )
+    response = asyncio.run(
+        api.send_text(
+            _credentials(),
+            recipient="synthetic-owner-id",
+            text="合成回复",
+            context_token="synthetic-context-token",
+            client_id="synthetic-client-id",
+        )
+    )
+    assert response["message_id"] == "12345"
+
+    unknown_api = WeixinApi(
+        request_urlopen=lambda _request, *, timeout: FakeResponse({})
+    )
+    try:
+        asyncio.run(
+            unknown_api.send_text(
+                _credentials(),
+                recipient="synthetic-owner-id",
+                text="合成回复",
+                context_token="synthetic-context-token",
+                client_id="synthetic-client-id",
+            )
+        )
+    except WeixinError as exc:
+        assert str(exc) == "weixin_send_ack_unknown"
+    else:
+        raise AssertionError("send without ret or message id must remain unknown")
 
 
 def test_inbound_only_accepts_scanned_owner_direct_messages_and_replies_in_context() -> None:

@@ -378,8 +378,11 @@ class WeixinApi:
             token=credentials.token,
             timeout=self.api_timeout_seconds,
         )
-        if response.get("ret") != 0:
+        ret = response.get("ret")
+        if ret is not None and (type(ret) is not int or ret != 0):
             raise WeixinSendRejected("weixin_send_rejected")
+        if ret is None and response.get("message_id") is None:
+            raise WeixinError("weixin_send_ack_unknown")
         return response
 
     async def notify_start(self, credentials: WeixinCredentials) -> None:
@@ -612,21 +615,30 @@ class WeixinChannelAdapter:
                 try:
                     response = await self.api.get_updates(credentials, get_updates_buf=cursor)
                     error_code = response.get("errcode", response.get("ret"))
-                    if error_code is None:
+                    if error_code is not None and type(error_code) is not int:
                         raise WeixinError("weixin_poll_invalid_response")
-                    if error_code != 0:
+                    if error_code is not None and error_code != 0:
                         if error_code == STALE_TOKEN_ERRCODE:
                             LOGGER.error("weixin_token_expired_relogin_required")
                             self.connected = False
                             return
                         raise WeixinError("weixin_poll_rejected")
+                    if not any(
+                        key in response
+                        for key in ("msgs", "get_updates_buf", "sync_buf", "longpolling_timeout_ms")
+                    ):
+                        raise WeixinError("weixin_poll_invalid_response")
                     self.connected = True
                     failures = 0
                     messages = response.get("msgs") or []
+                    if not isinstance(messages, list):
+                        raise WeixinError("weixin_poll_invalid_response")
                     for provider_message in messages:
                         if isinstance(provider_message, dict):
                             await self._handle_provider_message(provider_message)
                     next_cursor = response.get("get_updates_buf")
+                    if next_cursor is not None and not isinstance(next_cursor, str):
+                        raise WeixinError("weixin_poll_invalid_response")
                     if isinstance(next_cursor, str) and next_cursor:
                         cursor = next_cursor
                         _save_cursor(self.credentials_path, cursor)
@@ -634,10 +646,20 @@ class WeixinChannelAdapter:
                         await asyncio.sleep(self.poll_interval_seconds)
                 except asyncio.CancelledError:
                     raise
-                except (WeixinError, OSError, ValueError):
+                except (WeixinError, OSError, ValueError) as exc:
                     self.connected = False
                     failures += 1
-                    LOGGER.warning("weixin_poll_failed", extra={"attempt": failures})
+                    error_code = (
+                        str(exc)
+                        if isinstance(exc, WeixinError)
+                        else "weixin_local_io_error"
+                        if isinstance(exc, OSError)
+                        else "weixin_invalid_provider_data"
+                    )
+                    LOGGER.warning(
+                        "weixin_poll_failed",
+                        extra={"attempt": failures, "error_code": error_code},
+                    )
                     delay = 2.0 if failures < MAX_RETRIES_BEFORE_COOLDOWN else 30.0
                     await asyncio.sleep(delay)
         except asyncio.CancelledError:
