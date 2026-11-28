@@ -18,6 +18,10 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert "prefers-reduced-motion" in stylesheet.text
     assert "@media (max-width: 680px)" in stylesheet.text
 
+    favicon = client.get("/static/mark.svg")
+    assert favicon.status_code == 200
+    assert "<svg" in favicon.text
+
     script = client.get("/static/app.js")
     assert script.status_code == 200
     assert "content.textContent = item.content" in script.text
