@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#edf1ed">
+    <meta name="description" content="LifeAgent 本地数字伙伴">
+    <title>LifeAgent｜数字伙伴</title>
+    <link rel="stylesheet" href="/static/app.css">
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-frame">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="LifeAgent 首页">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="brand-name">lifeagent</span>
+        </a>
+        <div class="topbar-right">
+          <span class="mode-label"><span class="mode-dot"></span>本地 · Mock</span>
+          <button class="text-button" id="logout-button" type="button" hidden>退出</button>
+        </div>
+      </header>
+
+      <main>
+        <section class="login-view" id="login-view" aria-labelledby="login-title" hidden>
+          <div class="login-copy">
+            <p class="eyebrow"><span class="eyebrow-line"></span>一个只属于你的空间</p>
+            <h1 id="login-title">把今天的想法，<br>交给一个可靠的伙伴。</h1>
+            <p class="lead">从一段对话开始。LifeAgent 会记住你说过的话，并在你需要时接着聊。</p>
+            <p class="local-note"><span class="note-symbol" aria-hidden="true">◉</span> 当前使用本地 Mock 回复，对话保存在这台设备上。</p>
+          </div>
+          <form class="login-form" id="login-form">
+            <label for="password-input">管理员密码</label>
+            <input
+              id="password-input"
+              name="password"
+              type="password"
+              minlength="12"
+              maxlength="1024"
+              autocomplete="current-password"
+              placeholder="输入初始化时设置的密码"
+              required
+            >
+            <button class="primary-button" type="submit">进入对话 <span aria-hidden="true">→</span></button>
+            <p class="form-note">首次使用？先在项目终端运行 <code>lifeagent init-admin</code>。</p>
+            <p class="form-error" id="login-error" role="alert" hidden></p>
+          </form>
+        </section>
+
+        <section class="chat-view" id="chat-view" aria-labelledby="chat-title" hidden>
+          <div class="conversation-heading">
+            <div>
+              <p class="eyebrow"><span class="eyebrow-line"></span>私人对话</p>
+              <h1 id="chat-title">你好，欢迎回来。</h1>
+              <p class="lead">你可以从任何一件小事开始说起。</p>
+            </div>
+            <span class="conversation-mark" aria-hidden="true">今</span>
+          </div>
+
+          <div class="history-tools">
+            <button class="quiet-button" id="load-older-button" type="button" hidden>加载更早的消息</button>
+          </div>
+          <ol class="message-list" id="message-list" aria-live="polite" aria-relevant="additions text"></ol>
+          <div class="empty-state" id="empty-state">
+            <span class="empty-mark" aria-hidden="true">···</span>
+            <p>这里还没有对话。</p>
+            <span>写下你正在想的事，我会从这里开始。</span>
+          </div>
+          <div class="activity-line" id="activity-line" role="status" aria-live="polite" hidden>
+            <span class="activity-pulse" aria-hidden="true"></span>
+            <span id="activity-text"></span>
+            <button id="retry-button" class="retry-button" type="button" hidden>用同一请求重试</button>
+          </div>
+
+          <form class="composer" id="message-form">
+            <label class="sr-only" for="message-input">写一条消息</label>
+            <textarea id="message-input" rows="1" maxlength="16000" placeholder="写下你想说的话……" required></textarea>
+            <button class="send-button" id="send-button" type="submit" aria-label="发送消息">
+              <span>发送</span><span aria-hidden="true">↗</span>
+            </button>
+            <p class="composer-hint">Enter 发送 · Shift + Enter 换行</p>
+          </form>
+        </section>
+      </main>
+
+      <footer class="page-footer">
+        <span>LifeAgent</span>
+        <span>本机运行 · 外部发送已关闭</span>
+      </footer>
+    </div>
+  </body>
+</html>

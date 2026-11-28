@@ -39,6 +39,8 @@ uv sync --locked --extra test --no-install-project
 \.venv\Scripts\python -m pytest
 ```
 
+启动后在浏览器打开 `http://127.0.0.1:8000`，使用初始化的管理员密码登录；当前版本提供中文移动端聊天页和 Mock 回复。
+
 `init-admin` 会通过隐藏交互输入初始化管理员密码（至少 12 个字符），仅保存 scrypt 摘要，不接受命令行密码参数，并且不能覆盖已初始化的管理员。请先执行迁移再初始化。
 
 目前仅接受 Mock provider；真实模型和渠道尚未实现。认证数据库迁移、`init-admin`、HTTP 登录/登出与 CSRF 校验，以及持久化幂等聊天 API、事件工作器、Mock 回复和历史恢复均已实现；当前 Python 3.12 测试集为 34 项且全部通过。手机聊天页面和独立 Uvicorn 进程启动尚未验证。

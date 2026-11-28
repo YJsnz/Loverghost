@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.auth.api import register_auth_routes
 from app.chat.api import register_chat_routes
@@ -56,6 +58,17 @@ def create_app(
     app.state.settings = app_settings
     app.state.clock = app_clock
     app.state.chat_worker = worker
+
+    web_root = Path(__file__).resolve().parent / "web"
+    app.mount(
+        "/static",
+        StaticFiles(directory=str(web_root / "static")),
+        name="static",
+    )
+
+    @app.get("/", include_in_schema=False)
+    def web_home() -> FileResponse:
+        return FileResponse(web_root / "index.html")
 
     register_auth_routes(app, database_path, app.state.clock, secure_cookies)
     register_chat_routes(app, database_path, app.state.clock)
