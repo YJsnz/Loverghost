@@ -13,12 +13,24 @@ const activityText = document.querySelector("#activity-text");
 const retryButton = document.querySelector("#retry-button");
 const sendButton = document.querySelector("#send-button");
 const loadOlderButton = document.querySelector("#load-older-button");
+const chatPanel = document.querySelector("#chat-panel");
+const memoryPanel = document.querySelector("#memory-panel");
+const chatTab = document.querySelector("#chat-tab");
+const memoryTab = document.querySelector("#memory-tab");
+const memoryList = document.querySelector("#memory-list");
+const memoryEmpty = document.querySelector("#memory-empty");
+const memoryCount = document.querySelector("#memory-count");
+const memorySearch = document.querySelector("#memory-search");
+const memoryNotice = document.querySelector("#memory-notice");
+const memoryCreateForm = document.querySelector("#memory-create-form");
+const refreshMemoriesButton = document.querySelector("#refresh-memories");
 
 const conversationId = "primary";
 let csrfToken = null;
 let nextCursor = null;
 let pendingSubmission = null;
 let activeWatchId = null;
+let memorySearchTimer = null;
 
 function showLogin(message = "") {
   csrfToken = null;
@@ -33,7 +45,239 @@ function showChat() {
   loginView.hidden = true;
   chatView.hidden = false;
   logoutButton.hidden = false;
+  setWorkspace("chat");
   messageInput.focus({ preventScroll: true });
+}
+
+function setWorkspace(tab) {
+  const showMemories = tab === "memory";
+  chatPanel.hidden = showMemories;
+  memoryPanel.hidden = !showMemories;
+  chatTab.classList.toggle("is-active", !showMemories);
+  memoryTab.classList.toggle("is-active", showMemories);
+  chatTab.setAttribute("aria-selected", String(!showMemories));
+  memoryTab.setAttribute("aria-selected", String(showMemories));
+  if (showMemories) void loadMemories();
+}
+
+function setMemoryNotice(message, kind = "normal") {
+  memoryNotice.textContent = message;
+  memoryNotice.hidden = !message;
+  memoryNotice.classList.toggle("is-error", kind === "error");
+}
+
+async function memoryRequest(url, options = {}) {
+  const response = await fetch(url, {
+    credentials: "same-origin",
+    ...options,
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.method && options.method !== "GET" ? { "X-CSRF-Token": csrfToken || "" } : {}),
+      ...(options.headers || {}),
+    },
+  });
+  if (response.status === 401) {
+    showLogin("登录已过期，请重新登录。");
+    throw new Error("登录已过期");
+  }
+  if (!response.ok) throw new Error(await readError(response));
+  return response.status === 204 ? null : response.json();
+}
+
+function memoryStatusLabel(status) {
+  return ({ proposed: "待确认", active: "已确认", superseded: "已更正", rejected: "已拒绝" })[status] || status;
+}
+
+function memoryText(memory) {
+  const value = memory.object?.value;
+  const detail = typeof value === "string" ? value : JSON.stringify(memory.object);
+  const label = ({ preference: "偏好", goal: "目标", plan: "计划" })[memory.predicate] || memory.predicate;
+  return `你 · ${label}：${detail || "（无内容）"}`;
+}
+
+function addMemoryButton(container, label, handler, danger = false) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  if (danger) button.classList.add("danger");
+  button.addEventListener("click", handler);
+  container.append(button);
+  return button;
+}
+
+function renderMemory(memory) {
+  const item = document.createElement("li");
+  item.className = "memory-card";
+  const top = document.createElement("div");
+  top.className = "memory-card-top";
+  const statement = document.createElement("p");
+  statement.className = "memory-statement";
+  statement.textContent = memoryText(memory);
+  const status = document.createElement("span");
+  status.className = `memory-status ${memory.status}`;
+  status.textContent = memoryStatusLabel(memory.status);
+  top.append(statement, status);
+  item.append(top);
+
+  const meta = document.createElement("div");
+  meta.className = "memory-meta";
+  const type = document.createElement("span");
+  type.textContent = memory.type;
+  const source = document.createElement("span");
+  source.textContent = memory.source_event_id
+    ? `来源事件 ${memory.source_event_id.slice(0, 8)}`
+    : "来源：你在记忆页添加或更正";
+  meta.append(type, source);
+  item.append(meta);
+
+  const actions = document.createElement("div");
+  actions.className = "memory-actions";
+  if (memory.status === "proposed") {
+    addMemoryButton(actions, "确认使用", () => changeMemory(memory, "confirm"));
+    addMemoryButton(actions, "拒绝", () => changeMemory(memory, "reject"), true);
+  }
+  if (memory.status === "active") {
+    addMemoryButton(actions, "更正", () => showCorrectionForm(item, memory));
+    addMemoryButton(actions, "删除", () => showDeletionReview(item, memory), true);
+  }
+  if (actions.childElementCount) item.append(actions);
+  memoryList.append(item);
+}
+
+async function loadMemories() {
+  const params = new URLSearchParams({ limit: "100" });
+  const query = memorySearch.value.trim();
+  if (query) params.set("query", query);
+  refreshMemoriesButton.disabled = true;
+  try {
+    const result = await memoryRequest(`/v1/memories?${params}`);
+    memoryList.replaceChildren();
+    for (const memory of result.memories) renderMemory(memory);
+    memoryCount.textContent = `${result.memories.length} 条`;
+    memoryEmpty.hidden = result.memories.length > 0;
+    setMemoryNotice("");
+  } catch (error) {
+    if (csrfToken !== null) setMemoryNotice(error.message || "无法读取记忆。", "error");
+  } finally {
+    refreshMemoriesButton.disabled = false;
+  }
+}
+
+async function changeMemory(memory, action, object = undefined) {
+  try {
+    const payload = { revision: memory.revision, action };
+    if (object !== undefined) payload.object = object;
+    await memoryRequest(`/v1/memories/${encodeURIComponent(memory.id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    setMemoryNotice(action === "confirm" ? "这条记忆已确认，会用于之后的对话。" : "记忆已更新。");
+    await loadMemories();
+  } catch (error) {
+    setMemoryNotice(error.message || "记忆更新失败。", "error");
+  }
+}
+
+function showCorrectionForm(card, memory) {
+  card.querySelector(".memory-inline-form")?.remove();
+  const form = document.createElement("form");
+  form.className = "memory-inline-form";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.maxLength = 1000;
+  input.required = true;
+  input.setAttribute("aria-label", "更正记忆内容");
+  input.value = typeof memory.object?.value === "string" ? memory.object.value : "";
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.textContent = "保存更正";
+  form.append(input, submit);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    await changeMemory(memory, "correct", { value: input.value.trim() });
+  });
+  card.append(form);
+  input.focus();
+}
+
+function showDeletionReview(card, memory) {
+  card.querySelector(".memory-delete-review")?.remove();
+  const review = document.createElement("div");
+  review.className = "memory-delete-review";
+  const label = document.createElement("label");
+  const includeSources = document.createElement("input");
+  includeSources.type = "checkbox";
+  const labelText = document.createElement("span");
+  labelText.textContent = "同时删除原对话和回复（会从历史中移除）";
+  label.append(includeSources, labelText);
+  const summary = document.createElement("p");
+  summary.className = "delete-summary";
+  summary.textContent = "先预览删除范围，预览有效期为 10 分钟。";
+  const actions = document.createElement("div");
+  actions.className = "memory-delete-actions";
+  const previewButton = document.createElement("button");
+  previewButton.type = "button";
+  previewButton.textContent = "预览范围";
+  const confirmButton = document.createElement("button");
+  confirmButton.type = "button";
+  confirmButton.className = "confirm-delete";
+  confirmButton.textContent = "确认删除";
+  confirmButton.hidden = true;
+  const cancelButton = document.createElement("button");
+  cancelButton.type = "button";
+  cancelButton.textContent = "取消";
+  actions.append(previewButton, confirmButton, cancelButton);
+  review.append(label, summary, actions);
+  card.append(review);
+
+  let previewToken = null;
+  let confirmationKey = null;
+  includeSources.addEventListener("change", () => {
+    previewToken = null;
+    confirmationKey = null;
+    confirmButton.hidden = true;
+    summary.textContent = "删除选项已变化，请重新预览范围。";
+  });
+  previewButton.addEventListener("click", async () => {
+    previewButton.disabled = true;
+    try {
+      const result = await memoryRequest("/v1/deletions/preview", {
+        method: "POST",
+        body: JSON.stringify({
+          object_type: "memory",
+          object_id: memory.id,
+          include_sources: includeSources.checked,
+        }),
+      });
+      previewToken = result.preview_token;
+      confirmationKey = idempotencyKey();
+      const count = result.counts;
+      summary.textContent = `范围：${count.memories} 条记忆${includeSources.checked ? `、${count.source_events} 个来源事件、${count.messages} 条对话消息` : "；原始对话保留，并阻止从来源事件重新提取"}。校验摘要 ${result.scope_hash.slice(0, 12)}…`;
+      confirmButton.hidden = false;
+    } catch (error) {
+      summary.textContent = error.message || "无法生成删除预览。";
+      confirmButton.hidden = true;
+    } finally {
+      previewButton.disabled = false;
+    }
+  });
+  confirmButton.addEventListener("click", async () => {
+    if (!previewToken || !confirmationKey) return;
+    confirmButton.disabled = true;
+    try {
+      await memoryRequest("/v1/deletions/confirm", {
+        method: "POST",
+        headers: { "Idempotency-Key": confirmationKey },
+        body: JSON.stringify({ preview_token: previewToken }),
+      });
+      setMemoryNotice("记忆已删除，相关索引和派生引用已清理。");
+      await loadMemories();
+    } catch (error) {
+      summary.textContent = error.message || "删除失败，请重新预览。";
+      confirmButton.disabled = false;
+    }
+  });
+  cancelButton.addEventListener("click", () => review.remove());
 }
 
 async function readError(response) {
@@ -315,6 +559,37 @@ loadOlderButton.addEventListener("click", async () => {
     setActivity(error.message || "无法加载更早的消息。", "error");
   } finally {
     loadOlderButton.disabled = false;
+  }
+});
+
+chatTab.addEventListener("click", () => setWorkspace("chat"));
+memoryTab.addEventListener("click", () => setWorkspace("memory"));
+refreshMemoriesButton.addEventListener("click", () => void loadMemories());
+memorySearch.addEventListener("input", () => {
+  window.clearTimeout(memorySearchTimer);
+  memorySearchTimer = window.setTimeout(() => void loadMemories(), 220);
+});
+memoryCreateForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = new FormData(memoryCreateForm);
+  const value = String(form.get("value") || "").trim();
+  if (!value) return;
+  try {
+    await memoryRequest("/v1/memories", {
+      method: "POST",
+      body: JSON.stringify({
+        type: String(form.get("type")),
+        subject: "user",
+        predicate: String(form.get("predicate")).trim(),
+        object: { value },
+      }),
+    });
+    memoryCreateForm.reset();
+    document.querySelector("#memory-predicate").value = "preference";
+    setMemoryNotice("已保存为待确认候选；确认前不会用于对话。 ");
+    await loadMemories();
+  } catch (error) {
+    setMemoryNotice(error.message || "记忆候选保存失败。", "error");
   }
 });
 

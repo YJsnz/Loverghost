@@ -12,6 +12,8 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert "本地 · Mock" in page.text
     assert "id=\"login-form\"" in page.text
     assert "id=\"message-form\"" in page.text
+    assert "id=\"memory-panel\"" in page.text
+    assert "明确说“记住”才会生成候选" in page.text
 
     stylesheet = client.get("/static/app.css")
     assert stylesheet.status_code == 200
@@ -26,3 +28,4 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert script.status_code == 200
     assert "content.textContent = item.content" in script.text
     assert "innerHTML" not in script.text
+    assert '"/v1/deletions/preview"' in script.text

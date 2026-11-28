@@ -6,9 +6,9 @@
 ## 当前结论
 
 - **产品规范：已形成可用基线。** 单用户、中文优先、默认 Mock/无外发、SQLite 持久化、分阶段验收和明确的安全边界都已写入文档。
-- **工程实现：M0 与 M1 本地功能已实现。** 除基础配置、SQLite WAL、Mock 接口外，当前版本包含管理员登录/CSRF、持久聊天、受限 Mock 工作器、预算账本、中文移动端 Web UI 和重启历史恢复。
-- **阶段：M0、M1 本地阶段门通过，M2 尚未开始。** CPython 3.12.16 虚拟环境与锁依赖已建立；当前测试集 44 项全部通过。独立 Uvicorn 与浏览器流程已在本机用合成数据库验证；真实模型、渠道与生产运行验证仍未进行。
-- **验证：** `D:\Code\loverghost-publish\.venv\Scripts\python.exe -m pytest` 返回 `44 passed in 6.50s`，无跳过项。M1 本机冒烟覆盖 healthz、登录、页面资源、聊天提交、Mock 回复、历史重载及登出；临时数据库检查 WAL/迁移/完整性通过。
+- **工程实现：M0、M1 本地功能已实现，M2 正在开发。** 当前还包括明确记忆候选、中文检索、确认/拒绝/更正、引用证据及删除预览/确认；生活事件/跨时区日期和自我活动证据尚未完成。
+- **阶段：M0、M1 本地阶段门通过；M2 部分能力已通过，阶段未完成。** CPython 3.12.16 虚拟环境与锁依赖已建立；当前测试集 53 项全部通过。独立 Uvicorn 与 M1/M2 浏览器流程已用合成数据库验证；真实模型、渠道与生产运行验证仍未进行。
+- **验证：** `D:\Code\loverghost-publish\.venv\Scripts\python.exe -m pytest` 返回 `53 passed in 9.84s`，无跳过项。M2 专项 9 项通过，覆盖明确提取、证据链、中文检索、更正、CSRF、双步删除、来源脱敏、作用范围变化与重启后残留检查。浏览器完成登录、记忆确认和删除范围预览；没有在浏览器中确认删除。
 - **外部能力：BLOCKED_EXTERNAL。** DeepSeek 实际模型/价格/结构化输出能力、NanoBot 版本/许可/通道能力、微信或其他真实渠道的入站/主动出站与合规性，规范均注明尚未核实。后续可先做官方资料与接口能力核查，任何真实付费调用、真实发送或部署仍需单独授权。
 
 ## 规范质量评估
@@ -64,7 +64,7 @@
 |---|---|---|
 | M0 基础 | 提供 Python 3.12；锁定依赖；完成配置校验、SQLite WAL/迁移、FakeClock、MockProvider、Channel 接口和 ADR | 单元测试及临时库迁移 PASS；独立 Uvicorn 的 M1 本机冒烟通过；NanoBot/微信为 `BLOCKED_EXTERNAL` |
 | M1 聊天闭环 | 本地管理员初始化与登录；单用户 Web 聊天、事件去重/租约、Mock 模型、结构化校验、预算门控、失败可见 | R01–R04、R11、R13；T01–T03 加认证、CSRF、API 契约及重启测试；44 项本机测试和浏览器 Mock E2E PASS |
-| M2 记忆与生活状态 | 来源明确的候选提取、中文检索、冲突更正、自我模型/世界事件、依赖追踪、删除预览/确认与抑制标记 | R05–R08；T04–T06、T20 加中文检索、事件正文删除、跨时区和备份后删除测试 |
+| M2 记忆与生活状态（进行中） | 来源明确的候选提取、中文检索、更正、依赖追踪和删除预览/确认已有本地实现；待补自我活动证据、生活事件/日期处理、时间状态和更完整的删除传播验收 | 已覆盖 R06/R07 的部分本地路径；R05、R08 及 T04–T06/T20 完整阶段门未通过 |
 | M3 意图与自主策略 | 持久意图状态机、FakeClock 调度、quiet hours、频次/类别权限、预算硬门控、显式反馈、发送前复核 | R09–R13、R18；T07–T11 加禁用默认无副作用、取消竞态、越权和状态机测试 |
 | M4 数字活动与受控成长 | 只读工具注册表、证据链、SSRF 防护、课程/经验记录、受限 DSL、隔离评估与人工批准 | R14–R17、R20；T12–T15 加工具授权、证据和回滚测试；生成代码仍默认禁用 |
 | M5 管理、备份与恢复 | 管理 UI、审计/成本/故障视图、导出、加密备份与恢复脚本、部署/运维文档 | R19、R21；T16 加恢复演练、删除重放和恢复后外发关闭测试 |
@@ -84,8 +84,10 @@
 - 系统 `py -0p` 仍仅列出 Python 3.14.3；项目 `D:\Code\loverghost-publish\.venv\Scripts\python.exe --version` 返回 Python 3.12.16，`sys.prefix` 指向项目 `.venv`，`sys.base_prefix` 指向项目 `.python`。
 - `git status`/`git log` 在克隆的工作区可用；项目基线、M0 代码和 Python 环境配置均已按中文提交信息推送至 `main`。
 - 当前完整 `pytest` 运行：44 项全部通过，无跳过。预算专项 8 项通过，工作器/预算联测 4 项通过。首次发现 Windows 环境缺少 IANA 时区数据库，已锁定 `tzdata` 依赖并验证修复。
+- 最新 M2 本地回归：53 项全部通过，无跳过（Python 3.12.16 / pytest 8.4.2 / 9.84 秒）；Node `--check` 与 `git diff --check` 通过。
 - 临时数据库迁移两次运行分别返回 `migration_applied` 和 `schema_up_to_date`；SQLite 报告 WAL 模式、schema v1、`integrity_check=ok`。临时文件位于系统 `%TEMP%`。
 - M1 已启动独立 Uvicorn 并使用合成临时数据库完成登录→聊天→重载历史→登出浏览器冒烟；未进行真实模型调用、外部渠道发送或部署。以上外部能力没有被标记为成功。
+- M2 本机浏览器冒烟：独立 Uvicorn `127.0.0.1:8766`，以合成候选登录后确认记忆、打开删除范围预览成功；仅操作临时数据库，之后关闭服务器并清理文件。自动化测试另验证确认删除、正文脱敏、索引移除、抑制重提取与重启后残留。
 
 ## M0 代码与测试映射
 
@@ -97,7 +99,7 @@
 | `app/settings.py` | `tests/unit/test_settings.py` | 默认关闭外部动作、严格字段、拒绝未实现 provider | PASS |
 | `app/main.py` | `tests/unit/test_main.py` | liveness 响应 | PASS |
 
-readiness、Web 聊天、登录和 Mock E2E 尚未完成，属于后续阶段。
+M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证已在 M1 实现，受保护的 readiness 端点仍待后续运维范围补齐。
 
 ## M1 已完成：认证、聊天与 Mock 预算门控
 
@@ -109,4 +111,6 @@ readiness、Web 聊天、登录和 Mock E2E 尚未完成，属于后续阶段。
 - 代码与测试路径：`app/auth/`、`app/chat/`、`app/web/`、`app/cli.py`、`app/main.py`、`spec/openapi.yaml`、`tests/unit/test_auth.py`、`tests/unit/test_auth_api.py`、`tests/unit/test_chat_api.py`、`tests/unit/test_chat_store.py`、`tests/unit/test_chat_worker.py`、`tests/unit/test_sessions.py`、`tests/unit/test_openapi.py`、`tests/unit/test_web.py`。
 - 阶段状态：M1 本地阶段门完成。用户聊天由 Mock 处理，日/月预算来自配置，预算时间按用户时区；实际外部模型价格和真实账单结算仍为 `BLOCKED_EXTERNAL`。
 - 本机浏览器冒烟：独立 Uvicorn `127.0.0.1:8765`，healthz、首页/静态资源、登录、POST 聊天、事件完成、两条历史消息重载、登出均成功；无浏览器 JS 控制台错误。仅使用合成数据与本地临时数据库。
-- 下一步：进入 M2，先实现来源可追踪的记忆候选、中文检索和确认/更正状态，再实现依赖追踪、删除预览/确认与重启验证。真实模型提取继续使用 Mock/确定性规则。
+- M2 已完成路径：`app/memory/`、`app/chat/worker.py`、`app/web/`、`tests/unit/test_memory.py`；当前仅接受窄范围的明确“记住”句式，候选默认 proposed，只有 active 记忆进入模型上下文，引用内容与指令隔离。
+- M2 待完成：自我模型/已验证活动与无执行证据时的回答边界；生活事件存取、日期精度/跨时区和更正后的当前状态；扩大依赖图删除范围与备份恢复后删除重放。阶段门通过前不进入 M3。
+- 需求映射（当前部分实现）：R06 → `app/memory/extraction.py`、`app/memory/store.py`、`tests/unit/test_memory.py`（候选、证据、中文检索、确认/更正）；R07 → `app/memory/deletion.py`、`app/memory/api.py`、`app/web/static/app.js`、`tests/unit/test_memory.py`（预览、双步确认、抑制、原文清除）。R05/R08 及 R06/R07 完整阶段门仍待完成。

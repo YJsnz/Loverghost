@@ -14,6 +14,7 @@ from app.auth.api import register_auth_routes
 from app.chat.api import register_chat_routes
 from app.chat.worker import ChatWorker
 from app.clock import Clock, SystemClock
+from app.memory.api import register_memory_routes
 from app.providers.mock import MockProvider
 from app.settings import Settings, load_settings
 
@@ -75,6 +76,7 @@ def create_app(
 
     register_auth_routes(app, database_path, app.state.clock, secure_cookies)
     register_chat_routes(app, database_path, app.state.clock)
+    register_memory_routes(app, database_path, app.state.clock)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

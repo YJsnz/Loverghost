@@ -1,0 +1,415 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+import sqlite3
+import unicodedata
+from datetime import datetime, timezone
+from typing import Any
+from uuid import UUID, uuid4, uuid5
+
+
+MEMORY_NAMESPACE = UUID("4d31ae12-9bdf-4c48-bd5c-fc90406eacb9")
+_WORD = re.compile(r"[\w]+", re.UNICODE)
+_CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]+")
+
+
+class MemoryNotFound(LookupError):
+    pass
+
+
+class MemoryConflict(ValueError):
+    pass
+
+
+def utc_text(value: datetime) -> str:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("memory timestamps must be timezone-aware")
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _json_object(value: dict[str, Any]) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _search_tokens(value: str) -> list[str]:
+    normalized = unicodedata.normalize("NFKC", value).lower()
+    tokens: list[str] = []
+    for word in _WORD.findall(normalized):
+        if _CJK.fullmatch(word):
+            if len(word) == 1:
+                tokens.append(word)
+            else:
+                tokens.extend(word[index : index + 2] for index in range(len(word) - 1))
+        else:
+            tokens.append(word)
+    return list(dict.fromkeys(tokens))
+
+
+def _search_text(subject: str, predicate: str, object_json: str) -> str:
+    return f"{subject} {predicate} {object_json}"
+
+
+def predicate_hash(subject: str, predicate: str) -> str:
+    payload = f"{subject.casefold()}\0{predicate.casefold()}".encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _insert_memory(
+    connection: sqlite3.Connection,
+    *,
+    memory_id: str,
+    memory_type: str,
+    subject: str,
+    predicate: str,
+    object_value: dict[str, Any],
+    source_event_id: str | None,
+    explicit: bool,
+    confidence: float,
+    importance: float,
+    status: str,
+    now: datetime,
+    supersedes: str | None = None,
+    valid_from: str | None = None,
+    valid_to: str | None = None,
+    expires_at: str | None = None,
+) -> str:
+    timestamp = utc_text(now)
+    object_json = _json_object(object_value)
+    connection.execute(
+        "INSERT INTO memories(id,type,subject,predicate,object_json,source_event_id,explicit,"
+        "confidence,importance,valid_from,valid_to,expires_at,status,supersedes,created_at,"
+        "updated_at,revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
+        (
+            memory_id,
+            memory_type,
+            subject,
+            predicate,
+            object_json,
+            source_event_id,
+            int(explicit),
+            confidence,
+            importance,
+            valid_from,
+            valid_to,
+            expires_at,
+            status,
+            supersedes,
+            timestamp,
+            timestamp,
+        ),
+    )
+    tokens = " ".join(_search_tokens(_search_text(subject, predicate, object_json)))
+    connection.execute(
+        "INSERT INTO memory_fts(memory_id,tokens) VALUES (?,?)", (memory_id, tokens)
+    )
+    if source_event_id:
+        connection.execute(
+            "INSERT OR IGNORE INTO dependencies(parent_type,parent_id,child_type,child_id) "
+            "VALUES ('event',?,'memory',?)",
+            (source_event_id, memory_id),
+        )
+    return memory_id
+
+
+def propose_memory(
+    connection: sqlite3.Connection,
+    *,
+    memory_type: str,
+    subject: str,
+    predicate: str,
+    object_value: dict[str, Any],
+    source_event_id: str | None,
+    explicit: bool,
+    confidence: float,
+    importance: float,
+    now: datetime,
+    memory_id: str | None = None,
+) -> str | None:
+    """Persist a candidate; proposals are never active without administrator review."""
+    if source_event_id is not None:
+        source = connection.execute("SELECT 1 FROM events WHERE id=?", (source_event_id,)).fetchone()
+        if source is None:
+            raise ValueError("memory source event does not exist")
+        suppressed = connection.execute(
+            "SELECT 1 FROM memory_suppressions WHERE source_event_id=? AND predicate_hash=?",
+            (source_event_id, predicate_hash(subject, predicate)),
+        ).fetchone()
+        if suppressed is not None:
+            return None
+    value = memory_id or str(uuid4())
+    _insert_memory(
+        connection,
+        memory_id=value,
+        memory_type=memory_type,
+        subject=subject,
+        predicate=predicate,
+        object_value=object_value,
+        source_event_id=source_event_id,
+        explicit=explicit,
+        confidence=confidence,
+        importance=importance,
+        status="proposed",
+        now=now,
+    )
+    timestamp = utc_text(now)
+    connection.execute(
+        "INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,"
+        "created_at) VALUES (?,?,?,?,?,?,?,?)",
+        (
+            str(uuid4()),
+            "system" if source_event_id else "admin",
+            "memory.proposed",
+            "memory",
+            value,
+            str(uuid4()),
+            "success",
+            timestamp,
+        ),
+    )
+    return value
+
+
+def _row_to_memory(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "type": row["type"],
+        "subject": row["subject"],
+        "predicate": row["predicate"],
+        "object": json.loads(row["object_json"]),
+        "source_event_id": row["source_event_id"],
+        "explicit": bool(row["explicit"]),
+        "confidence": row["confidence"],
+        "importance": row["importance"],
+        "valid_from": row["valid_from"],
+        "valid_to": row["valid_to"],
+        "expires_at": row["expires_at"],
+        "status": row["status"],
+        "supersedes": row["supersedes"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        "revision": row["revision"],
+    }
+
+
+def get_memory(connection: sqlite3.Connection, memory_id: str) -> dict[str, Any] | None:
+    row = connection.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
+    return None if row is None else _row_to_memory(row)
+
+
+def list_memories(
+    connection: sqlite3.Connection,
+    *,
+    now: datetime,
+    query: str = "",
+    status: str | None = None,
+    limit: int = 30,
+) -> list[dict[str, Any]]:
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be between 1 and 100")
+    parameters: list[Any] = [utc_text(now)]
+    clauses = [
+        "m.status!='deleted'",
+        "(m.expires_at IS NULL OR m.expires_at>?)",
+        "(m.valid_from IS NULL OR m.valid_from<=?)",
+        "(m.valid_to IS NULL OR m.valid_to>?)",
+    ]
+    parameters.extend([utc_text(now), utc_text(now)])
+    if status:
+        clauses.append("m.status=?")
+        parameters.append(status)
+    else:
+        clauses.append("m.status NOT IN ('rejected','superseded')")
+    tokens = _search_tokens(query)
+    if tokens:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM memory_fts f WHERE f.memory_id=m.id AND ("
+            + " OR ".join("f.tokens LIKE ? ESCAPE '\\'" for _ in tokens)
+            + "))"
+        )
+        for token in tokens:
+            escaped = token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            parameters.append(f"%{escaped}%")
+    sql = (
+        "SELECT m.* FROM memories m WHERE "
+        + " AND ".join(clauses)
+        + " ORDER BY m.importance DESC,m.updated_at DESC,m.id LIMIT ?"
+    )
+    parameters.append(1000 if tokens else limit)
+    rows = list(connection.execute(sql, parameters))
+    records = [_row_to_memory(row) for row in rows]
+    if tokens:
+        token_set = set(tokens)
+        now_dt = now.astimezone(timezone.utc)
+
+        def score(memory: dict[str, Any]) -> tuple[float, str]:
+            indexed = set(
+                _search_tokens(
+                    _search_text(
+                        memory["subject"], memory["predicate"], _json_object(memory["object"])
+                    )
+                )
+            )
+            relevance = len(token_set & indexed) / max(1, len(token_set))
+            updated = datetime.fromisoformat(memory["updated_at"]).astimezone(timezone.utc)
+            age_days = max(0.0, (now_dt - updated).total_seconds() / 86_400)
+            recency = math.exp(-age_days / 180)
+            source_quality = 1.0 if memory["explicit"] else memory["confidence"]
+            goal_match = 1.0 if memory["predicate"] == "goal" else 0.5
+            total = (
+                0.40 * relevance
+                + 0.20 * memory["importance"]
+                + 0.15 * recency
+                + 0.15 * source_quality
+                + 0.10 * goal_match
+            )
+            return total, memory["id"]
+
+        records.sort(key=score, reverse=True)
+    return records[:limit]
+
+
+def retrieve_active_context(
+    connection: sqlite3.Connection,
+    *,
+    query: str,
+    now: datetime,
+    max_hits: int = 8,
+    max_characters: int = 6000,
+) -> list[dict[str, Any]]:
+    candidates = list_memories(
+        connection,
+        now=now,
+        query=query,
+        status="active",
+        limit=max_hits,
+    )
+    selected: list[dict[str, Any]] = []
+    used = 0
+    for item in candidates:
+        context_item = {
+            "evidence_id": item["id"],
+            "subject": item["subject"],
+            "predicate": item["predicate"],
+            "object": item["object"],
+            "source_event_id": item["source_event_id"],
+        }
+        encoded = _json_object(context_item)
+        if used + len(encoded) > max_characters:
+            continue
+        selected.append(context_item)
+        used += len(encoded)
+    return selected
+
+
+def review_memory(
+    connection: sqlite3.Connection,
+    *,
+    memory_id: str,
+    revision: int,
+    status: str,
+    now: datetime,
+) -> dict[str, Any]:
+    if status not in {"active", "rejected"}:
+        raise ValueError("invalid review status")
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        row = connection.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
+        if row is None:
+            raise MemoryNotFound(memory_id)
+        if row["revision"] != revision or row["status"] != "proposed":
+            raise MemoryConflict("memory changed since it was loaded")
+        timestamp = utc_text(now)
+        connection.execute(
+            "UPDATE memories SET status=?,revision=revision+1,updated_at=? "
+            "WHERE id=? AND revision=? AND status='proposed'",
+            (status, timestamp, memory_id, revision),
+        )
+        connection.execute(
+            "INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,"
+            "created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (
+                str(uuid4()),
+                "admin",
+                f"memory.{status}",
+                "memory",
+                memory_id,
+                str(uuid4()),
+                "success",
+                timestamp,
+            ),
+        )
+        connection.commit()
+        return _row_to_memory(
+            connection.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
+        )
+    except Exception:
+        connection.rollback()
+        raise
+
+
+def correct_memory(
+    connection: sqlite3.Connection,
+    *,
+    memory_id: str,
+    revision: int,
+    object_value: dict[str, Any],
+    now: datetime,
+) -> dict[str, Any]:
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        row = connection.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
+        if row is None:
+            raise MemoryNotFound(memory_id)
+        if row["revision"] != revision or row["status"] != "active":
+            raise MemoryConflict("memory changed since it was loaded")
+        timestamp = utc_text(now)
+        connection.execute(
+            "UPDATE memories SET status='superseded',revision=revision+1,updated_at=? "
+            "WHERE id=? AND revision=?",
+            (timestamp, memory_id, revision),
+        )
+        new_id = str(uuid4())
+        _insert_memory(
+            connection,
+            memory_id=new_id,
+            memory_type=row["type"],
+            subject=row["subject"],
+            predicate=row["predicate"],
+            object_value=object_value,
+            source_event_id=None,
+            explicit=True,
+            confidence=1.0,
+            importance=row["importance"],
+            status="active",
+            now=now,
+            supersedes=memory_id,
+        )
+        connection.execute(
+            "INSERT INTO dependencies(parent_type,parent_id,child_type,child_id) "
+            "VALUES ('memory',?,'memory',?)",
+            (memory_id, new_id),
+        )
+        connection.execute(
+            "INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,"
+            "created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (
+                str(uuid4()),
+                "admin",
+                "memory.correct",
+                "memory",
+                memory_id,
+                str(uuid4()),
+                "success",
+                timestamp,
+            ),
+        )
+        connection.commit()
+        return _row_to_memory(
+            connection.execute("SELECT * FROM memories WHERE id=?", (new_id,)).fetchone()
+        )
+    except Exception:
+        connection.rollback()
+        raise

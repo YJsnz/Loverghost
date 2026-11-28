@@ -292,7 +292,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
   /v1/memories:
     get:
-      summary: Memory search
+      summary: Search current and proposed memories
       responses:
         '200':
           description: Success
@@ -310,6 +310,16 @@ paths:
         '429':
           description: Rate or budget limit
       parameters:
+      - name: query
+        in: query
+        schema:
+          type: string
+          maxLength: 200
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum: [proposed, active, superseded, rejected]
       - name: limit
         in: query
         schema:
@@ -317,10 +327,40 @@ paths:
           minimum: 1
           maximum: 100
           default: 30
-      - name: cursor
-        in: query
-        schema:
-          type: string
+    post:
+      summary: Create a proposed memory
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                type:
+                  type: string
+                  enum: [working, episodic, semantic, profile, affective_context, relationship, prospective, procedural, self, reflection]
+                subject: {type: string, minLength: 1, maxLength: 120}
+                predicate: {type: string, minLength: 1, maxLength: 120}
+                object: {type: object}
+                source_event_id: {type: [string, 'null']}
+                importance: {type: number, minimum: 0, maximum: 1, default: 0.5}
+              required: [type, subject, predicate, object]
+      responses:
+        '201':
+          description: Proposed memory awaiting review
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MemoryRecord'}
+        '400': {description: Invalid input}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF check failed}
+        '409': {description: Source is suppressed}
   /v1/intentions:
     get:
       summary: Intentions
@@ -644,31 +684,18 @@ paths:
               - key
               - revision
               - value
-  /v1/memories/{id}:
+  /v1/memories/{memory_id}:
     patch:
-      summary: Correct memory
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema: *id001
-        '400':
-          description: Invalid request
-        '401':
-          description: Unauthorized
-        '403':
-          description: Forbidden
-        '409':
-          description: Conflict
-        '429':
-          description: Rate or budget limit
+      summary: Confirm, reject, or correct memory
       parameters:
-      - name: id
+      - name: memory_id
         in: path
         required: true
-        schema:
-          type: string
+        schema: {type: string}
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
       requestBody:
         required: true
         content:
@@ -677,24 +704,35 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                revision: *id003
-                object: {}
-                status:
-                  enum:
-                  - active
-                  - rejected
-              required:
-              - revision
-              - object
+                revision: {type: integer, minimum: 1}
+                action: {type: string, enum: [confirm, reject, correct]}
+                object: {type: [object, 'null']}
+              required: [revision, action]
+      responses:
+        '200':
+          description: Updated memory record
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MemoryRecord'}
+        '400': {description: Invalid request}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF check failed}
+        '404': {description: Memory not found}
+        '409': {description: Revision conflict}
   /v1/deletions/preview:
     post:
-      summary: Preview deletion
+      summary: Preview memory deletion and source scope
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
       responses:
         '200':
           description: Success
           content:
             application/json:
-              schema: *id001
+              schema: {$ref: '#/components/schemas/DeletionPreviewResponse'}
         '400':
           description: Invalid request
         '401':
@@ -713,7 +751,9 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                object_type: *id002
+                object_type:
+                  type: string
+                  const: memory
                 object_id: *id002
                 include_sources:
                   type: boolean
@@ -723,13 +763,22 @@ paths:
               - include_sources
   /v1/deletions/confirm:
     post:
-      summary: Confirm deletion
+      summary: Confirm an unexpired deletion preview
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
       responses:
-        '202':
-          description: Success
+        '200':
+          description: Deletion committed
           content:
             application/json:
-              schema: *id001
+              schema: {$ref: '#/components/schemas/DeletionResultResponse'}
         '400':
           description: Invalid request
         '401':
@@ -740,13 +789,6 @@ paths:
           description: Conflict
         '429':
           description: Rate or budget limit
-      parameters:
-      - name: Idempotency-Key
-        in: header
-        required: true
-        schema:
-          type: string
-          maxLength: 128
       requestBody:
         required: true
         content:
@@ -991,6 +1033,54 @@ components:
         error_code:
           type: [string, 'null']
       required: [event_id, status, error_code]
+    MemoryRecord:
+      type: object
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        type: {type: string}
+        subject: {type: string}
+        predicate: {type: string}
+        object: {type: object}
+        source_event_id: {type: [string, 'null']}
+        explicit: {type: boolean}
+        confidence: {type: number}
+        importance: {type: number}
+        valid_from: {type: [string, 'null'], format: date-time}
+        valid_to: {type: [string, 'null'], format: date-time}
+        expires_at: {type: [string, 'null'], format: date-time}
+        status: {type: string, enum: [proposed, active, superseded, rejected, deleted]}
+        supersedes: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        revision: {type: integer, minimum: 1}
+      required: [id, type, subject, predicate, object, source_event_id, explicit, confidence, importance, valid_from, valid_to, expires_at, status, supersedes, created_at, updated_at, revision]
+    DeletionPreviewResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        preview_token: {type: string}
+        scope_hash: {type: string}
+        expires_at: {type: string, format: date-time}
+        include_sources: {type: boolean}
+        counts: {$ref: '#/components/schemas/DeletionCounts'}
+      required: [preview_token, scope_hash, expires_at, include_sources, counts]
+    DeletionCounts:
+      type: object
+      additionalProperties: false
+      properties:
+        memories: {type: integer, minimum: 0}
+        source_events: {type: integer, minimum: 0}
+        messages: {type: integer, minimum: 0}
+      required: [memories, source_events, messages]
+    DeletionResultResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        status: {type: string, const: deleted}
+        counts: {$ref: '#/components/schemas/DeletionCounts'}
+        scope_hash: {type: string}
+      required: [status, counts, scope_hash]
   securitySchemes:
     bearerAuth:
       type: http
