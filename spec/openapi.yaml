@@ -709,6 +709,47 @@ paths:
               schema: {$ref: '#/components/schemas/WorldEventRecord'}
         '401': {description: Unauthorized}
         '404': {description: Event not found}
+    put:
+      summary: Correct an event while retaining its historical version
+      parameters:
+      - name: event_id
+        in: path
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 120}
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                revision: {type: integer, minimum: 1}
+                title: {type: string, minLength: 1, maxLength: 120}
+                start_at: {type: [string, 'null'], maxLength: 10}
+                end_at: {type: [string, 'null'], maxLength: 10}
+                time_precision: {type: string, enum: [date, month, unknown]}
+                timezone: {type: string, minLength: 1, maxLength: 80}
+              required: [revision, title, time_precision, timezone]
+      responses:
+        '200':
+          description: Corrected current version with the previous version retained
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorldEventRecord'}
+        '400': {description: Invalid event content or timezone}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF check failed}
+        '404': {description: Event not found}
+        '409': {description: Revision changed or idempotency conflict}
     patch:
       summary: Update a life event status
       parameters:
@@ -1528,8 +1569,9 @@ components:
       type: object
       additionalProperties: false
       properties:
-        kind: {type: string, enum: [explicit_user_statement, administrator_entry]}
+        kind: {type: string, enum: [explicit_user_statement, administrator_entry, administrator_correction]}
         source_event_id: {type: [string, 'null'], maxLength: 120}
+        supersedes_event_id: {type: [string, 'null'], maxLength: 120}
       required: [kind]
     WorldEventListResponse:
       type: object

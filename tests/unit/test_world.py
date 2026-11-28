@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.admin import initialize_admin
+from app.autonomy.motivation import refresh_motivated_intentions
 from app.chat.store import enqueue_message
 from app.chat.worker import ChatWorker
 from app.clock import FakeClock
@@ -470,3 +471,153 @@ def test_world_event_api_is_protected_and_idempotent(tmp_path) -> None:
         assert uncertain.json()["time_precision"] == "unknown"
         assert uncertain.json()["start_at"] is None
         assert uncertain.json()["overdue"] is False
+
+
+def test_world_event_correction_preserves_history_and_cancels_stale_followup(tmp_path) -> None:
+    database = tmp_path / "lifeagent.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        original = create_world_event(
+            connection,
+            title="课程考试",
+            start_at="2026-05-02",
+            end_at=None,
+            time_precision="date",
+            timezone_name="Asia/Shanghai",
+            source_event_id=None,
+            idempotency_key="correction-source-event",
+            now=NOW,
+        )
+        assert refresh_motivated_intentions(
+            connection,
+            now=NOW,
+            enabled=True,
+            allowed_categories=("world_followup", "intention_reminder"),
+        ) == 1
+        intention = connection.execute(
+            "SELECT id FROM intentions WHERE origin='motivation.care'"
+        ).fetchone()
+        assert intention is not None
+        connection.execute(
+            "INSERT INTO intentions(id,title,origin,goal,scope_json,status,evidence_json,"
+            "created_at,updated_at) VALUES (?,?,?,?,?,'paused','[]',?,?)",
+            (
+                "user-event-followup",
+                "准备考试材料",
+                "user",
+                "确认课程考试需要的材料",
+                json.dumps({"kind": "local_reminder", "world_event_id": original["id"]}),
+                NOW.isoformat(),
+                NOW.isoformat(),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO actions(id,event_id,intention_id,kind,score,reason_code,evidence_json,"
+            "decision_json,status,expires_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "correction-followup-action",
+                None,
+                intention["id"],
+                "notify",
+                0.5,
+                "test_followup",
+                "[]",
+                "{}",
+                "queued",
+                "2026-05-02T22:00:00+08:00",
+                NOW.isoformat(),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO outbox(id,action_id,message_id,channel,target_ref,payload_json,status,"
+            "attempts,created_at,updated_at) VALUES (?,?,NULL,?,?,?,'pending',0,?,?)",
+            (
+                "correction-followup-outbox",
+                "correction-followup-action",
+                "personal_wechat",
+                "owner",
+                '{"text":"旧日期跟进"}',
+                NOW.isoformat(),
+                NOW.isoformat(),
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    correction = {
+        "revision": original["revision"],
+        "title": "课程考试",
+        "start_at": "2026-05-05",
+        "end_at": None,
+        "time_precision": "date",
+        "timezone": "Asia/Shanghai",
+    }
+    with TestClient(create_app(db_path=database)) as client:
+        unauthenticated = client.put(
+            f"/v1/world/events/{original['id']}",
+            json=correction,
+            headers={"Idempotency-Key": "unauthenticated-event-correction"},
+        )
+        assert unauthenticated.status_code == 401
+        csrf = _login(client)
+        headers = {
+            "X-CSRF-Token": csrf,
+            "Idempotency-Key": "course-exam-correction-1",
+        }
+        csrf_rejected = client.put(
+            f"/v1/world/events/{original['id']}",
+            json=correction,
+            headers={"X-CSRF-Token": "invalid", "Idempotency-Key": "invalid-csrf-correction"},
+        )
+        assert csrf_rejected.status_code == 403
+        updated = client.put(
+            f"/v1/world/events/{original['id']}", json=correction, headers=headers
+        )
+        assert updated.status_code == 200
+        current = updated.json()
+        assert current["id"] != original["id"]
+        assert current["title"] == "课程考试"
+        assert current["start_at"] == "2026-05-05"
+        assert current["status"] == "planned"
+        assert {
+            "kind": "administrator_correction",
+            "source_event_id": None,
+            "supersedes_event_id": original["id"],
+        } in current["evidence"]
+
+        replay = client.put(
+            f"/v1/world/events/{original['id']}", json=correction, headers=headers
+        )
+        assert replay.status_code == 200
+        assert replay.json()["id"] == current["id"]
+        stale = client.put(
+            f"/v1/world/events/{original['id']}",
+            json={**correction, "title": "错误旧版本"},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "stale-event-correction"},
+        )
+        assert stale.status_code == 409
+        old = client.get(f"/v1/world/events/{original['id']}").json()
+        assert old["status"] == "cancelled"
+        assert old["superseded_by"] == current["id"]
+        visible_ids = {item["id"] for item in client.get("/v1/world/events").json()["events"]}
+        assert original["id"] not in visible_ids
+        assert current["id"] in visible_ids
+
+    connection = open_database(database)
+    try:
+        assert connection.execute(
+            "SELECT status FROM intentions WHERE id=?", (intention["id"],)
+        ).fetchone()[0] == "cancelled"
+        assert connection.execute(
+            "SELECT status FROM intentions WHERE id='user-event-followup'"
+        ).fetchone()[0] == "cancelled"
+        assert connection.execute(
+            "SELECT status FROM outbox WHERE id='correction-followup-outbox'"
+        ).fetchone()[0] == "cancelled"
+        assert connection.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE operation='world_event.corrected'"
+        ).fetchone()[0] == 1
+    finally:
+        connection.close()

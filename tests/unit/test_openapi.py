@@ -47,6 +47,7 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/state", "get"),
         ("/v1/world/events", "get"),
         ("/v1/world/events", "post"),
+        ("/v1/world/events/{event_id}", "put"),
         ("/v1/world/events/{event_id}", "patch"),
         ("/v1/intentions", "get"),
         ("/v1/intentions", "post"),

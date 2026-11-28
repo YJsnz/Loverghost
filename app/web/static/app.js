@@ -379,8 +379,34 @@ function renderWorldEvent(event) {
     evidence.textContent = `来源对话 ${source.slice(0, 8)}`;
     item.append(evidence);
   }
+  const correction = event.evidence?.find(
+    (evidence) => evidence.kind === "administrator_correction" && evidence.supersedes_event_id,
+  );
+  if (correction) {
+    const history = document.createElement("details");
+    history.className = "world-event-history";
+    const summary = document.createElement("summary");
+    summary.textContent = "查看更正前版本";
+    const historyContent = document.createElement("div");
+    history.append(summary, historyContent);
+    let loaded = false;
+    history.addEventListener("toggle", () => {
+      if (history.open && !loaded) {
+        loaded = true;
+        void appendWorldEventHistory(correction.supersedes_event_id, historyContent, 1);
+      }
+    });
+    item.append(history);
+  }
   const actions = document.createElement("div");
   actions.className = "world-event-actions";
+  if (["planned", "ongoing", "unknown"].includes(event.status) && !event.superseded_by) {
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.textContent = "编辑 / 改期";
+    edit.addEventListener("click", () => showWorldCorrectionForm(item, event));
+    actions.append(edit);
+  }
   if (event.status === "planned") {
     addWorldStatusButton(actions, event, "进行中", "ongoing");
     addWorldStatusButton(actions, event, "标记完成", "completed");
@@ -396,6 +422,153 @@ function renderWorldEvent(event) {
   }
   if (actions.childElementCount) item.append(actions);
   worldEventList.append(item);
+}
+
+async function appendWorldEventHistory(eventId, container, depth) {
+  if (depth > 8) {
+    const limit = document.createElement("p");
+    limit.className = "world-event-meta";
+    limit.textContent = "更正历史超过页面展示层数。";
+    container.append(limit);
+    return;
+  }
+  try {
+    const event = await memoryRequest(`/v1/world/events/${encodeURIComponent(eventId)}`);
+    const version = document.createElement("section");
+    version.className = "world-event-history-version";
+    const title = document.createElement("p");
+    title.textContent = `历史版本 ${depth}：${event.title} · ${worldEventStatus(event)}`;
+    const date = event.start_at || "日期尚未确定";
+    const precision = event.time_precision === "month" ? "（仅精确到月份）" : "";
+    const meta = document.createElement("p");
+    meta.className = "world-event-meta";
+    meta.textContent = `${date}${precision} · ${event.timezone} · 修订 ${event.revision}`;
+    version.append(title, meta);
+    const prior = event.evidence?.find(
+      (evidence) => evidence.kind === "administrator_correction" && evidence.supersedes_event_id,
+    );
+    if (prior) {
+      const older = document.createElement("button");
+      older.type = "button";
+      older.className = "world-event-history-older";
+      older.textContent = "展开更早版本";
+      const olderContent = document.createElement("div");
+      older.addEventListener("click", async () => {
+        older.disabled = true;
+        await appendWorldEventHistory(prior.supersedes_event_id, olderContent, depth + 1);
+        older.replaceWith(olderContent);
+      }, { once: true });
+      version.append(older, olderContent);
+    }
+    container.append(version);
+  } catch (error) {
+    const message = document.createElement("p");
+    message.className = "world-event-meta";
+    message.textContent = error.message || "暂时无法读取更正历史。";
+    container.append(message);
+  }
+}
+
+function showWorldCorrectionForm(card, worldEvent) {
+  card.querySelector(".world-event-edit-form")?.remove();
+  const form = document.createElement("form");
+  form.className = "world-event-edit-form";
+  const hint = document.createElement("p");
+  hint.className = "state-form-hint";
+  hint.textContent = "保存会生成一个更正版本并保留旧记录；旧版本尚未发送的自动跟进会撤销。";
+  form.append(hint);
+
+  const addField = (labelText, name, value, placeholder = "") => {
+    const label = document.createElement("label");
+    label.textContent = labelText;
+    const input = document.createElement("input");
+    input.name = name;
+    input.value = value || "";
+    input.maxLength = name === "title" ? 120 : name === "timezone" ? 80 : 10;
+    input.required = name === "title" || name === "timezone";
+    if (placeholder) input.placeholder = placeholder;
+    form.append(label, input);
+    return input;
+  };
+  const title = addField("事项", "title", worldEvent.title);
+  const start = addField("开始日期或月份", "start_at", worldEvent.start_at, "2026-12-15 或 2026-12");
+  const end = addField("结束日期或月份（可选）", "end_at", worldEvent.end_at);
+  const precisionLabel = document.createElement("label");
+  precisionLabel.textContent = "日期精度";
+  const precision = document.createElement("select");
+  precision.name = "time_precision";
+  for (const [value, text] of [["date", "具体日期"], ["month", "仅知道月份"], ["unknown", "日期尚未确定"]]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = text;
+    option.selected = value === worldEvent.time_precision;
+    precision.append(option);
+  }
+  form.append(precisionLabel, precision);
+  const timezone = addField("时区", "timezone", worldEvent.timezone, "Asia/Shanghai");
+  const buttons = document.createElement("div");
+  buttons.className = "world-event-edit-actions";
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.textContent = "保存更正";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "取消编辑";
+  cancel.addEventListener("click", () => form.remove());
+  buttons.append(save, cancel);
+  form.append(buttons);
+
+  const syncPrecision = () => {
+    const known = precision.value !== "unknown";
+    start.required = known;
+    start.disabled = !known;
+    end.disabled = !known;
+    if (!known) {
+      start.value = "";
+      end.value = "";
+    }
+  };
+  precision.addEventListener("change", syncPrecision);
+  syncPrecision();
+
+  let pending = null;
+  form.addEventListener("input", () => { pending = null; });
+  form.addEventListener("change", () => { pending = null; });
+  form.addEventListener("submit", async (submitEvent) => {
+    submitEvent.preventDefault();
+    if (!pending) {
+      const values = new FormData(form);
+      const timePrecision = String(values.get("time_precision"));
+      pending = {
+        key: idempotencyKey(),
+        body: {
+          revision: worldEvent.revision,
+          title: String(values.get("title") || "").trim(),
+          start_at: timePrecision === "unknown" ? null : String(values.get("start_at") || "").trim() || null,
+          end_at: timePrecision === "unknown" ? null : String(values.get("end_at") || "").trim() || null,
+          time_precision: timePrecision,
+          timezone: String(values.get("timezone") || "").trim(),
+        },
+      };
+    }
+    save.disabled = true;
+    try {
+      await memoryRequest(`/v1/world/events/${encodeURIComponent(worldEvent.id)}`, {
+        method: "PUT",
+        headers: { "Idempotency-Key": pending.key },
+        body: JSON.stringify(pending.body),
+      });
+      pending = null;
+      setStateNotice("安排更正已保存；旧记录保留在历史中，尚未发送的旧版跟进已撤销。 ");
+      await loadWorldState();
+    } catch (error) {
+      setStateNotice(`${error.message || "安排更正失败"}；保持内容不变重试会复用同一请求键。`, "error");
+    } finally {
+      save.disabled = false;
+    }
+  });
+  card.append(form);
+  title.focus({ preventScroll: true });
 }
 
 function addWorldStatusButton(container, worldEvent, label, status) {

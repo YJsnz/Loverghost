@@ -13,12 +13,14 @@ from app.world import (
     WorldEventConflict,
     WorldEventNotFound,
     create_world_event,
+    correct_world_event,
     get_world_event,
     list_world_events,
     update_world_event_status,
 )
 from app.world_schemas import (
     SelfStateResponse,
+    WorldEventCorrectionRequest,
     WorldEventCreateRequest,
     WorldEventListResponse,
     WorldEventRecord,
@@ -166,6 +168,50 @@ def register_world_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> No
             return error_response(409, "event_conflict", "安排已变化或请求键冲突，请刷新后重试")
         except ValueError:
             return error_response(400, "invalid_world_event", "安排状态无效")
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return WorldEventRecord(**result)
+
+    @app.put(
+        "/v1/world/events/{event_id}",
+        response_model=WorldEventRecord,
+        summary="更正一项生活安排并保留历史版本",
+    )
+    def correct_event(
+        payload: WorldEventCorrectionRequest,
+        request: Request,
+        response: Response,
+        event_id: str = Path(..., min_length=1, max_length=120),
+        idempotency_key: str = Header(
+            ..., alias="Idempotency-Key", min_length=1, max_length=128
+        ),
+    ) -> WorldEventRecord | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            if not request_csrf_is_valid(session, request):
+                return error_response(403, "csrf_invalid", "CSRF 令牌无效")
+            result = correct_world_event(
+                connection,
+                event_id=event_id,
+                revision=payload.revision,
+                title=payload.title,
+                start_at=payload.start_at,
+                end_at=payload.end_at,
+                time_precision=payload.time_precision,
+                timezone_name=payload.timezone,
+                idempotency_key=idempotency_key,
+                now=clock.now(),
+            )
+        except WorldEventNotFound:
+            return error_response(404, "not_found", "未找到生活安排")
+        except WorldEventConflict:
+            return error_response(409, "event_conflict", "安排已变化或请求键冲突，请刷新后重试")
+        except ValueError:
+            return error_response(400, "invalid_world_event", "安排内容、日期或时区无效")
         finally:
             connection.close()
         response.headers["Cache-Control"] = "no-store"

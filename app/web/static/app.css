@@ -199,6 +199,19 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 .world-event-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 9px; }
 .world-event-actions button { border: 0; padding: 3px 0; background: transparent; color: var(--pine); cursor: pointer; font-size: 10px; text-decoration: underline; text-underline-offset: 2px; }
 .world-event-actions button:disabled { opacity: .55; cursor: wait; }
+.world-event-edit-form { display: grid; gap: 8px; margin-top: 13px; padding: 12px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface); }
+.world-event-edit-form label { color: var(--ink); font-size: 10px; }
+.world-event-edit-form input, .world-event-edit-form select { width: 100%; min-height: 38px; border: 1px solid var(--line); border-radius: 3px; padding: 8px 9px; background: var(--surface); color: var(--ink); font-size: 12px; }
+.world-event-edit-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 3px; }
+.world-event-edit-actions button { min-height: 36px; border: 1px solid var(--line); border-radius: 3px; padding: 7px 11px; background: var(--surface); color: var(--pine); cursor: pointer; font-size: 11px; }
+.world-event-edit-actions button[type="submit"] { border-color: var(--pine); background: var(--pine); color: white; }
+.world-event-edit-actions button:disabled { opacity: .6; cursor: wait; }
+.world-event-history { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 10px; }
+.world-event-history summary { width: fit-content; cursor: pointer; color: var(--pine); }
+.world-event-history-version { margin-top: 9px; padding-left: 10px; border-left: 2px solid var(--line); }
+.world-event-history-version > p:first-child { margin: 0; color: var(--ink); font-size: 11px; line-height: 1.6; }
+.world-event-history-older { margin-top: 5px; border: 0; padding: 4px 0; background: transparent; color: var(--pine); cursor: pointer; font-size: 10px; text-decoration: underline; text-underline-offset: 2px; }
+.world-event-history-older:disabled { opacity: .55; cursor: wait; }
 .state-add { margin-top: 16px; }
 .state-add form { grid-template-columns: 1fr; }
 .state-form-hint { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.7; }

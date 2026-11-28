@@ -371,6 +371,172 @@ def create_world_event(
         raise
 
 
+def _cancel_event_followups(
+    connection: sqlite3.Connection, *, event_id: str, timestamp: str
+) -> None:
+    rows = connection.execute(
+        "SELECT id,scope_json FROM intentions "
+        "WHERE status IN ('proposed','ready','running','waiting','blocked','paused')"
+    ).fetchall()
+    for row in rows:
+        try:
+            scope = json.loads(row["scope_json"])
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if not isinstance(scope, dict) or scope.get("world_event_id") != event_id:
+            continue
+        changed = connection.execute(
+            "UPDATE intentions SET status='cancelled',next_run_at=NULL,lease_token=NULL,"
+            "lease_until=NULL,revision=revision+1,updated_at=? WHERE id=? "
+            "AND status IN ('proposed','ready','running','waiting','blocked','paused')",
+            (timestamp, row["id"]),
+        ).rowcount
+        if not changed:
+            continue
+        connection.execute(
+            "UPDATE outbox SET status='cancelled',next_run_at=NULL,lease_token=NULL,"
+            "lease_until=NULL,updated_at=? WHERE status='pending' AND action_id IN "
+            "(SELECT id FROM actions WHERE intention_id=?)",
+            (timestamp, row["id"]),
+        )
+
+
+def correct_world_event(
+    connection: sqlite3.Connection,
+    *,
+    event_id: str,
+    revision: int,
+    title: str,
+    start_at: str | None,
+    end_at: str | None,
+    time_precision: str,
+    timezone_name: str,
+    idempotency_key: str,
+    now: datetime,
+) -> dict[str, Any]:
+    if not idempotency_key or len(idempotency_key) > 128 or revision < 1:
+        raise ValueError("invalid correction request")
+    title = title.strip()
+    if not title or len(title) > 120:
+        raise ValueError("event title is invalid")
+    validate_date_value(start_at, time_precision)
+    if end_at is not None:
+        validate_date_value(end_at, time_precision)
+        if start_at is None or end_at < start_at:
+            raise ValueError("event end is before its start")
+
+    request_json = _canonical(
+        {
+            "event_id": event_id,
+            "revision": revision,
+            "title": title,
+            "start_at": start_at,
+            "end_at": end_at,
+            "time_precision": time_precision,
+            "timezone": timezone_name,
+        }
+    )
+    request_hash = hashlib.sha256(request_json.encode("utf-8")).hexdigest()
+    key_hash = hashlib.sha256(idempotency_key.encode("utf-8")).digest()
+    timestamp = utc_text(now)
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        prior = connection.execute(
+            "SELECT request_hash,event_id FROM world_event_requests WHERE idempotency_key_hash=?",
+            (key_hash,),
+        ).fetchone()
+        if prior is not None:
+            if prior["request_hash"] != request_hash:
+                raise WorldEventConflict("idempotency key was reused for another correction")
+            row = connection.execute(
+                "SELECT * FROM world_events WHERE id=?", (prior["event_id"],)
+            ).fetchone()
+            if row is None:
+                raise WorldEventNotFound(prior["event_id"])
+            connection.commit()
+            result = _event_from_row(row)
+            result["overdue"] = _is_overdue(result, now)
+            return result
+
+        previous = connection.execute(
+            "SELECT * FROM world_events WHERE id=?", (event_id,)
+        ).fetchone()
+        if previous is None:
+            raise WorldEventNotFound(event_id)
+        if previous["revision"] != revision:
+            raise WorldEventConflict("world event revision changed")
+        if previous["superseded_by"] is not None or previous["status"] not in {
+            "planned",
+            "ongoing",
+            "unknown",
+        }:
+            raise WorldEventConflict("only a current editable event can be corrected")
+
+        replacement_id = str(uuid4())
+        replacement_status = (
+            "unknown"
+            if time_precision == "unknown"
+            else "ongoing"
+            if previous["status"] == "ongoing"
+            else "planned"
+        )
+        _insert_event(
+            connection,
+            event_id=replacement_id,
+            title=title,
+            start_at=start_at,
+            end_at=end_at,
+            time_precision=time_precision,
+            timezone_name=timezone_name,
+            source_event_id=None,
+            now=now,
+            status=replacement_status,
+            evidence_extra={
+                "kind": "administrator_correction",
+                "supersedes_event_id": event_id,
+            },
+        )
+        connection.execute(
+            "UPDATE world_events SET status='cancelled',superseded_by=?,revision=revision+1,"
+            "updated_at=? WHERE id=? AND revision=?",
+            (replacement_id, timestamp, event_id, revision),
+        )
+        _cancel_event_followups(
+            connection, event_id=event_id, timestamp=timestamp
+        )
+        connection.execute(
+            "INSERT INTO world_event_requests(idempotency_key_hash,request_hash,event_id,created_at) "
+            "VALUES (?,?,?,?)",
+            (key_hash, request_hash, replacement_id, timestamp),
+        )
+        connection.execute(
+            "INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                str(uuid4()),
+                "admin",
+                "world_event.corrected",
+                "world_event",
+                event_id,
+                replacement_id,
+                "success",
+                timestamp,
+            ),
+        )
+        connection.commit()
+        result = _event_from_row(
+            connection.execute(
+                "SELECT * FROM world_events WHERE id=?", (replacement_id,)
+            ).fetchone()
+        )
+        result["overdue"] = _is_overdue(result, now)
+        return result
+    except Exception:
+        if connection.in_transaction:
+            connection.rollback()
+        raise
+
+
 def update_world_event_status(
     connection: sqlite3.Connection,
     *,
