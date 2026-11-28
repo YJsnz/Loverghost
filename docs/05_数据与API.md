@@ -10,6 +10,8 @@
 | memories/memory_fts/dependencies | 记忆及来源、检索、派生追踪 |
 | state_snapshots/world_events | 认知状态、生活事件与 revision |
 | intentions/actions/outbox | 持久意图、策略依据、出站发送状态 |
+| public_sources/tool_runs/growth_requests | 只读公开资料摘录、真实结果证据、读取幂等与中断状态 |
+| learning_task_attempts/growth_mutation_requests | 有证据的学习尝试、成长写请求幂等 |
 | approvals/tool_runs | 操作授权和真实执行结果 |
 | model_calls/budget_periods | 费用预留、使用、账单对账 |
 | skills/learning_tasks/experiences/feedback | 发展与学习、评估 |
@@ -34,3 +36,9 @@
 `GET /v1/intentions` 读取持久意图；`POST /v1/intentions` 创建 `proposed` 意图并要求 CSRF、幂等键；`POST /v1/intentions/{id}/transition` 通过 revision 执行 start/pause/resume/complete/cancel。complete 仅记录用户明确完成确认，不声称工具执行。启用全局开关并将 `intention_reminder` 加入 `allowed_categories` 后，FakeClock 可验证的 scheduler 在到期时排入本地 Web outbox；下一轮再次检查权限后写入 Web 聊天，不访问外部渠道。`POST /v1/feedback` 接受对现有 action 的显式 helpful/irrelevant/disturbing/stop 反馈；stop 会持久禁用该类别，并取消尚未发送的同类 outbox。其他显式反馈按类别/用户时段更新持久 Beta 统计，样本达到 10 才以不超过 0.1 的幅度调整分数，静默不产生样本；通知入队和本地投递各自复核阈值。通知策略确定性门拒绝全局关闭、未授权类别、stop 类别、静默时段、超频、过期及未知/不足预算。真实主动外发仍关闭。
 
 当记忆删除选择同时删除来源时，预览将列出来源事件、消息、关联生活事件和相关更正版本；确认在同一 SQLite 事务中删除正文、脱敏来源事件并把生活事件改为不含原文/日期/证据的墓碑。只删记忆时，来源对话与独立生活安排保留；删除抑制标记阻止从原对话重新生成该类记忆。未来意图、技能、摘要缓存和备份依赖尚未建立，完整删除传播与恢复前重放清单仍在 M5 阶段处理。
+
+## 9. 当前本地公开资料、学习与技能接口
+
+`GET /v1/growth/capabilities` 报告配置开关；`GET /v1/sources?query=` 仅在本地已保存摘录中检索。`POST /v1/sources/read` 使用 HTTPS、DNS 公网校验与 IP 固定连接、逐跳重定向复核、响应上限、每日配额、`Idempotency-Key` 和来源哈希；读请求默认关闭。`GET /v1/tool-runs` 不返回原始 URL 参数或正文；删除来源会清理摘录并脱敏工具证据。公网查询内容未经 AI 汇总，当前不接真实搜索 provider。
+
+`POST /v1/learning/tasks` 建立待选课程；`GET /v1/learning/next` 按进步/价值/缺口/预算排序；启动需显式配置开关、幂等键、每日限额和可用预算。启动只登记课程状态，不会自动调用模型或工具；`POST /v1/learning/tasks/{id}/attempts` 只能引用已完成工具运行，三次失败暂停；经验默认不用于训练。`POST /v1/skills` 只接受受限摘录 DSL；固定 10 条样例评估后可请求人工批准，批准绑定哈希、范围和到期时间。版本支持状态激活及回滚；任何生产执行请求均被拒绝，技能运行和任意代码执行保持关闭。
