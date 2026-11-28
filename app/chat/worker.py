@@ -332,7 +332,12 @@ class ChatWorker:
             self_state["runtime_model_provider"] = self.provider_name
             self_state["runtime_model_id"] = self.provider_model
             messages = [
-                ChatMessage(role="system", content=self_system_instruction(self_state))
+                ChatMessage(
+                    role="system",
+                    content=self_system_instruction(
+                        self_state, persona=self.settings.identity.persona
+                    ),
+                )
             ]
             context_data = {
                 "memories": memory_context,

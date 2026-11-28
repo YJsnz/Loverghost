@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from app.memory.store import _insert_memory, retrieve_active_context
+from app.settings import PersonaConfig
 from app.state.self_model import self_system_instruction
 from app.storage.db import migrate, open_database
 
@@ -128,3 +129,34 @@ def test_system_prompt_explains_stored_history_without_claiming_verified_facts()
     assert "说明你能读取已保存的摘要" in prompt
     assert "active 仅表示可检索" in prompt
     assert "不要输出内部 evidence_id" in prompt
+
+
+def test_persona_configuration_controls_conversation_style_without_changing_safety() -> None:
+    state = {"known_limitations": []}
+    reserved = self_system_instruction(
+        state,
+        persona=PersonaConfig(
+            curiosity=0.0,
+            independent_judgment=0.2,
+            humor=0.1,
+            activity=0.3,
+        ),
+    )
+    lively = self_system_instruction(
+        state,
+        persona=PersonaConfig(
+            curiosity=0.9,
+            independent_judgment=0.9,
+            humor=0.9,
+            activity=0.9,
+        ),
+    )
+
+    assert "好奇心偏克制" in reserved
+    assert "幽默保持克制" in reserved
+    assert "热爱是交流风格，不冒充真人感受或现实经历" in reserved
+    assert "最多提出一个自然的具体问题" in lively
+    assert "不为了讨好而附和" in lively
+    assert "严肃、痛苦或用户设定的边界" in lively
+    assert "先检查授权和证据" in lively
+    assert "固定的反问收尾" in lively

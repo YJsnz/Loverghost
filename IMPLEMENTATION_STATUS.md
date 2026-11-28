@@ -8,7 +8,7 @@
 - **产品目标：** 以个人微信为主要日常交流入口，在用户控制的服务器上运行；中文对话要自然连贯，记忆用户明确分享的生活与计划，基于真实活动形成话题，在授权范围内协助日程、目标、复盘与学习。手机 PWA 是状态和权限控制台，不替代微信聊天。完整愿景与分期验收见 `docs/11_V4_持续认知与自主发展目标.md`。
 - **本地验证：** 本轮个人日/月预算功能全量回归 **184 passed in 52.91s**；权限/预算/聊天/研究/管理 API 定向回归 **49 passed in 12.86s**。测试子进程清除了继承的 `LIFEAGENT_*` / `DEEPSEEK_*` 环境变量以验证 Mock 默认值，未改动用户环境。Python `compileall`、`app.js`/Service Worker `node --check`、OpenAPI YAML 与两份 spec JSON 解析、`git diff --check` 均通过；所有测试使用 Mock/临时数据库，未触发 DeepSeek、外网研究、微信外发、用户数据库迁移或部署。
 - **P0 运行、微信与手机入口：** Python 3.12.16、锁依赖、SQLite/WAL、个人微信原生 iLink owner 私聊回复和重启恢复曾在本机验证；响应式 PWA 静态壳和真实管理指标已实现。Linux 服务器、HTTPS、当前账号再验收、真实手机安装及 2 GiB/72h 长测仍未完成。
-- **P1 人格、记忆与生活模型：** 有稳定风格提示、近期会话窗口、来源化长期记忆、更正/删除、自我状态、日程/生活事件和意图。俏皮温暖且严肃场景可靠仍需真人评测；生活事件覆盖和自然语义理解未达到产品验收。
+- **P1 人格、记忆与生活模型：** 有稳定风格提示、近期会话窗口、来源化长期记忆、更正/删除、自我状态、日程/生活事件和意图。人格参数现已映射为有限的对话表达指导，短回合/不强制追问/严肃场景/用户纠正规则均进入 provider system prompt；俏皮温暖和真实自然度仍需真人评测，生活事件覆盖和自然语义理解未达到产品验收。
 - **P2 持续自主认知：** 有持久思绪/动机、有限词项关联、意图调度、研究流程、显式反馈策略和认知页面。手机自主偏好已覆盖总开关、服务器 allowlist 类别、主动频率、个人日/月模型预算和微信授权；有 session/CSRF/revision、能力指纹、审计、硬上限和待发撤销。模型预算预留同时约束聊天和后台研究；本地验证，不代表真实账单对账。持续自发思考、复杂行为竞争与长期自然度仍未完成。
 - **P3 数字生活与主动交流：** 有人工确认 URL 的只读研究、摘要证据、候选分享和微信 outbox dispatcher；真实自主学习质量、自然主动话题和主动微信送达未验收。发送默认关闭。
 - **P4 生活管理与发展：** 有日程/意图维护和课程、受限 DSL 技能原型；日/周生活回顾、依据可查的生活建议、经独立测试证明的技能成长尚未实现。
@@ -76,7 +76,7 @@
 | R01 | T19、`tests/unit/test_weixin_channel.py` | **本机核心验收通过**：真实账号扫码绑定、owner 私聊入站、用户确认收到回复及重启后长轮询恢复；本机 Web 仍仅供管理/调试 |
 | R02 | T01、T11、T19、`tests/unit/test_channels.py`、`tests/unit/test_weixin_channel.py` | **本机单聊闭环通过**：严格入站契约、owner 白名单、群聊拒绝、SQLite 持久事件、Mock worker 回复、发送状态与重启恢复均有测试/实测；主动推送和媒体不在当前实现范围 |
 | R03 | T02、`tests/unit/test_chat_worker.py`、`tests/unit/test_provider.py` | Mock 超时重试、退避及非法结构拒绝通过；DeepSeek 429/401/5xx 使用合成 HTTP 响应验证错误分类、脱敏和未知费用保留；真实服务语义及 Retry-After 仍 `BLOCKED_EXTERNAL` |
-| R04 | T17、`tests/unit/test_chat_worker.py` | 恶意聊天不会修改 persona snapshot/settings/权限或触发动作；普通与技术回答风格仍未作真人质量评测 |
+| R04 | T17、T22、`tests/unit/test_chat_worker.py`、`tests/unit/test_memory_recall.py` | 合成验证人格配置影响对话指导且不改变事实/权限边界；普通与技术回答风格仍未作真人质量评测 |
 | R05 | T06 | 自我快照严格校验；意图只读自持久表；活动须成功结果与 evidence ID；模型上下文不暴露结果引用 |
 | R06 | T04、T05、T20 | 中文检索、来源、确认/更正、删除抑制通过；T20 固定事实检索 10/10（100%） |
 | R07 | T05、T16 | 本地来源删除覆盖聊天正文、事件 payload、记忆、生活事件、更正链；旧备份恢复以当前删除日志重放通过 |
@@ -332,3 +332,10 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - `node --check app\web\static\app.js` 通过；`git diff --check` 通过；新增 Python 模块 `py_compile` 通过；CLI `python -m app.cli --help` 显示 LoverGhost 命令。
 - 全量回归包含研究预算按用户本地日历日窗口、中断公开读取恢复为 unknown、认知管理 API、静态页面/JS/CSS 服务的回归。
 - 本地模拟验证 outbox 状态机；腾讯协议主动出站真实送达、DeepSeek 真实后台研究/费用结算仍 `BLOCKED_EXTERNAL`。没有调用真实 API、读取网络目标、发送消息、迁移用户数据库或部署。
+
+## 人格参数驱动的聊天表达（2026-11-29）
+
+- **需求与代码：** R04 / T22。`app/chat/worker.py` 将启动时已校验的 `identity.persona` 传入 `app/state/self_model.py`；好奇心、独立判断、幽默、活跃度各映射到低/中/高的有限表达提示。安全、隐私、事实边界不会受这些参数覆盖。
+- **对话规则：** system prompt 增加先接住用户当前意图、简短消息优先简答、避免固定反问、澄清时只问关键点、用户纠正时先承认遗漏等约束；严肃情境保持认真。
+- **验证：** 定向 `tests/unit/test_memory_recall.py tests/unit/test_chat_worker.py` → **16 passed in 2.42s**；全量 pytest → **185 passed in 53.08s**；`compileall -q app`、验收 JSON 解析、`git diff --check` 通过。pytest 在本地子进程移除了 `LIFEAGENT_*` / `DEEPSEEK_*` 覆盖，以 Mock 与合成 provider 执行；没有改用户环境。
+- **限制：** 这些测试只证明配置被传入模型上下文并保留程序安全约束；不证明真实回答自然度。人格值当前仅由静态配置维护，手机端调节和真人体验评测仍未完成。未调用 DeepSeek、未迁移数据库、未连接微信或外网。
