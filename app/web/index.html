@@ -155,6 +155,19 @@
                 <h4>当前意图</h4>
                 <ol class="state-facts" id="state-intentions"></ol>
                 <p class="state-empty" id="intentions-empty" hidden>目前没有持久意图。</p>
+                <details class="memory-add state-add">
+                  <summary>创建持久意图</summary>
+                  <p class="state-form-hint">新意图需你确认后才进入调度。到期时只会生成本地待处理记录，不会自动执行目标或发送消息。</p>
+                  <form id="intention-form">
+                    <label for="intention-title">意图名称</label>
+                    <input id="intention-title" name="title" maxlength="240" required>
+                    <label for="intention-goal">目标描述</label>
+                    <textarea id="intention-goal" name="goal" rows="3" maxlength="1000" required></textarea>
+                    <label for="intention-due">到期时间（可选，需含时区）</label>
+                    <input id="intention-due" name="due_at" type="text" placeholder="2026-12-02T09:00:00+08:00" maxlength="40">
+                    <button class="primary-button" type="submit">保存为待确认</button>
+                  </form>
+                </details>
               </section>
               <section class="state-card" aria-labelledby="verified-activities-title">
                 <h3 id="verified-activities-title">已核实活动</h3>

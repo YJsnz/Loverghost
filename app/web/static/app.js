@@ -33,6 +33,7 @@ const stateCapabilities = document.querySelector("#state-capabilities");
 const stateLimitations = document.querySelector("#state-limitations");
 const stateIntentions = document.querySelector("#state-intentions");
 const intentionsEmpty = document.querySelector("#intentions-empty");
+const intentionForm = document.querySelector("#intention-form");
 const stateActivities = document.querySelector("#state-activities");
 const activitiesEmpty = document.querySelector("#activities-empty");
 const worldEventList = document.querySelector("#world-event-list");
@@ -50,6 +51,9 @@ let pendingSubmission = null;
 let activeWatchId = null;
 let memorySearchTimer = null;
 let pendingWorldEvent = null;
+let pendingIntention = null;
+const pendingIntentionTransitions = new Map();
+const pendingFeedback = new Map();
 
 function showLogin(message = "") {
   csrfToken = null;
@@ -304,17 +308,50 @@ function renderVerifiedActivity(activity) {
 
 function renderIntention(intention) {
   const item = document.createElement("li");
-  const status = ({ proposed: "待确认", ready: "待执行", running: "执行中", waiting: "等待中", blocked: "受阻", paused: "已暂停" })[intention.status] || intention.status;
-  item.textContent = `${intention.title} · ${status}${intention.due_at ? ` · 截止 ${intention.due_at}` : ""}`;
+  item.className = "intention-record";
+  const status = ({ proposed: "待确认", ready: "待执行", running: "执行中", waiting: "等待你处理", blocked: "受阻", paused: "已暂停" })[intention.status] || intention.status;
+  const title = document.createElement("p");
+  title.className = "intention-record-title";
+  title.textContent = `${intention.title} · ${status}`;
+  const goal = document.createElement("p");
+  goal.className = "intention-record-meta";
+  goal.textContent = intention.goal;
+  item.append(title, goal);
+  if (intention.due_at) {
+    const due = document.createElement("p");
+    due.className = "intention-record-meta";
+    due.textContent = `到期：${intention.due_at}`;
+    item.append(due);
+  }
+  const actions = document.createElement("div");
+  actions.className = "intention-actions";
+  const buttons = {
+    proposed: [["确认并启用", "start"], ["取消", "cancel"]],
+    ready: [["暂停", "pause"], ["我已完成", "complete"], ["取消", "cancel"]],
+    running: [["我已完成", "complete"], ["取消", "cancel"]],
+    waiting: [["暂停", "pause"], ["我已完成", "complete"], ["取消", "cancel"]],
+    blocked: [["我已完成", "complete"], ["取消", "cancel"]],
+    paused: [["恢复", "resume"], ["我已完成", "complete"], ["取消", "cancel"]],
+  }[intention.status] || [];
+  for (const [label, action] of buttons) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "intention-action";
+    button.textContent = label;
+    button.addEventListener("click", () => void changeIntention(intention, action, button));
+    actions.append(button);
+  }
+  if (actions.childElementCount) item.append(actions);
   stateIntentions.append(item);
 }
 
 async function loadWorldState() {
   refreshStateButton.disabled = true;
   try {
-    const [state, events] = await Promise.all([
+    const [state, events, intentions] = await Promise.all([
       memoryRequest("/v1/state"),
       memoryRequest("/v1/world/events?limit=100"),
+      memoryRequest("/v1/intentions?limit=50"),
     ]);
     stateIdentity.textContent = `${state.identity_id} · ${state.persona_version} · 修订 ${state.revision}`;
     stateCapabilities.replaceChildren();
@@ -322,8 +359,8 @@ async function loadWorldState() {
     stateLimitations.replaceChildren();
     for (const limitation of state.known_limitations) appendStateFact(stateLimitations, limitation);
     stateIntentions.replaceChildren();
-    for (const intention of state.active_intentions) renderIntention(intention);
-    intentionsEmpty.hidden = state.active_intentions.length > 0;
+    for (const intention of intentions.intentions) renderIntention(intention);
+    intentionsEmpty.hidden = intentions.intentions.length > 0;
     stateActivities.replaceChildren();
     for (const activity of state.recent_verified_activities) renderVerifiedActivity(activity);
     activitiesEmpty.hidden = state.recent_verified_activities.length > 0;
@@ -336,6 +373,67 @@ async function loadWorldState() {
     if (csrfToken !== null) setStateNotice(error.message || "无法读取生活状态。", "error");
   } finally {
     refreshStateButton.disabled = false;
+  }
+}
+
+async function changeIntention(intention, action, button) {
+  if (action === "cancel" && !window.confirm("取消后该意图不能恢复，确定继续吗？")) return;
+  const requestId = `${intention.id}:${action}`;
+  if (!pendingIntentionTransitions.has(requestId)) {
+    pendingIntentionTransitions.set(requestId, {
+      key: idempotencyKey(),
+      body: { revision: intention.revision, action },
+    });
+  }
+  const request = pendingIntentionTransitions.get(requestId);
+  button.disabled = true;
+  try {
+    await memoryRequest(`/v1/intentions/${encodeURIComponent(intention.id)}/transition`, {
+      method: "POST",
+      headers: { "Idempotency-Key": request.key },
+      body: JSON.stringify(request.body),
+    });
+    pendingIntentionTransitions.delete(requestId);
+    const labels = { start: "已启用", pause: "已暂停", resume: "已恢复", complete: "已记录你的完成确认", cancel: "已取消" };
+    setStateNotice(`持久意图${labels[action]}。`);
+    await loadWorldState();
+  } catch (error) {
+    setStateNotice(`${error.message || "意图状态更新失败"}；重试会复用同一请求键。`, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function submitIntention() {
+  if (!pendingIntention) {
+    const form = new FormData(intentionForm);
+    pendingIntention = {
+      key: idempotencyKey(),
+      body: {
+        title: String(form.get("title") || "").trim(),
+        goal: String(form.get("goal") || "").trim(),
+        scope: { kind: "local_reminder" },
+        due_at: String(form.get("due_at") || "").trim() || null,
+        priority: 0,
+      },
+    };
+  }
+  const submitButton = intentionForm.querySelector("button[type='submit']");
+  submitButton.disabled = true;
+  try {
+    await memoryRequest("/v1/intentions", {
+      method: "POST",
+      headers: { "Idempotency-Key": pendingIntention.key },
+      body: JSON.stringify(pendingIntention.body),
+    });
+    pendingIntention = null;
+    intentionForm.reset();
+    setStateNotice("意图已保存为待确认状态；确认后才会进入本地调度。 ");
+    await loadWorldState();
+  } catch (error) {
+    setStateNotice(`${error.message || "保存意图失败"}；保持表单不变重试会复用同一请求键。`, "error");
+  } finally {
+    submitButton.disabled = false;
   }
 }
 
@@ -567,9 +665,52 @@ function addMessage(item, prepend = false) {
     meta.append(state);
   }
   body.append(meta);
+  if (item.action_id) {
+    const feedback = document.createElement("div");
+    feedback.className = "message-feedback";
+    if (item.feedback_kind) {
+      const recorded = document.createElement("span");
+      recorded.textContent = `已记录反馈：${({ helpful: "有帮助", irrelevant: "不相关", disturbing: "打扰", stop: "停止此类提醒" })[item.feedback_kind] || item.feedback_kind}`;
+      feedback.append(recorded);
+    } else {
+      for (const [label, kind] of [["有帮助", "helpful"], ["不相关", "irrelevant"], ["有打扰", "disturbing"], ["停止此类提醒", "stop"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.addEventListener("click", () => void submitFeedback(item.action_id, kind, button));
+        feedback.append(button);
+      }
+    }
+    body.append(feedback);
+  }
   message.append(body);
   if (prepend) messageList.prepend(message);
   else messageList.append(message);
+}
+
+async function submitFeedback(actionId, kind, button) {
+  if (pendingFeedback.has(actionId) && pendingFeedback.get(actionId).kind !== kind) {
+    setActivity("这条提醒的反馈请求尚未确认，请重试你刚才选择的反馈。", "error");
+    return;
+  }
+  if (!pendingFeedback.has(actionId)) {
+    pendingFeedback.set(actionId, { key: idempotencyKey(), kind });
+  }
+  const request = pendingFeedback.get(actionId);
+  button.disabled = true;
+  try {
+    await memoryRequest("/v1/feedback", {
+      method: "POST",
+      headers: { "Idempotency-Key": request.key },
+      body: JSON.stringify({ action_id: actionId, kind: request.kind }),
+    });
+    pendingFeedback.delete(actionId);
+    setActivity(request.kind === "stop" ? "已停止此类提醒。" : "反馈已记录。", "normal");
+    await loadHistory();
+  } catch (error) {
+    setActivity(`${error.message || "反馈未能保存"}；重试会复用同一请求键。`, "error");
+    button.disabled = false;
+  }
 }
 
 async function loadHistory({ older = false } = {}) {
@@ -773,7 +914,10 @@ loadOlderButton.addEventListener("click", async () => {
   }
 });
 
-chatTab.addEventListener("click", () => setWorkspace("chat"));
+chatTab.addEventListener("click", () => {
+  setWorkspace("chat");
+  void loadHistory();
+});
 memoryTab.addEventListener("click", () => setWorkspace("memory"));
 stateTab.addEventListener("click", () => setWorkspace("state"));
 refreshMemoriesButton.addEventListener("click", () => void loadMemories());
@@ -815,6 +959,16 @@ worldEventForm.addEventListener("input", () => {
 worldEventForm.addEventListener("change", () => {
   pendingWorldEvent = null;
 });
+intentionForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void submitIntention();
+});
+intentionForm.addEventListener("input", () => {
+  pendingIntention = null;
+});
+intentionForm.addEventListener("change", () => {
+  pendingIntention = null;
+});
 worldPrecisionInput.addEventListener("change", syncWorldDatePrecision);
 
 async function boot() {
@@ -835,3 +989,9 @@ async function boot() {
 }
 
 void boot();
+
+window.setInterval(() => {
+  if (csrfToken !== null && !chatPanel.hidden) {
+    void loadHistory().catch((error) => setActivity(error.message || "无法刷新消息。", "error"));
+  }
+}, 30_000);
