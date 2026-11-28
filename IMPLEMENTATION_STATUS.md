@@ -82,7 +82,7 @@
 
 - 远端基线提交包含 19 个现有规范/配置文件；M0 工作树额外包含 `app/`、`tests/`、`pyproject.toml` 和 `uv.lock`。`.venv/` 与 `.python/` 均由 `.gitignore` 排除。
 - 系统 `py -0p` 仍仅列出 Python 3.14.3；项目 `D:\Code\loverghost-publish\.venv\Scripts\python.exe --version` 返回 Python 3.12.16，`sys.prefix` 指向项目 `.venv`，`sys.base_prefix` 指向项目 `.python`。
-- `git status`/`git log` 在克隆的工作区可用；基线和 M0 代码提交已推送至 `main`，本次 Python 环境配置文件尚未提交。
+- `git status`/`git log` 在克隆的工作区可用；项目基线、M0 代码和 Python 环境配置均已按中文提交信息推送至 `main`。
 - 本轮新增单元测试，但未运行测试、应用启动或数据库迁移；也未进行真实模型调用、外部渠道发送或部署。以上未验证项没有被标记为成功。
 
 ## M0 代码与测试映射
