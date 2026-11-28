@@ -401,6 +401,7 @@ def process_due_intentions(
     budget_available_micro: int = 0,
     notify_threshold: float = 0.45,
     expected_profile_revision: int | None = None,
+    selected_intention_id: str | None = None,
     limit: int = 50,
 ) -> int:
     """Record due internal reminders atomically; never executes goals or sends messages."""
@@ -428,14 +429,24 @@ def process_due_intentions(
                 "lease_until=NULL,revision=revision+1,updated_at=? WHERE id=?",
                 (now_text, row["id"]),
             )
-        due = list(
-            connection.execute(
-                "SELECT id,title,goal,revision,due_at,expires_at FROM intentions "
-                "WHERE status='ready' AND next_run_at IS NOT NULL AND next_run_at<=? "
-                "AND (expires_at IS NULL OR expires_at>?) ORDER BY priority DESC,next_run_at,id LIMIT ?",
-                (now_text, now_text, limit),
+        if selected_intention_id is None:
+            due = list(
+                connection.execute(
+                    "SELECT id,title,goal,revision,due_at,expires_at FROM intentions "
+                    "WHERE status='ready' AND next_run_at IS NOT NULL AND next_run_at<=? "
+                    "AND (expires_at IS NULL OR expires_at>?) ORDER BY priority DESC,next_run_at,id LIMIT ?",
+                    (now_text, now_text, limit),
+                )
             )
-        )
+        else:
+            due = list(
+                connection.execute(
+                    "SELECT id,title,goal,revision,due_at,expires_at FROM intentions "
+                    "WHERE id=? AND status='ready' AND next_run_at IS NOT NULL AND next_run_at<=? "
+                    "AND (expires_at IS NULL OR expires_at>?) LIMIT 1",
+                    (selected_intention_id, now_text, now_text),
+                )
+            )
         for row in due:
             action_id = str(uuid5(INTENTION_NAMESPACE, f"due:{row['id']}:{row['revision']}"))
             category = "intention_reminder"

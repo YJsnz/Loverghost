@@ -98,6 +98,14 @@ def cognitive_tick(
                 share_job = dict(row)
                 break
 
+        due_intention = connection.execute(
+            "SELECT id,priority,next_run_at FROM intentions WHERE status='ready' "
+            "AND next_run_at IS NOT NULL AND next_run_at<=? "
+            "AND (expires_at IS NULL OR expires_at>?) "
+            "ORDER BY priority DESC,next_run_at,id LIMIT 1",
+            (utc_text(now), utc_text(now)),
+        ).fetchone()
+
         candidate_scores = {'wait': 0.5}
         if thought is not None and drives.energy >= 0.1:
             priority = float(thought['priority'])
@@ -126,6 +134,16 @@ def cognitive_tick(
             candidate_scores['cognitive_share'] = (
                 0.43 + 0.22 * drives.social + 0.18 * drives.goal
                 + 0.10 * float(share_job['priority']) + 0.08 * drives.energy
+            )
+        if due_intention is not None and drives.energy >= 0.1:
+            overdue_hours = max(
+                0.0,
+                (now - datetime.fromisoformat(due_intention['next_run_at'])).total_seconds() / 3600,
+            )
+            candidate_scores['intention_reminder'] = (
+                0.55 + 0.07 * min(5, max(0, int(due_intention['priority'])))
+                + 0.12 * min(1.0, overdue_hours / 24)
+                + 0.10 * drives.goal + 0.05 * drives.energy
             )
 
         selected = choose_behavior(
@@ -164,6 +182,21 @@ def cognitive_tick(
                 'reason_code': 'evidence_backed_share_selected',
                 'thought_id': share_job['thought_id'],
                 'research_id': share_job['id'],
+            }
+        elif selected == 'intention_reminder' and due_intention is not None:
+            decision_id = str(uuid5(
+                NAMESPACE_URL,
+                f"loverghost:cognitive-decision:intention-reminder:{due_intention['id']}",
+            ))
+            connection.execute(
+                "INSERT OR IGNORE INTO cognitive_decisions(id,thought_id,action,reason_code,created_at) "
+                "VALUES (?,NULL,'intention_reminder','scheduled_followup_selected',?)",
+                (decision_id, utc_text(now)),
+            )
+            result = {
+                'action': 'intention_reminder',
+                'reason_code': 'scheduled_followup_selected',
+                'intention_id': due_intention['id'],
             }
         elif selected in {'reflect', 'associate'} and thought is not None:
             if selected == 'associate':

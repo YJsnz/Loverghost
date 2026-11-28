@@ -99,6 +99,13 @@ class AutonomyWorker:
                 and "cognitive_research" in runtime["allowed_categories"]
             )
             self._cognitive_choice_revision = int(runtime["policy_revision"])
+            refresh_motivated_intentions(
+                connection,
+                now=self.clock.now(),
+                enabled=bool(runtime["autonomy_enabled"]),
+                allowed_categories=runtime["allowed_categories"],
+                expected_profile_revision=int(runtime["policy_revision"]),
+            )
             self._cognitive_choice = cognitive_tick(
                 connection,
                 now=self.clock.now(),
@@ -106,13 +113,6 @@ class AutonomyWorker:
                 expected_profile_revision=int(runtime["policy_revision"]),
                 research_allowed=research_allowed,
                 timezone_name=self.timezone_name,
-            )
-            refresh_motivated_intentions(
-                connection,
-                now=self.clock.now(),
-                enabled=bool(runtime["autonomy_enabled"]),
-                allowed_categories=runtime["allowed_categories"],
-                expected_profile_revision=int(runtime["policy_revision"]),
             )
             learn_explicit_feedback(connection)
             delivered = deliver_pending_web_outbox(
@@ -134,6 +134,11 @@ class AutonomyWorker:
                 budget_available_micro=self.budget_available_micro,
                 notify_threshold=self.notify_threshold,
                 expected_profile_revision=int(runtime["policy_revision"]),
+                selected_intention_id=(
+                    self._cognitive_choice.get("intention_id")
+                    if self._cognitive_choice.get("action") == "intention_reminder"
+                    else ""
+                ),
             )
             return delivered + due
         finally:

@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.cognition.loop import cognitive_tick
 from app.cognition.thought_pool import list_thoughts
+from app.autonomy.intentions import process_due_intentions
 from app.storage.db import migrate, open_database
 
 NOW = datetime(2026,5,1,10,tzinfo=timezone.utc)
@@ -185,7 +186,53 @@ def test_reflection_can_beat_queued_research_and_disabled_research_is_not_a_cand
     c.close()
 
 
-def test_schema_v13_preserves_cognitive_history_and_accepts_share_decisions(tmp_path):
+def test_due_reminders_compete_by_priority_and_only_selected_intention_is_processed(tmp_path):
+    c = open_database(tmp_path / 'reminder-competition.db')
+    migrate(c)
+    seed(c)
+    cognitive_tick(c, now=NOW, enabled=True)
+    due_at = NOW - timedelta(minutes=10)
+    for identity, priority in (('low-priority', 1), ('high-priority', 4)):
+        c.execute(
+            "INSERT INTO intentions(id,title,origin,goal,scope_json,priority,status,due_at,"
+            "next_run_at,evidence_json,created_at,updated_at) "
+            "VALUES (?,?, 'user','检查当前安排','{}',?,'ready',?,?, '[]',?,?)",
+            (
+                identity,
+                f'合成事项 {identity}',
+                priority,
+                due_at.isoformat(),
+                due_at.isoformat(),
+                NOW.isoformat(),
+                NOW.isoformat(),
+            ),
+        )
+
+    choice = cognitive_tick(c, now=NOW + timedelta(minutes=1), enabled=True)
+    assert choice == {
+        'action': 'intention_reminder',
+        'reason_code': 'scheduled_followup_selected',
+        'intention_id': 'high-priority',
+    }
+    assert process_due_intentions(
+        c,
+        now=NOW + timedelta(minutes=1),
+        autonomy_enabled=True,
+        selected_intention_id=choice['intention_id'],
+    ) == 1
+    assert c.execute(
+        "SELECT status FROM intentions WHERE id='high-priority'"
+    ).fetchone()[0] == 'waiting'
+    assert c.execute(
+        "SELECT status FROM intentions WHERE id='low-priority'"
+    ).fetchone()[0] == 'ready'
+    assert c.execute(
+        "SELECT action FROM cognitive_decisions WHERE action='intention_reminder'"
+    ).fetchone()[0] == 'intention_reminder'
+    c.close()
+
+
+def test_schema_v14_preserves_cognitive_history_and_accepts_reminder_decisions(tmp_path):
     c = open_database(tmp_path / 'cognition-migration.db')
     migrate(c, target_version=11)
     seed(c)
@@ -208,6 +255,11 @@ def test_schema_v13_preserves_cognitive_history_and_accepts_share_decisions(tmp_
         "VALUES ('share-decision',?,'share','evidence_backed_share_selected',?)",
         (thought_id, NOW.isoformat()),
     )
+    c.execute(
+        "INSERT INTO cognitive_decisions(id,thought_id,action,reason_code,created_at) "
+        "VALUES ('reminder-decision',NULL,'intention_reminder','scheduled_followup_selected',?)",
+        (NOW.isoformat(),),
+    )
     assert c.execute('PRAGMA foreign_key_check').fetchall() == []
     assert c.execute(
         "SELECT action FROM cognitive_decisions WHERE id='research-decision'"
@@ -215,4 +267,7 @@ def test_schema_v13_preserves_cognitive_history_and_accepts_share_decisions(tmp_
     assert c.execute(
         "SELECT action FROM cognitive_decisions WHERE id='share-decision'"
     ).fetchone()[0] == 'share'
+    assert c.execute(
+        "SELECT action FROM cognitive_decisions WHERE id='reminder-decision'"
+    ).fetchone()[0] == 'intention_reminder'
     c.close()

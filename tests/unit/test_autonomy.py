@@ -480,6 +480,62 @@ def test_authorized_intention_reminder_waits_one_tick_then_delivers_to_local_web
         connection.close()
 
 
+def test_scheduler_competes_due_reminders_and_processes_one_at_a_time(tmp_path) -> None:
+    database = tmp_path / "lifeagent.db"
+    _database(database)
+    first = _create_due_intention(database, NOW, key="competing-reminder-low")
+    second = _create_due_intention(database, NOW, key="competing-reminder-high")
+    connection = open_database(database)
+    try:
+        from app.autonomy.intentions import transition_intention
+
+        for identity, key in ((first['id'], 'start-reminder-low'), (second['id'], 'start-reminder-high')):
+            transition_intention(
+                connection,
+                intention_id=identity,
+                revision=1,
+                action="start",
+                idempotency_key=key,
+                now=NOW,
+            )
+        connection.execute("UPDATE intentions SET priority=4 WHERE id=?", (second['id'],))
+    finally:
+        connection.close()
+
+    clock = FakeClock(NOW)
+    scheduler = configured_worker(
+        database,
+        clock,
+        enabled=True,
+        allowed_categories=("intention_reminder",),
+        budget_available_micro=100,
+    )
+    clock.advance(minutes=6)
+    assert scheduler.run_once() == 1
+    connection = open_database(database)
+    try:
+        assert connection.execute(
+            "SELECT status FROM intentions WHERE id=?", (second['id'],)
+        ).fetchone()[0] == 'waiting'
+        assert connection.execute(
+            "SELECT status FROM intentions WHERE id=?", (first['id'],)
+        ).fetchone()[0] == 'ready'
+    finally:
+        connection.close()
+
+    assert scheduler.run_once() == 2  # Deliver the first local notice, then process the next due item.
+    connection = open_database(database)
+    try:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM intentions WHERE status='waiting'"
+        ).fetchone()[0] == 2
+        assert connection.execute(
+            "SELECT COUNT(*) FROM cognitive_decisions WHERE action='intention_reminder'"
+        ).fetchone()[0] == 2
+    finally:
+        connection.close()
+
+
 def test_user_cancellation_is_rechecked_before_local_outbox_delivery(tmp_path) -> None:
     database = tmp_path / "lifeagent.db"
     _database(database)
