@@ -20,6 +20,7 @@ from app.budget.service import (
     reserve_model_call,
     settle_model_call,
 )
+from app.cognition.thought_pool import list_thoughts
 from app.clock import Clock
 from app.memory.extraction import propose_from_chat
 from app.memory.store import retrieve_active_context
@@ -302,6 +303,7 @@ class ChatWorker:
                     now=started_at,
                 )
                 world_context = retrieve_world_context(connection, now=started_at)
+                cognitive_tasks = list_thoughts(connection, now=started_at)[:4]
                 self_state = get_self_state(connection, now=started_at)
                 history = recent_conversation(connection, conversation_id=payload.conversation_id,
                                               event_id=job.event_id)
@@ -314,6 +316,7 @@ class ChatWorker:
             ]
             context_data = {
                 "memories": memory_context,
+                "internal_tasks": cognitive_tasks,
                 "planned_events": world_context,
                 "active_intentions": self_state["active_intentions"],
                 "verified_activities": self_state["recent_verified_activities"],
