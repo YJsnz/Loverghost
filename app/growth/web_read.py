@@ -129,7 +129,7 @@ def _https_get_pinned(
                 "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9",
                 "Accept-Encoding": "identity",
                 "Connection": "close",
-                "User-Agent": "LifeAgentPublicReader/1.0",
+                "User-Agent": "LoverGhostPublicReader/1.0",
             },
         )
         response = connection.getresponse()

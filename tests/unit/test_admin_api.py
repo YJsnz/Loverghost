@@ -97,7 +97,7 @@ def test_personal_export_contains_user_data_but_excludes_auth_and_provider_ident
         assert exported.status_code == 200
         assert exported.headers["cache-control"] == "no-store"
         assert exported.headers["x-content-type-options"] == "nosniff"
-        assert exported.headers["content-disposition"].endswith('"lifeagent-personal-data.json"')
+        assert exported.headers["content-disposition"].endswith('"loverghost-personal-data.json"')
         payload = exported.json()
         assert payload["format"] == "lifeagent.personal-data.v1"
         assert payload["tables"]["messages"][0]["content"] == "合成导出内容"

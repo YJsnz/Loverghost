@@ -3,7 +3,7 @@ requires = ["setuptools>=75,<82"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "lifeagent"
+name = "loverghost"
 version = "0.1.0"
 description = "A single-user, Chinese-first digital companion"
 requires-python = ">=3.12,<3.13"
@@ -24,6 +24,7 @@ test = [
 ]
 
 [project.scripts]
+loverghost = "app.cli:main"
 lifeagent = "app.cli:main"
 
 [tool.setuptools.packages.find]

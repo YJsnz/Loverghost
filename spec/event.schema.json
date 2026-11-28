@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "LifeAgent Event v1",
+  "title": "LoverGhost Event v1",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "schema_version", "kind", "source", "dedupe_key", "occurred_at", "received_at", "correlation_id", "payload"],

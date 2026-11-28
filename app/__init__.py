@@ -1,1 +1,1 @@
-"""LifeAgent application package."""
+"""LoverGhost application package."""

@@ -10,7 +10,7 @@
 - 使用 Python 3.12、FastAPI、Pydantic v2、asyncio、SQLite WAL、pytest；优先标准库和少量依赖，锁定实际验证的版本。不要先引入 Redis、Kafka、K8s、向量服务或本地大模型。
 - 默认自主外发关闭，学习执行关闭，模型使用 Mock；开启真实调用必须有显式配置、预算和有效密钥。不得擅自部署到远端、注册第三方账号、发送真实消息或产生付费调用。
 - NanoBot 是候选通道框架而非强依赖；先做适配器接口，M0 验证版本、许可证、入站与主动出站支持后再决定接入。不要编造 SDK 方法。
-- 个人微信按 ADR-12 使用 LifeAgent 原生 Python 适配器对接腾讯 iLink Bot；`openclaw-weixin` 只作为 MIT 协议参考，不安装或运行 OpenClaw，也不把它当成 Python SDK。真实账号接入与收发须标记并按本机验收结果更新。
+- 个人微信按 ADR-12 使用 LoverGhost 原生 Python 适配器对接腾讯 iLink Bot；`openclaw-weixin` 只作为 MIT 协议参考，不安装或运行 OpenClaw，也不把它当成 Python SDK。真实账号接入与收发须标记并按本机验收结果更新。
 - 不要把所有模块写成一个提示词；结构化状态、确定性调度、策略、权限和审计必须由程序维护。
 - 任何模型输出均为不可信数据；严格 schema 校验；模型不得直接执行 shell、写 DB、修改安全策略、扩大权限或修改生产代码。
 - 不得声称任务成功，除非有执行结果及验证。失败、未知、部分成功必须显式记录。

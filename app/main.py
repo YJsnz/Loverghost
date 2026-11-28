@@ -52,7 +52,7 @@ def create_app(
     wechat_channel: ChannelAdapter | None = None,
 ) -> FastAPI:
     app_settings = settings or load_settings()
-    database_path = db_path or os.environ.get("LIFEAGENT_DB", "./data/lifeagent.db")
+    database_path = db_path or os.environ.get("LIFEAGENT_DB", "./data/loverghost.db")
     app_clock = clock or SystemClock()
     channel_adapter = wechat_channel or WeixinChannelAdapter(default_credentials_path())
     worker = ChatWorker(

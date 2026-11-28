@@ -894,7 +894,7 @@ async function exportAdminData() {
     const blob = await response.blob();
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = "lifeagent-personal-data.json";
+    link.download = "loverghost-personal-data.json";
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     adminNotice.textContent = "个人数据导出已生成并交给浏览器下载；请自行妥善保管文件。";

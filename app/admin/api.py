@@ -81,7 +81,7 @@ def register_admin_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> No
             media_type="application/json; charset=utf-8",
             headers={
                 "Cache-Control": "no-store",
-                "Content-Disposition": 'attachment; filename="lifeagent-personal-data.json"',
+                "Content-Disposition": 'attachment; filename="loverghost-personal-data.json"',
                 "X-Content-Type-Options": "nosniff",
             },
         )

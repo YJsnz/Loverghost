@@ -526,7 +526,7 @@ class WeixinChannelAdapter:
         self.credentials = load_credentials(self.credentials_path)
         self._on_inbound = on_inbound
         self._stop.clear()
-        self._poll_task = asyncio.create_task(self._poll_loop(), name="lifeagent-weixin-poll")
+        self._poll_task = asyncio.create_task(self._poll_loop(), name="loverghost-weixin-poll")
 
     async def close(self) -> None:
         task = self._poll_task

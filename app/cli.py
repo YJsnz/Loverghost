@@ -29,13 +29,13 @@ from app.storage.db import migrate, open_database
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="lifeagent")
+    parser = argparse.ArgumentParser(prog="loverghost")
     commands = parser.add_subparsers(dest="command", required=True)
     migrate_command = commands.add_parser("migrate", help="apply SQLite schema migrations")
     migrate_command.add_argument(
         "--db",
-        default=os.environ.get("LIFEAGENT_DB", "./data/lifeagent.db"),
-        help="SQLite database path (default: LIFEAGENT_DB or ./data/lifeagent.db)",
+        default=os.environ.get("LIFEAGENT_DB", "./data/loverghost.db"),
+        help="SQLite database path (default: LIFEAGENT_DB or ./data/loverghost.db)",
     )
     seed_import_command = commands.add_parser(
         "import-memory-seed",
@@ -44,8 +44,8 @@ def main(argv: list[str] | None = None) -> int:
     seed_import_command.add_argument("--file", required=True, help="private JSON seed file")
     seed_import_command.add_argument(
         "--db",
-        default=os.environ.get("LIFEAGENT_DB", "./data/lifeagent.db"),
-        help="SQLite database path (default: LIFEAGENT_DB or ./data/lifeagent.db)",
+        default=os.environ.get("LIFEAGENT_DB", "./data/loverghost.db"),
+        help="SQLite database path (default: LIFEAGENT_DB or ./data/loverghost.db)",
     )
     seed_import_command.add_argument(
         "--apply",
@@ -57,12 +57,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     init_admin_command.add_argument(
         "--db",
-        default=os.environ.get("LIFEAGENT_DB", "./data/lifeagent.db"),
-        help="SQLite database path (default: LIFEAGENT_DB or ./data/lifeagent.db)",
+        default=os.environ.get("LIFEAGENT_DB", "./data/loverghost.db"),
+        help="SQLite database path (default: LIFEAGENT_DB or ./data/loverghost.db)",
     )
     backup_command = commands.add_parser("backup", help="create an encrypted SQLite backup")
     backup_command.add_argument(
-        "--db", default=os.environ.get("LIFEAGENT_DB", "./data/lifeagent.db")
+        "--db", default=os.environ.get("LIFEAGENT_DB", "./data/loverghost.db")
     )
     backup_command.add_argument("--output", required=True)
     restore_command = commands.add_parser("restore", help="restore an encrypted backup in isolation")
@@ -73,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         "restore-ack", help="clear restore quarantine after operator review"
     )
     restore_ack_command.add_argument(
-        "--db", default=os.environ.get("LIFEAGENT_DB", "./data/lifeagent.db")
+        "--db", default=os.environ.get("LIFEAGENT_DB", "./data/loverghost.db")
     )
     commands.add_parser(
         "evaluate-trajectory",
@@ -101,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
         help="temporary local SVG path for scanning (default: .local/weixin-login.svg)",
     )
     cognition_status = commands.add_parser('cognition-status', help='inspect local cognitive state without model calls')
-    cognition_status.add_argument('--db', default=os.environ.get('LIFEAGENT_DB','./data/lifeagent.db'))
+    cognition_status.add_argument('--db', default=os.environ.get('LIFEAGENT_DB','./data/loverghost.db'))
     args = parser.parse_args(argv)
 
     if args.command == 'cognition-status':
