@@ -5,12 +5,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 INITIAL_SCHEMA_VERSION = 1
 DEFAULT_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "spec" / "schema.sql"
 DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 MIGRATIONS = {
     2: DEFAULT_MIGRATIONS_DIR / "0002_auth_sessions.sql",
+    3: DEFAULT_MIGRATIONS_DIR / "0003_memory_controls.sql",
 }
 
 

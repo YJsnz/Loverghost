@@ -14,9 +14,12 @@ def test_migration_is_repeatable_and_enables_wal(tmp_path) -> None:
         assert migrate(connection) is False
         assert connection.execute(
             "SELECT MAX(version) AS version FROM schema_migrations"
-        ).fetchone()["version"] == 2
+        ).fetchone()["version"] == 3
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='auth_sessions'"
+        ).fetchone() is not None
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='deletion_previews'"
         ).fetchone() is not None
         admin_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(admin_accounts)")
@@ -74,7 +77,7 @@ def test_migration_upgrades_existing_schema_version(tmp_path) -> None:
         assert migrate(connection) is True
         assert connection.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 2
+        ).fetchone()[0] == 3
     finally:
         connection.close()
 
