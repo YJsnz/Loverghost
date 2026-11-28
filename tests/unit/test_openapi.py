@@ -1,0 +1,29 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+from app.main import create_app
+
+
+def test_auth_openapi_contract_matches_registered_routes() -> None:
+    contract_path = Path(__file__).resolve().parents[2] / "spec" / "openapi.yaml"
+    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    implementation = create_app().openapi()
+
+    for path, method in (
+        ("/v1/auth/login", "post"),
+        ("/v1/auth/session", "get"),
+        ("/v1/auth/logout", "post"),
+    ):
+        assert method in contract["paths"][path]
+        assert method in implementation["paths"][path]
+
+    assert contract["paths"]["/v1/auth/login"]["post"]["security"] == []
+    logout_parameters = contract["paths"]["/v1/auth/logout"]["post"]["parameters"]
+    assert any(
+        parameter["name"] == "X-CSRF-Token" and parameter["required"]
+        for parameter in logout_parameters
+    )
+    assert "SessionResponse" in contract["components"]["schemas"]
