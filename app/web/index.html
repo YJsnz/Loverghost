@@ -6,6 +6,11 @@
     <meta name="theme-color" content="#edf1ed">
     <meta name="description" content="LoverGhost 本地数字伙伴">
     <link rel="icon" href="/static/loverghost-logo.png" type="image/png">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <link rel="apple-touch-icon" href="/static/loverghost-logo.png">
     <title>LoverGhost｜数字伙伴</title>
     <link rel="stylesheet" href="/static/app.css">
     <script src="/static/app.js" defer></script>
@@ -19,6 +24,7 @@
         </a>
         <div class="topbar-right">
           <span class="mode-label"><span class="mode-dot"></span><span id="runtime-model-label">正在确认模型</span></span>
+          <button class="text-button install-button" id="install-app-button" type="button" hidden>安装到手机</button>
           <button class="text-button" id="logout-button" type="button" hidden>退出</button>
         </div>
       </header>
@@ -375,5 +381,14 @@
         <span>本机运行 · 外部发送已关闭</span>
       </footer>
     </div>
+    <dialog class="install-dialog" id="install-dialog" aria-labelledby="install-dialog-title">
+      <form method="dialog">
+        <p class="eyebrow"><span class="eyebrow-line"></span>LoverGhost 管理端</p>
+        <h2 id="install-dialog-title">放到手机主屏幕</h2>
+        <p>Android：在浏览器菜单中选择“安装应用”或“添加到主屏幕”。</p>
+        <p>iPhone：用 Safari 打开本页，点“分享”，再选“添加到主屏幕”。</p>
+        <button class="primary-button" type="submit">知道了</button>
+      </form>
+    </dialog>
   </body>
 </html>

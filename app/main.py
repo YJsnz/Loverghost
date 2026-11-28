@@ -240,7 +240,30 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     def web_home() -> FileResponse:
-        return FileResponse(web_root / "index.html")
+        return FileResponse(
+            web_root / "index.html",
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    def pwa_manifest() -> FileResponse:
+        return FileResponse(
+            web_root / "manifest.webmanifest",
+            media_type="application/manifest+json",
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    @app.get("/sw.js", include_in_schema=False)
+    def pwa_service_worker() -> FileResponse:
+        return FileResponse(
+            web_root / "service-worker.js",
+            media_type="application/javascript",
+            headers={
+                "Cache-Control": "no-cache",
+                "Service-Worker-Allowed": "/",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     register_auth_routes(app, database_path, app.state.clock, secure_cookies)
     register_chat_routes(app, database_path, app.state.clock)

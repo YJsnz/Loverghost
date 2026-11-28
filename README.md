@@ -29,7 +29,7 @@ LoverGhost 是单用户、中文优先的持续认知与自主发展数字伙伴
 
 ## 本地开发与运行
 
-当前本机原型提供单管理员认证、CSRF 防护、Web/Mock 调试聊天、日/月预算账本、中文生活状态与意图管理、资料与成长页面、自主认知页面、运维总览和个人数据导出。个人微信适配器已实现二维码绑定流程、owner 私聊白名单、长轮询、持久事件去重和原消息上下文回复；owner 私聊往返及重启恢复有此前本机验收记录。默认 `LIFEAGENT_WECHAT_ENABLED=false`，不会启动微信轮询或产生外部副作用。公开 HTTPS 读取和认知研究默认关闭；主动 outbox 已实现但实际微信主动送达未验收。本地页面具备响应式布局，但还不是完成验收的可安装 PWA。公开资料仅按明确地址读取并保存证据；课程需显式登记并引用工具记录；技能仅允许受限 DSL，生产代码执行保持关闭。项目固定使用 CPython 3.12.16，`.venv` 与 uv 管理的 `.python` 运行时都位于项目目录；`.venv/`、`.python/` 不提交到 Git。首次设置需先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv：
+当前本机原型提供单管理员认证、CSRF 防护、Web/Mock 调试聊天、日/月预算账本、中文生活状态与意图管理、资料与成长页面、自主认知页面、运维总览和个人数据导出。管理端现带可安装 PWA 静态壳与离线静态资源缓存；所有认证/API/个人数据仍要求联网并从服务器读取。手机 PWA 的真实设备安装、HTTPS 服务器部署及长期运行仍未验收。个人微信适配器已实现二维码绑定流程、owner 私聊白名单、长轮询、持久事件去重和原消息上下文回复；owner 私聊往返及重启恢复有此前本机验收记录。默认 `LIFEAGENT_WECHAT_ENABLED=false`，不会启动微信轮询或产生外部副作用。公开 HTTPS 读取和认知研究默认关闭；主动 outbox 已实现但实际微信主动送达未验收。公开资料仅按明确地址读取并保存证据；课程需显式登记并引用工具记录；技能仅允许受限 DSL，生产代码执行保持关闭。项目固定使用 CPython 3.12.16，`.venv` 与 uv 管理的 `.python` 运行时都位于项目目录；`.venv/`、`.python/` 不提交到 Git。首次设置需先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv：
 
 ```powershell
 $env:UV_PYTHON_INSTALL_DIR = Join-Path (Get-Location) '.python'

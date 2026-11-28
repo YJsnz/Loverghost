@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+from struct import unpack
 
 from app.main import create_app
 
@@ -14,6 +15,25 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert "id=\"message-form\"" in page.text
     assert "id=\"memory-panel\"" in page.text
     assert "明确说“记住”才会生成候选" in page.text
+    assert '<link rel="manifest" href="/manifest.webmanifest">' in page.text
+    assert 'id="install-app-button"' in page.text
+
+    manifest = client.get("/manifest.webmanifest")
+    assert manifest.status_code == 200
+    assert manifest.headers["content-type"].startswith("application/manifest+json")
+    assert manifest.json()["display"] == "standalone"
+    assert [icon["sizes"] for icon in manifest.json()["icons"]] == ["192x192", "512x512"]
+    for size in (192, 512):
+        icon = client.get(f"/static/loverghost-icon-{size}.png")
+        assert icon.status_code == 200
+        assert unpack(">II", icon.content[16:24]) == (size, size)
+
+    service_worker = client.get("/sw.js")
+    assert service_worker.status_code == 200
+    assert service_worker.headers["service-worker-allowed"] == "/"
+    assert "url.pathname.startsWith(\"/v1/\")" in service_worker.text
+    assert '"/v1/admin/overview"' not in service_worker.text
+    assert "Cache-Control" in service_worker.text
 
     stylesheet = client.get("/static/app.css")
     assert stylesheet.status_code == 200

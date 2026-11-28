@@ -2,6 +2,8 @@ const loginView = document.querySelector("#login-view");
 const chatView = document.querySelector("#chat-view");
 const logoutButton = document.querySelector("#logout-button");
 const runtimeModelLabel = document.querySelector("#runtime-model-label");
+const installAppButton = document.querySelector("#install-app-button");
+const installDialog = document.querySelector("#install-dialog");
 const loginForm = document.querySelector("#login-form");
 const loginError = document.querySelector("#login-error");
 const passwordInput = document.querySelector("#password-input");
@@ -93,6 +95,7 @@ const adminAuditEmpty = document.querySelector("#admin-audit-empty");
 const conversationId = "primary";
 let csrfToken = null;
 let nextCursor = null;
+let pendingInstallPrompt = null;
 let pendingSubmission = null;
 let activeWatchId = null;
 let memorySearchTimer = null;
@@ -116,9 +119,45 @@ function showChat() {
   loginView.hidden = true;
   chatView.hidden = false;
   logoutButton.hidden = false;
-  setWorkspace("chat");
+  const phoneAdmin = window.matchMedia("(max-width: 680px), (display-mode: standalone)").matches;
+  setWorkspace(phoneAdmin ? "admin" : "chat");
   void loadCognition();
   messageInput.focus({ preventScroll: true });
+}
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  pendingInstallPrompt = event;
+  installAppButton.hidden = false;
+});
+
+window.addEventListener("appinstalled", () => {
+  pendingInstallPrompt = null;
+  installAppButton.hidden = true;
+});
+
+if (/iPhone|iPad|iPod/i.test(navigator.userAgent)
+  && !window.matchMedia("(display-mode: standalone)").matches) {
+  installAppButton.hidden = false;
+}
+
+installAppButton.addEventListener("click", async () => {
+  if (pendingInstallPrompt) {
+    await pendingInstallPrompt.prompt();
+    await pendingInstallPrompt.userChoice;
+    pendingInstallPrompt = null;
+    installAppButton.hidden = true;
+    return;
+  }
+  if (typeof installDialog.showModal === "function") installDialog.showModal();
+});
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
+      // The control panel remains usable when the browser or hosting context blocks PWA support.
+    });
+  });
 }
 
 function setWorkspace(tab) {
