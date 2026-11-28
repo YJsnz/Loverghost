@@ -10,6 +10,7 @@ from app.autonomy.preferences import (
     get_autonomy_profile,
     update_autonomy_profile,
 )
+from app.autonomy.worker import AutonomyWorker
 from app.settings import load_settings
 from app.storage.db import migrate, open_database
 from app.cognition.loop import cognitive_tick
@@ -320,3 +321,151 @@ def test_recovery_marks_interrupted_public_read_unknown(tmp_path,monkeypatch):
     assert c.execute('SELECT status FROM cognitive_research').fetchone()[0]=='unknown'
     assert asyncio.run(ResearchWorker(path,FakeClock(NOW),settings,Provider()).run_once())=='wait'
     c.close()
+
+
+def test_autonomy_loop_runs_only_the_research_action_selected_by_cognition(tmp_path, monkeypatch):
+    path, identity, settings = setup(tmp_path, monkeypatch)
+    connection = open_database(path)
+    try:
+        current = get_autonomy_profile(connection, settings=settings)
+        profile = AutonomyProfile(
+            autonomy_enabled=True,
+            allowed_categories=['cognitive_research'],
+            max_nonessential_messages_daily=0,
+            minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
+            daily_model_budget_micro=settings.budget.daily_micro,
+            monthly_model_budget_micro=settings.budget.monthly_micro,
+        )
+        update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=current.revision,
+                ceiling_fingerprint=current.ceiling_fingerprint,
+                profile=profile,
+            ),
+            settings=settings,
+            now=NOW,
+        )
+    finally:
+        connection.close()
+
+    async def serve_once():
+        stop = asyncio.Event()
+
+        class Runner:
+            calls = []
+
+            async def run_once(self, *, expected_profile_revision=None):
+                self.calls.append(expected_profile_revision)
+                stop.set()
+                return 'selected'
+
+        runner = Runner()
+        worker = AutonomyWorker(
+            path,
+            FakeClock(NOW),
+            enabled=True,
+            settings=settings,
+            research_worker=runner,
+            tick_seconds=180,
+        )
+        asyncio.get_running_loop().call_later(0.05, stop.set)
+        await worker.serve(stop)
+        return runner.calls, worker._cognitive_choice
+
+    calls, choice = asyncio.run(serve_once())
+    assert choice['action'] == 'research'
+    assert choice['research_id'] == identity
+    assert calls == [1]
+    connection = open_database(path)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
+def test_autonomy_loop_discards_research_selection_after_profile_revision_changes(tmp_path, monkeypatch):
+    path, identity, settings = setup(tmp_path, monkeypatch)
+    connection = open_database(path)
+    try:
+        current = get_autonomy_profile(connection, settings=settings)
+        profile = AutonomyProfile(
+            autonomy_enabled=True,
+            allowed_categories=['cognitive_research'],
+            max_nonessential_messages_daily=0,
+            minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
+            daily_model_budget_micro=settings.budget.daily_micro,
+            monthly_model_budget_micro=settings.budget.monthly_micro,
+        )
+        update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=current.revision,
+                ceiling_fingerprint=current.ceiling_fingerprint,
+                profile=profile,
+            ),
+            settings=settings,
+            now=NOW,
+        )
+    finally:
+        connection.close()
+
+    async def serve_with_revocation():
+        stop = asyncio.Event()
+
+        class Runner:
+            calls = 0
+
+            async def run_once(self, *, expected_profile_revision=None):
+                self.calls += 1
+                return 'unexpected'
+
+        runner = Runner()
+        worker = AutonomyWorker(
+            path,
+            FakeClock(NOW),
+            enabled=True,
+            settings=settings,
+            research_worker=runner,
+            tick_seconds=180,
+        )
+        original_runtime_policy = worker._runtime_policy
+        policy_reads = 0
+
+        def revoke_after_selection(db_connection):
+            nonlocal policy_reads
+            policy_reads += 1
+            if policy_reads == 2:
+                current_profile = get_autonomy_profile(db_connection, settings=settings)
+                withdrawn = current_profile.profile.model_copy(
+                    update={'allowed_categories': []}
+                )
+                update_autonomy_profile(
+                    db_connection,
+                    update=AutonomyProfileUpdate(
+                        revision=current_profile.revision,
+                        ceiling_fingerprint=current_profile.ceiling_fingerprint,
+                        profile=withdrawn,
+                    ),
+                    settings=settings,
+                    now=NOW,
+                )
+            return original_runtime_policy(db_connection)
+
+        worker._runtime_policy = revoke_after_selection
+        asyncio.get_running_loop().call_later(0.01, stop.set)
+        await worker.serve(stop)
+        return worker._cognitive_choice, runner.calls, policy_reads
+
+    choice, calls, policy_reads = asyncio.run(serve_with_revocation())
+    assert choice['action'] == 'research'
+    assert calls == 0
+    assert policy_reads >= 2
+    connection = open_database(path)
+    try:
+        assert connection.execute(
+            "SELECT status FROM cognitive_research WHERE id=?", (identity,)
+        ).fetchone()[0] == 'queued'
+        assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
+    finally:
+        connection.close()

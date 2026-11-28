@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
+from app.autonomy.intentions import _time_segment
+from app.cognition.policy import choose_behavior
 from app.cognition.drives import advance_drives, save_drives
 from app.cognition.thought_pool import list_thoughts, synchronize_thoughts
 from app.autonomy.preferences import current_profile_revision
@@ -15,8 +17,10 @@ def cognitive_tick(
     now: datetime,
     enabled: bool,
     expected_profile_revision: int | None = None,
+    research_allowed: bool = False,
+    timezone_name: str = "Asia/Shanghai",
 ) -> dict:
-    """L0/L1 and one bounded local activity; never calls a provider or sends a message."""
+    """Compete local reflection/association with an already-approved research task."""
     if not enabled:
         return {'action':'wait','reason_code':'cognition_disabled'}
     connection.execute('BEGIN IMMEDIATE')
@@ -29,11 +33,21 @@ def cognitive_tick(
             return {'action': 'wait', 'reason_code': 'autonomy_policy_changed'}
         created = synchronize_thoughts(connection,now=now)
         thoughts = list_thoughts(connection,now=now)
-        candidates = [t for t in thoughts if t['status']=='open' and t['next_activation_at']<=utc_text(now)]
-        drives = advance_drives(connection,now=now,novelty=created,open_count=len(candidates))
-        result = {'action':'wait','reason_code':'no_actionable_thought'}
-        if candidates and drives.energy>=0.1:
-            thought = max(candidates,key=lambda t:(t['priority']+drives.goal*0.2,t['id']))
+        actionable_thoughts = [
+            thought for thought in thoughts
+            if thought['status'] == 'open' and thought['next_activation_at'] <= utc_text(now)
+        ]
+        drives = advance_drives(
+            connection, now=now, novelty=created, open_count=len(actionable_thoughts)
+        )
+
+        thought = (
+            max(actionable_thoughts, key=lambda item: (item['priority'] + drives.goal * 0.2, item['id']))
+            if actionable_thoughts
+            else None
+        )
+        matches = []
+        if thought is not None and drives.energy >= 0.1:
             source = connection.execute('SELECT subject,predicate,object_json FROM memories WHERE id=?',
                                         (thought['source_memory_id'],)).fetchone()
             if source is None:
@@ -50,19 +64,105 @@ def cognitive_tick(
                 overlap = tokens & other
                 if len(overlap)>=2:
                     matches.append((len(overlap)/max(1,len(tokens|other)),memory['id']))
-            for activation,memory_id in sorted(matches,reverse=True)[:4]:
-                connection.execute('INSERT OR REPLACE INTO thought_associations VALUES (?,?,?)',
-                                   (thought['id'],memory_id,activation))
-            result = {'action':'associate' if matches else 'reflect',
-                      'reason_code':'local_association_prepared' if matches else 'awaiting_new_evidence',
-                      'thought_id':thought['id']}
+
+        research_job = None
+        if research_allowed and drives.energy >= 0.1:
+            resumable_thought_ids = {
+                item['id'] for item in thoughts if item['status'] in {'open', 'prepared'}
+            }
+            for row in connection.execute(
+                "SELECT id,thought_id,created_at FROM cognitive_research "
+                "WHERE status='queued' ORDER BY created_at,id LIMIT 16"
+            ):
+                if row['thought_id'] in resumable_thought_ids:
+                    research_job = dict(row)
+                    break
+
+        candidate_scores = {'wait': 0.5}
+        if thought is not None and drives.energy >= 0.1:
+            priority = float(thought['priority'])
+            candidate_scores['reflect'] = (
+                0.42 + 0.18 * priority + 0.20 * drives.reflection
+                + 0.10 * drives.goal + 0.05 * drives.energy
+            )
+            if matches:
+                association_strength = max(item[0] for item in matches)
+                candidate_scores['associate'] = (
+                    0.40 + 0.27 * drives.curiosity + 0.19 * drives.learning
+                    + 0.20 * association_strength
+                )
+        if research_job is not None:
+            created_at = datetime.fromisoformat(research_job['created_at'])
+            age_hours = max(0.0, (now - created_at).total_seconds() / 3600)
+            candidate_scores['research'] = (
+                0.54 + 0.16 * drives.learning + 0.12 * drives.curiosity
+                + 0.10 * min(1.0, age_hours / 24)
+                + 0.08 * float(next(
+                    (item['priority'] for item in thoughts if item['id'] == research_job['thought_id']),
+                    0.0,
+                ))
+            )
+
+        selected = choose_behavior(
+            connection,
+            candidates={key: value for key, value in candidate_scores.items() if key != 'wait'},
+            context=_time_segment(now, timezone_name),
+        )
+        result = {'action': 'wait', 'reason_code': 'no_actionable_candidate'}
+        if selected == 'research' and research_job is not None:
+            decision_id = str(uuid5(
+                NAMESPACE_URL, f"loverghost:cognitive-decision:research:{research_job['id']}"
+            ))
+            connection.execute(
+                "INSERT OR IGNORE INTO cognitive_decisions(id,thought_id,action,reason_code,created_at) "
+                "VALUES (?,?, 'research','approved_research_selected',?)",
+                (decision_id, research_job['thought_id'], utc_text(now)),
+            )
+            result = {
+                'action': 'research',
+                'reason_code': 'approved_research_selected',
+                'thought_id': research_job['thought_id'],
+                'research_id': research_job['id'],
+            }
+            drives.learning = max(0.0, drives.learning - 0.03)
+        elif selected in {'reflect', 'associate'} and thought is not None:
+            if selected == 'associate':
+                for activation, memory_id in sorted(matches, reverse=True)[:4]:
+                    connection.execute(
+                        'INSERT OR REPLACE INTO thought_associations VALUES (?,?,?)',
+                        (thought['id'], memory_id, activation),
+                    )
+            result = {
+                'action': selected,
+                'reason_code': (
+                    'local_association_prepared' if selected == 'associate'
+                    else ('reflection_selected_over_association' if matches else 'awaiting_new_evidence')
+                ),
+                'thought_id': thought['id'],
+            }
             connection.execute("UPDATE thought_pool SET status='prepared',note=?,updated_at=? WHERE id=?",
-                               ('已检查本地关联；需要新证据或人工确认后继续。',utc_text(now),thought['id']))
+                               (
+                                   '已检查本地关联；需要新证据或人工确认后继续。'
+                                   if selected == 'associate'
+                                   else '本轮选择继续整理当前问题，等待新证据或人工确认。',
+                                   utc_text(now), thought['id'],
+                               ))
             drives.energy=max(0.0,drives.energy-0.05)
-            drives.curiosity=max(0.0,drives.curiosity-0.03)
-            drives.reflection=max(0.0,drives.reflection-0.05)
+            if selected == 'associate':
+                drives.curiosity=max(0.0,drives.curiosity-0.03)
+            else:
+                drives.reflection=max(0.0,drives.reflection-0.05)
             connection.execute('INSERT INTO cognitive_decisions VALUES (?,?,?,?,?)',
                                (str(uuid4()),thought['id'],result['action'],result['reason_code'],utc_text(now)))
+        elif selected == 'wait':
+            result = {
+                'action': 'wait',
+                'reason_code': (
+                    'insufficient_cognitive_energy'
+                    if (actionable_thoughts or research_job is not None) and drives.energy < 0.1
+                    else 'wait_selected_by_competition'
+                ),
+            }
         # Empty ticks do not create unlimited wait logs or repeated model thoughts.
         save_drives(connection,drives,now=now)
         connection.commit()

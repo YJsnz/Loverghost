@@ -56,6 +56,8 @@ class AutonomyWorker:
         self.wechat_proactive_enabled = wechat_proactive_enabled
         self.share_channel = share_channel
         self.settings = settings
+        self._cognitive_choice = {"action": "wait", "reason_code": "not_run"}
+        self._cognitive_choice_revision: int | None = None
 
     def _runtime_policy(self, connection) -> dict[str, object]:
         snapshot = get_autonomy_profile(
@@ -89,11 +91,21 @@ class AutonomyWorker:
                 "notify_threshold": self.notify_threshold,
                 "expected_profile_revision": runtime["policy_revision"],
             }
-            cognitive_tick(
+            research_allowed = (
+                bool(runtime["autonomy_enabled"])
+                and self.research_worker is not None
+                and self.settings.learning.enabled
+                and self.settings.web_read.enabled
+                and "cognitive_research" in runtime["allowed_categories"]
+            )
+            self._cognitive_choice_revision = int(runtime["policy_revision"])
+            self._cognitive_choice = cognitive_tick(
                 connection,
                 now=self.clock.now(),
                 enabled=bool(runtime["autonomy_enabled"]),
                 expected_profile_revision=int(runtime["policy_revision"]),
+                research_allowed=research_allowed,
+                timezone_name=self.timezone_name,
             )
             refresh_motivated_intentions(
                 connection,
@@ -138,11 +150,14 @@ class AutonomyWorker:
                     connection.close()
                 if (
                     self.research_worker is not None
+                    and self._cognitive_choice.get("action") == "research"
+                    and self._cognitive_choice_revision is not None
+                    and int(runtime["policy_revision"]) == self._cognitive_choice_revision
                     and runtime["autonomy_enabled"]
                     and "cognitive_research" in runtime["allowed_categories"]
                 ):
                     await self.research_worker.run_once(
-                        expected_profile_revision=int(runtime["policy_revision"])
+                        expected_profile_revision=self._cognitive_choice_revision
                     )
                 connection = open_database(self.db_path)
                 try:

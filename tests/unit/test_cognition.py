@@ -98,3 +98,113 @@ def test_explicit_feedback_updates_contextual_policy_but_not_silence(tmp_path):
     assert report['production_improvement_verified'] is False
     assert report['status']=='offline_only'
     c.close()
+
+
+def _queue_research(connection, *, thought_id, research_id='approved-research'):
+    connection.execute(
+        "INSERT INTO cognitive_research(id,request_hash,thought_id,question,urls_json,status,created_at,updated_at) "
+        "VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)",
+        (
+            research_id,
+            'synthetic-request-hash',
+            thought_id,
+            '获准的合成研究问题',
+            '[\"https://example.org/article\"]',
+            NOW.isoformat(),
+            NOW.isoformat(),
+        ),
+    )
+
+
+def test_approved_research_competes_with_reflection_using_current_drives(tmp_path):
+    c = open_database(tmp_path / 'arbitration.db')
+    migrate(c)
+    seed(c)
+    cognitive_tick(c, now=NOW, enabled=True)
+    thought_id = c.execute('SELECT id FROM thought_pool').fetchone()[0]
+    _queue_research(c, thought_id=thought_id)
+    c.execute(
+        'UPDATE cognitive_drives SET curiosity=0.8,learning=0.8,reflection=0.1,energy=0.9 WHERE id=1'
+    )
+
+    choice = cognitive_tick(
+        c, now=NOW + timedelta(minutes=1), enabled=True, research_allowed=True
+    )
+    assert choice == {
+        'action': 'research',
+        'reason_code': 'approved_research_selected',
+        'thought_id': thought_id,
+        'research_id': 'approved-research',
+    }
+    decision = c.execute(
+        "SELECT action,reason_code FROM cognitive_decisions WHERE action='research'"
+    ).fetchone()
+    assert tuple(decision) == ('research', 'approved_research_selected')
+    assert c.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
+
+    # If the external runner has not claimed the task yet, repeated arbitration
+    # does not duplicate its durable decision record.
+    cognitive_tick(c, now=NOW + timedelta(minutes=2), enabled=True, research_allowed=True)
+    assert c.execute(
+        "SELECT COUNT(*) FROM cognitive_decisions WHERE action='research'"
+    ).fetchone()[0] == 1
+    c.close()
+
+
+def test_reflection_can_beat_queued_research_and_disabled_research_is_not_a_candidate(tmp_path):
+    c = open_database(tmp_path / 'arbitration-reflection.db')
+    migrate(c)
+    seed(c)
+    cognitive_tick(c, now=NOW, enabled=True)
+    thought_id = c.execute('SELECT id FROM thought_pool').fetchone()[0]
+    c.execute("UPDATE thought_pool SET status='open'")
+    _queue_research(c, thought_id=thought_id)
+    c.execute(
+        'UPDATE cognitive_drives SET curiosity=0.1,learning=0.1,reflection=0.95,energy=0.9 WHERE id=1'
+    )
+
+    choice = cognitive_tick(
+        c, now=NOW + timedelta(minutes=1), enabled=True, research_allowed=True
+    )
+    assert choice['action'] == 'reflect'
+    assert choice['thought_id'] == thought_id
+    assert c.execute(
+        "SELECT COUNT(*) FROM cognitive_decisions WHERE action='research'"
+    ).fetchone()[0] == 0
+
+    c.execute("UPDATE thought_pool SET status='prepared'")
+    c.execute('UPDATE cognitive_drives SET energy=0.9 WHERE id=1')
+    choice = cognitive_tick(
+        c, now=NOW + timedelta(minutes=2), enabled=True, research_allowed=False
+    )
+    assert choice['action'] == 'wait'
+    assert choice['reason_code'] == 'wait_selected_by_competition'
+    assert c.execute(
+        "SELECT COUNT(*) FROM cognitive_decisions WHERE action='research'"
+    ).fetchone()[0] == 0
+    c.close()
+
+
+def test_schema_v12_preserves_cognitive_history_and_accepts_research_decisions(tmp_path):
+    c = open_database(tmp_path / 'cognition-migration.db')
+    migrate(c, target_version=11)
+    seed(c)
+    local_choice = cognitive_tick(c, now=NOW, enabled=True)
+    thought_id = c.execute('SELECT id FROM thought_pool').fetchone()[0]
+    prior = c.execute('SELECT action,reason_code FROM cognitive_decisions').fetchone()
+    assert local_choice['action'] in {'reflect', 'associate'}
+    assert prior is not None
+
+    assert migrate(c) is True
+    migrated_prior = c.execute('SELECT action,reason_code FROM cognitive_decisions').fetchone()
+    assert tuple(migrated_prior) == tuple(prior)
+    c.execute(
+        "INSERT INTO cognitive_decisions(id,thought_id,action,reason_code,created_at) "
+        "VALUES ('research-decision',?,'research','approved_research_selected',?)",
+        (thought_id, NOW.isoformat()),
+    )
+    assert c.execute('PRAGMA foreign_key_check').fetchall() == []
+    assert c.execute(
+        "SELECT action FROM cognitive_decisions WHERE id='research-decision'"
+    ).fetchone()[0] == 'research'
+    c.close()
