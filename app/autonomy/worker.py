@@ -151,13 +151,15 @@ class AutonomyWorker:
                 if (
                     self.research_worker is not None
                     and self._cognitive_choice.get("action") == "research"
+                    and self._cognitive_choice.get("research_id") is not None
                     and self._cognitive_choice_revision is not None
                     and int(runtime["policy_revision"]) == self._cognitive_choice_revision
                     and runtime["autonomy_enabled"]
                     and "cognitive_research" in runtime["allowed_categories"]
                 ):
                     await self.research_worker.run_once(
-                        expected_profile_revision=self._cognitive_choice_revision
+                        expected_profile_revision=self._cognitive_choice_revision,
+                        research_id=self._cognitive_choice.get("research_id"),
                     )
                 connection = open_database(self.db_path)
                 try:

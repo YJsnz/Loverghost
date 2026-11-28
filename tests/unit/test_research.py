@@ -138,6 +138,45 @@ def test_revoked_autonomy_revision_cannot_claim_a_research_job(tmp_path,monkeypa
     c.close()
 
 
+def test_selected_research_id_does_not_fall_back_to_another_queued_job(tmp_path,monkeypatch):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    c=open_database(path)
+    try:
+        result=asyncio.run(ResearchWorker(path,FakeClock(NOW),settings,Provider()).run_once(
+            research_id='stale-selection',
+        ))
+        assert result=='wait'
+        assert c.execute('SELECT status FROM cognitive_research WHERE id=?',(identity,)).fetchone()[0]=='queued'
+        assert c.execute('SELECT count(*) FROM tool_runs').fetchone()[0]==0
+        assert c.execute('SELECT count(*) FROM model_calls').fetchone()[0]==0
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize('thought_status',['paused','cancelled'])
+def test_research_worker_cancels_jobs_without_an_active_source_thought(
+    tmp_path,monkeypatch,thought_status,
+):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    c=open_database(path)
+    c.execute(
+        "UPDATE thought_pool SET status=? WHERE id=(SELECT thought_id FROM cognitive_research WHERE id=?)",
+        (thought_status,identity),
+    )
+    c.close()
+
+    assert asyncio.run(ResearchWorker(path,FakeClock(NOW),settings,Provider()).run_once(
+        research_id=identity,
+    ))=='wait'
+    c=open_database(path)
+    try:
+        assert c.execute('SELECT status FROM cognitive_research WHERE id=?',(identity,)).fetchone()[0]=='cancelled'
+        assert c.execute('SELECT count(*) FROM tool_runs').fetchone()[0]==0
+        assert c.execute('SELECT count(*) FROM model_calls').fetchone()[0]==0
+    finally:
+        c.close()
+
+
 def test_revocation_during_public_read_prevents_model_call(tmp_path,monkeypatch):
     path,identity,settings=setup(tmp_path,monkeypatch)
     c=open_database(path)
@@ -355,8 +394,8 @@ def test_autonomy_loop_runs_only_the_research_action_selected_by_cognition(tmp_p
         class Runner:
             calls = []
 
-            async def run_once(self, *, expected_profile_revision=None):
-                self.calls.append(expected_profile_revision)
+            async def run_once(self, *, expected_profile_revision=None, research_id=None):
+                self.calls.append((expected_profile_revision, research_id))
                 stop.set()
                 return 'selected'
 
@@ -376,7 +415,7 @@ def test_autonomy_loop_runs_only_the_research_action_selected_by_cognition(tmp_p
     calls, choice = asyncio.run(serve_once())
     assert choice['action'] == 'research'
     assert choice['research_id'] == identity
-    assert calls == [1]
+    assert calls == [(1, identity)]
     connection = open_database(path)
     try:
         assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
@@ -416,7 +455,7 @@ def test_autonomy_loop_discards_research_selection_after_profile_revision_change
         class Runner:
             calls = 0
 
-            async def run_once(self, *, expected_profile_revision=None):
+            async def run_once(self, *, expected_profile_revision=None, research_id=None):
                 self.calls += 1
                 return 'unexpected'
 

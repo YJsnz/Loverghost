@@ -6,7 +6,7 @@
 ## 当前权威结论（V4.0 目标基线，按用户最新愿景修订）
 
 - **产品目标：** 以个人微信为主要日常交流入口，在用户控制的服务器上运行；中文对话要自然连贯，记忆用户明确分享的生活与计划，基于真实活动形成话题，在授权范围内协助日程、目标、复盘与学习。手机 PWA 是状态和权限控制台，不替代微信聊天。完整愿景与分期验收见 `docs/11_V4_持续认知与自主发展目标.md`。
-- **本地验证：** 最新全量回归 **196 passed in 49.44s**；R29 认知/研究/存储/API/自主模块定向回归 **53 passed in 10.73s**；生活回顾/世界事件/OpenAPI/Web 定向回归 **14 passed in 6.99s**；待办/目标编辑回归 **17 passed in 7.60s**、人格/聊天回归 **16 passed in 2.42s**、个人日/月预算上一轮回归 **49 passed in 12.86s**。全量测试子进程清除了继承的 `LIFEAGENT_*` / `DEEPSEEK_*` 环境变量以验证 Mock 默认值，未改动用户环境。Python `compileall`、JS/Service Worker 语法检查、验收 JSON 与 OpenAPI YAML 解析、`git diff --check` 均通过；契约测试验证 FastAPI 路由集合。所有测试使用 Mock/临时数据库，未触发 DeepSeek、外网研究、微信外发、真实用户数据库迁移或部署。
+- **本地验证：** 最新完整回归 **199 passed in 49.83s**；任务精确绑定修复的定向回归 **36 passed in 8.68s**；前一认知/研究/存储/API/自主模块定向回归 **53 passed in 10.73s**；生活回顾/世界事件/OpenAPI/Web 定向回归 **14 passed in 6.99s**；待办/目标编辑回归 **17 passed in 7.60s**、人格/聊天回归 **16 passed in 2.42s**、个人日/月预算上一轮回归 **49 passed in 12.86s**。全量测试子进程清除了继承的 `LIFEAGENT_*` / `DEEPSEEK_*` 环境变量以验证 Mock 默认值，未改动用户环境。Python `compileall`、JS/Service Worker 语法检查、验收 JSON 与 OpenAPI YAML 解析、`git diff --check` 均通过；契约测试验证 FastAPI 路由集合。所有测试使用 Mock/临时数据库，未触发 DeepSeek、外网研究、微信外发、真实用户数据库迁移或部署。
 - **P0 运行、微信与手机入口：** Python 3.12.16、锁依赖、SQLite/WAL、个人微信原生 iLink owner 私聊回复和重启恢复曾在本机验证；响应式 PWA 静态壳和真实管理指标已实现。Linux 服务器、HTTPS、当前账号再验收、真实手机安装及 2 GiB/72h 长测仍未完成。
 - **P1 人格、记忆与生活模型：** 有稳定风格提示、近期会话窗口、来源化长期记忆、更正/删除、自我状态、日程/生活事件和意图。人格参数现已映射为有限的对话表达指导，短回合/不强制追问/严肃场景/用户纠正规则均进入 provider system prompt；俏皮温暖和真实自然度仍需真人评测，生活事件覆盖和自然语义理解未达到产品验收。
 - **P2 持续自主认知：** 有持久思绪/动机、有限词项关联、意图调度、研究流程、显式反馈策略和认知页面。新增思绪反思/联想与已审核研究任务之间的首版确定性竞争，研究器只由获选动作唤醒，并复核用户策略修订。手机自主偏好已覆盖总开关、服务器 allowlist 类别、主动频率、个人日/月模型预算和微信授权；模型预算预留同时约束聊天和后台研究。本地验证不代表真实账单对账；生活跟进、研究分享、课程练习未进入统一候选池，长期自然度仍未完成。
@@ -99,7 +99,7 @@
 | R26 | `tests/unit/test_autonomy_preferences.py`、`tests/unit/test_research.py`、`tests/unit/test_openapi.py` | 手机 profile 的开关/类别/日频率/间隔/微信授权、服务器硬上限、能力变化失效、旧页面拒绝保存、调度/研究 revision 复核、CSRF/审计和 pending 撤销已本地覆盖；个人静默时间仍未开放，主动微信实发未验收 |
 | R28 / T21 | `tests/unit/test_autonomy_preferences.py`、`tests/unit/test_budget.py`、`tests/unit/test_chat_worker.py`、`tests/unit/test_research.py`、`tests/unit/test_admin_api.py` | 个人日/月费用上限不能超过服务器 cap；聊天与后台研究根据 profile revision 预留模型预算，旧 revision 不得建立新预留；管理总览显示有效上限。Mock/合成 provider 测试覆盖，不代表真实价格或账单对账 |
 | R27 | T25、`tests/unit/test_life_review.py`、`tests/unit/test_openapi.py`、`tests/unit/test_web.py` | 用户可选择日期/时区和日程、意图、已核实活动；事实携带来源/证据、规则提示有依据，明确不读聊天正文/不调用模型/不持久化报告。仅为规则型首版，不具备个性化深度生活分析 |
-| R29 | T26、`tests/unit/test_cognition.py`、`tests/unit/test_research.py`、`tests/unit/test_storage.py` | 本地思绪反思/联想、已审核 research 与 wait 依动机分数竞争；禁用研究不可选，获选研究才唤醒研究器并沿用当前策略修订；schema v12 保留旧决策记录。生活跟进、分享、技能练习还未纳入此候选池 |
+| R29 | T26、`tests/unit/test_cognition.py`、`tests/unit/test_research.py`、`tests/unit/test_storage.py` | 本地思绪反思/联想、已审核 research 与 wait 依动机分数竞争；禁用研究不可选，获选研究才唤醒研究器并传入确切任务 ID/策略修订，过期选择不回退到其他任务；暂停/取消来源不会执行；schema v12 保留旧决策记录。生活跟进、分享、技能练习还未纳入此候选池 |
 | R22、R23 | 无 | P2，当前不纳入交付；另立范围与验收 |
 
 ## 行动计划与阶段门
@@ -369,3 +369,9 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - **迁移与记录：** schema v12 扩展认知决策 action 枚举，迁移保留旧决策；研究选择用任务 ID 幂等记录。认知选择只读本地队列并写本地状态，没有模型或网络调用。新验收用例 T26 及需求映射 R29 已登记。
 - **验证：** `.venv\Scripts\python.exe -m pytest -q --tb=short tests/unit/test_cognition.py tests/unit/test_research.py tests/unit/test_storage.py tests/unit/test_admin_api.py tests/unit/test_autonomy.py` → **53 passed in 10.73s**；全量测试子进程清理 `LIFEAGENT_*` / `DEEPSEEK_*` 覆盖后执行 `pytest -q --tb=short` → **196 passed in 49.44s**，无跳过。Python compileall、管理页与 Service Worker `node --check`、验收 JSON/OpenAPI YAML 解析、`git diff --check` 通过；Python 版本为 3.12.16。
 - **限制：** 迁移只在临时数据库从 v11 升级验证，未运行在真实用户库；ResearchWorker 由合成测试替身验证，未联网、调用 DeepSeek 或产生费用。生活跟进、分享、课程/技能练习仍未进入统一候选池；跨天长时行为与主动消息的自然度尚未验收。
+
+## 将获选研究 ID 绑定到执行器（2026-11-29）
+
+- **发现与修复：** 调度器与研究器之间原先只传策略修订，研究队列若在两者之间变化，执行器可能领取不同于获选项的任务。现在传递并查询精确 `research_id`；所选任务已不再 queued 时返回等待，不回退到其他任务。只有来源思绪为 open/prepared 的研究可执行；paused/cancelled 来源会使队列任务取消。
+- **验证：** `tests/unit/test_research.py tests/unit/test_autonomy.py` → **36 passed in 8.68s**；改动后隔离清理模型环境覆盖的全量 pytest → **199 passed in 49.83s**，无跳过。Python compileall、管理 JS 与 Service Worker `node --check`、验收 JSON/OpenAPI YAML 解析、`git diff --check` 均通过。T26 已明确任务 ID 绑定和无回退行为。
+- **边界：** 验证用合成 SQLite 与 Mock，未触发外部读取、模型调用、付费、消息发送或用户数据库迁移。

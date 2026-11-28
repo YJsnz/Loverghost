@@ -83,7 +83,12 @@ class ResearchWorker:
         finally:
             connection.close()
 
-    async def run_once(self, *, expected_profile_revision: int | None = None):
+    async def run_once(
+        self,
+        *,
+        expected_profile_revision: int | None = None,
+        research_id: str | None = None,
+    ):
         settings=self.settings
         if not (settings.autonomy.enabled and settings.learning.enabled and settings.web_read.enabled
                 and 'cognitive_research' in settings.autonomy.allowed_categories):
@@ -101,10 +106,23 @@ class ResearchWorker:
                     and policy_revision != expected_profile_revision):
                 connection.rollback()
                 return 'policy_changed'
-            valid={t['id'] for t in list_thoughts(connection,now=self.clock.now())}
-            jobs=connection.execute("SELECT * FROM cognitive_research WHERE status='queued' ORDER BY created_at,id LIMIT 8").fetchall()
+            valid = {
+                thought['id']: thought
+                for thought in list_thoughts(connection, now=self.clock.now())
+            }
+            if research_id is None:
+                jobs = connection.execute(
+                    "SELECT * FROM cognitive_research WHERE status='queued' "
+                    "ORDER BY created_at,id LIMIT 8"
+                ).fetchall()
+            else:
+                jobs = connection.execute(
+                    "SELECT * FROM cognitive_research WHERE status='queued' AND id=?",
+                    (research_id,),
+                ).fetchall()
             for row in jobs:
-                if row['thought_id'] not in valid:
+                source_thought = valid.get(row['thought_id'])
+                if source_thought is None or source_thought['status'] not in {'open', 'prepared'}:
                     connection.execute("UPDATE cognitive_research SET status='cancelled' WHERE id=?",(row['id'],))
                 elif job is None:
                     job=dict(row)
