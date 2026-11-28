@@ -118,7 +118,7 @@ def test_admin_overview_is_authenticated_and_reports_real_database_state(tmp_pat
         report = overview.json()
         assert report["status"] == "ready"
         assert report["workers"] == {"chat": True, "autonomy": False}
-        assert report["schema_version"] == 15
+        assert report["schema_version"] == 16
         assert report["restore_quarantined"] is False
         assert report["management"]["runtime_seconds"] >= 0
         assert report["management"]["active_memory_count"] == 1
@@ -232,6 +232,11 @@ def test_personal_export_contains_user_data_but_excludes_auth_and_provider_ident
                 NOW.isoformat(),
             ),
         )
+        connection.execute(
+            "INSERT INTO life_records(id,entry_date,timezone,title,content,revision,created_at,updated_at) "
+            "VALUES ('export-life-record','2026-11-28','Asia/Hong_Kong','私人标题','可导出的合成记录',1,?,?)",
+            (NOW.isoformat(), NOW.isoformat()),
+        )
     finally:
         connection.close()
 
@@ -256,6 +261,8 @@ def test_personal_export_contains_user_data_but_excludes_auth_and_provider_ident
         assert "settings" in payload["tables"]
         assert "dependencies" in payload["tables"]
         assert "life_status_history" in payload["tables"]
+        assert "life_records" in payload["tables"]
+        assert payload["tables"]["life_records"][0]["content"] == "可导出的合成记录"
         assert payload["tables"]["life_status_history"][0]["subject_id"] == "export-world-event"
 
 

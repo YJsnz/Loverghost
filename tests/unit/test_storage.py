@@ -14,7 +14,7 @@ def test_migration_is_repeatable_and_enables_wal(tmp_path) -> None:
         assert migrate(connection) is False
         assert connection.execute(
             "SELECT MAX(version) AS version FROM schema_migrations"
-        ).fetchone()["version"] == 15
+        ).fetchone()["version"] == 16
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='auth_sessions'"
         ).fetchone() is not None
@@ -32,6 +32,9 @@ def test_migration_is_repeatable_and_enables_wal(tmp_path) -> None:
         ).fetchone() is not None
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='life_status_history'"
+        ).fetchone() is not None
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='life_records'"
         ).fetchone() is not None
         assert connection.execute(
             "SELECT restore_quarantined FROM runtime_controls WHERE id=1"
@@ -92,7 +95,7 @@ def test_migration_upgrades_existing_schema_version(tmp_path) -> None:
         assert migrate(connection) is True
         assert connection.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 15
+        ).fetchone()[0] == 16
     finally:
         connection.close()
 
@@ -107,7 +110,7 @@ def test_migration_upgrades_version_8_runtime_controls(tmp_path) -> None:
         assert migrate(connection) is True
         assert connection.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 15
+        ).fetchone()[0] == 16
         assert connection.execute(
             "SELECT restore_quarantined,restore_source FROM runtime_controls WHERE id=1"
         ).fetchone()[:] == (0, None)

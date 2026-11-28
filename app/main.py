@@ -38,6 +38,7 @@ from app.chat.store import (
 from app.chat.worker import ChatWorker
 from app.clock import Clock, SystemClock
 from app.memory.api import register_memory_routes
+from app.life_records_api import register_life_record_routes
 from app.growth.api import register_growth_routes
 from app.life_review_api import register_life_review_routes
 from app.providers.factory import create_model_provider
@@ -275,6 +276,7 @@ def create_app(
     register_chat_routes(app, database_path, app.state.clock)
     register_memory_routes(app, database_path, app.state.clock)
     register_world_routes(app, database_path, app.state.clock)
+    register_life_record_routes(app, database_path, app.state.clock)
     register_life_review_routes(app, database_path, app.state.clock)
     register_autonomy_routes(app, database_path, app.state.clock)
     register_growth_routes(app, database_path, app.state.clock)

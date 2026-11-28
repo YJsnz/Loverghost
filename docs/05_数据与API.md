@@ -8,7 +8,7 @@
 |---|---|
 | events/messages | 原始入站、聊天、去重、处理租约 |
 | memories/memory_fts/dependencies | 记忆及来源、检索、派生追踪 |
-| state_snapshots/world_events/life_status_history | 认知状态、生活事件及其状态变化记录；历史从 schema v15 安装观察点开始，旧状态不回填伪历史 |
+| state_snapshots/world_events/life_status_history/life_records | 认知状态、生活事件、状态变化与用户日常记录；状态历史从 schema v15 安装观察点开始，旧状态不回填伪历史；日常记录 schema v16 开始写入 |
 | intentions/actions/outbox | 持久意图、策略依据、出站发送状态 |
 | public_sources/tool_runs/growth_requests | 只读公开资料摘录、真实结果证据、读取幂等与中断状态 |
 | learning_task_attempts/growth_mutation_requests | 有证据的学习尝试、成长写请求幂等 |
@@ -55,3 +55,9 @@
 `GET /v1/growth/capabilities` 报告配置开关；`GET /v1/sources?query=` 仅在本地已保存摘录中检索。`POST /v1/sources/read` 使用 HTTPS、DNS 公网校验与 IP 固定连接、逐跳重定向复核、响应上限、每日配额、`Idempotency-Key` 和来源哈希；读请求默认关闭。`GET /v1/tool-runs` 不返回原始 URL 参数或正文；删除来源会清理摘录并脱敏工具证据。公网查询内容未经 AI 汇总，当前不接真实搜索 provider。
 
 `POST /v1/learning/tasks` 建立待选课程；`GET /v1/learning/next` 按进步/价值/缺口/预算排序；启动需显式配置开关、幂等键、每日限额和可用预算。启动只登记课程状态，不会自动调用模型或工具；`POST /v1/learning/tasks/{id}/attempts` 只能引用已完成工具运行，三次失败暂停；经验默认不用于训练。`POST /v1/skills` 只接受受限摘录 DSL；固定 10 条样例评估后可请求人工批准，批准绑定哈希、范围和到期时间。版本支持状态激活及回滚；任何生产执行请求均被拒绝，技能运行和任意代码执行保持关闭。
+
+## 10. 用户日常记录（R34 后端已完成，手机与回顾集成进行中）
+
+schema v16 新增 `life_records`（日期、记录时区、可选标题、正文和 revision）与 `life_record_requests`（幂等键摘要、请求摘要和记录 ID，不复制正文）。接口为 `GET/POST /v1/life-records`、`GET/PUT/DELETE /v1/life-records/{record_id}`；写入要求管理员 session、CSRF、`Idempotency-Key`，更新和删除校验 revision。`GET` 使用 no-store；审计只记操作和对象 ID。
+
+用户删除单条记录会立即移除正文、将此前同记录的请求摘要擦除为固定占位值，并向删除日志及 sidecar 写入记录 ID。删除日志 v2 仍能读取 v1 记录；恢复旧备份时会再次删除正文并擦除记录请求摘要。个人数据导出包含仍存在的记录，不导出幂等请求表。记录正文不会被聊天或模型读取；待交付 PWA 表单及生活回顾选项完成后，只有用户每次明确勾选日常记录来源时，正文才返回到本次回顾响应。

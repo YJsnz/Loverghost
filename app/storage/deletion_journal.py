@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 
-JOURNAL_VERSION = 1
+JOURNAL_VERSION = 2
 MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 MAX_RECORD_BYTES = 16 * 1024 * 1024
 _ID_FIELDS = (
@@ -18,7 +18,9 @@ _ID_FIELDS = (
     "world_event_ids",
     "source_ids",
     "tool_run_ids",
+    "life_record_ids",
 )
+_LEGACY_ID_FIELDS = _ID_FIELDS[:-1]
 
 
 def journal_path(database_path: str | Path) -> Path:
@@ -44,6 +46,7 @@ def make_record(
     world_event_ids: list[str] | tuple[str, ...] = (),
     source_ids: list[str] | tuple[str, ...] = (),
     tool_run_ids: list[str] | tuple[str, ...] = (),
+    life_record_ids: list[str] | tuple[str, ...] = (),
 ) -> dict[str, Any]:
     record = {
         "version": JOURNAL_VERSION,
@@ -55,22 +58,33 @@ def make_record(
         "world_event_ids": sorted(set(world_event_ids)),
         "source_ids": sorted(set(source_ids)),
         "tool_run_ids": sorted(set(tool_run_ids)),
+        "life_record_ids": sorted(set(life_record_ids)),
     }
     return validate_record(record)
 
 
 def validate_record(record: Any) -> dict[str, Any]:
-    expected = {"version", "deletion_id", "created_at", *_ID_FIELDS}
-    if not isinstance(record, dict) or set(record) != expected:
+    if not isinstance(record, dict):
         raise ValueError("invalid deletion journal record fields")
-    if record["version"] != JOURNAL_VERSION:
+    version = record.get("version")
+    if type(version) is not int:
+        raise ValueError("unsupported deletion journal version")
+    fields = _LEGACY_ID_FIELDS if version == 1 else _ID_FIELDS
+    expected = {"version", "deletion_id", "created_at", *fields}
+    if set(record) != expected:
+        raise ValueError("invalid deletion journal record fields")
+    if version not in {1, JOURNAL_VERSION}:
         raise ValueError("unsupported deletion journal version")
     for key in ("deletion_id", "created_at"):
         if not isinstance(record[key], str) or not record[key] or len(record[key]) > 200:
             raise ValueError("invalid deletion journal metadata")
-    normalized = {"version": JOURNAL_VERSION, "deletion_id": record["deletion_id"], "created_at": record["created_at"]}
+    normalized = {
+        "version": JOURNAL_VERSION,
+        "deletion_id": record["deletion_id"],
+        "created_at": record["created_at"],
+    }
     for field in _ID_FIELDS:
-        value = record[field]
+        value = record.get(field, [])
         if (
             not isinstance(value, list)
             or len(value) > 100_000
@@ -193,6 +207,17 @@ def replay_deletions(connection: sqlite3.Connection, records: list[dict[str, Any
                 f"UPDATE tool_runs SET status='redacted',result_ref=NULL,evidence_json='[]',"
                 f"error_code='source_deleted' WHERE id IN ({marks})",
                 tool_run_ids,
+            )
+        life_record_ids = record["life_record_ids"]
+        if life_record_ids:
+            marks = ",".join("?" for _ in life_record_ids)
+            connection.execute(
+                f"DELETE FROM life_records WHERE id IN ({marks})", life_record_ids
+            )
+            connection.execute(
+                f"UPDATE life_record_requests SET request_hash=?,operation='redacted' "
+                f"WHERE record_id IN ({marks})",
+                ["0" * 64, *life_record_ids],
             )
         refs = {field: record[field] for field in _ID_FIELDS}
         canonical_record = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))

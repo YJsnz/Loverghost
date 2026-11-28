@@ -11,6 +11,7 @@ from app.auth.admin import initialize_admin
 from app.auth.sessions import issue_session
 from app.clock import FakeClock
 from app.growth.sources import delete_public_source
+from app.life_records import delete_life_record
 from app.main import create_app
 from app.memory.deletion import confirm_deletion, preview_deletion
 from app.memory.store import propose_memory
@@ -20,7 +21,7 @@ from app.storage.backup import (
     restore_encrypted_backup,
 )
 from app.storage.db import SCHEMA_VERSION, migrate, open_database
-from app.storage.deletion_journal import journal_path
+from app.storage.deletion_journal import journal_path, validate_record
 
 
 NOW = datetime(2026, 11, 28, 12, tzinfo=timezone.utc)
@@ -58,6 +59,16 @@ def _seed_database(database) -> None:
                 1,
                 NOW.isoformat(),
             ),
+        )
+        connection.execute(
+            "INSERT INTO life_records(id,entry_date,timezone,title,content,revision,created_at,updated_at) "
+            "VALUES ('life-record-to-delete','2026-11-28','Asia/Shanghai','私人合成记录',?,1,?,?)",
+            ("必须从恢复数据中彻底删除的合成日常记录", NOW.isoformat(), NOW.isoformat()),
+        )
+        connection.execute(
+            "INSERT INTO life_record_requests(idempotency_key_hash,request_hash,operation,record_id,created_at) "
+            "VALUES (?,?, 'create','life-record-to-delete',?)",
+            (b"r" * 32, "a" * 64, NOW.isoformat()),
         )
         connection.execute(
             "INSERT INTO dependencies(parent_type,parent_id,child_type,child_id) "
@@ -126,6 +137,13 @@ def _delete_after_backup(database) -> None:
             now=NOW,
             journal_path=journal_path(database),
         )
+        delete_life_record(
+            connection,
+            record_id="life-record-to-delete",
+            revision=1,
+            idempotency_key="delete-synthetic-life-record",
+            now=NOW,
+        )
     finally:
         connection.close()
 
@@ -143,6 +161,9 @@ def test_t16_encrypted_restore_replays_deletions_and_quarantines_autonomy(tmp_pa
     assert encrypted_contents.startswith(b"LGAES001")
     assert "应删除的合成私聊".encode("utf-8") not in encrypted_contents
     _delete_after_backup(database)
+    deletion_text = journal_path(database).read_text(encoding="utf-8")
+    assert "life-record-to-delete" in deletion_text
+    assert "必须从恢复数据中彻底删除的合成日常记录" not in deletion_text
 
     restored_result = restore_encrypted_backup(
         backup,
@@ -151,7 +172,7 @@ def test_t16_encrypted_restore_replays_deletions_and_quarantines_autonomy(tmp_pa
         newer_deletion_journal=journal_path(database),
     )
     assert restored_result["status"] == "restored_quarantined"
-    assert restored_result["replayed_deletions"] == 2
+    assert restored_result["replayed_deletions"] == 3
     assert journal_path(restored).is_file()
 
     connection = open_database(restored)
@@ -164,6 +185,13 @@ def test_t16_encrypted_restore_replays_deletions_and_quarantines_autonomy(tmp_pa
         assert connection.execute(
             "SELECT COUNT(*) FROM life_status_history WHERE subject_id='source-world-event'"
         ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT COUNT(*) FROM life_records WHERE id='life-record-to-delete'"
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT request_hash,operation FROM life_record_requests "
+            "WHERE record_id='life-record-to-delete'"
+        ).fetchone()[:] == ("0" * 64, "redacted")
         event = connection.execute(
             "SELECT payload_json,status,error_code FROM events WHERE id='source-event'"
         ).fetchone()
@@ -202,6 +230,23 @@ def test_t16_encrypted_restore_replays_deletions_and_quarantines_autonomy(tmp_pa
         assert app.state.autonomy_worker.enabled is False
         assert app.state.autonomy_worker_task is None
         assert client.get("/readyz").json() == {"status": "ready"}
+
+
+def test_deletion_journal_reads_legacy_v1_records_and_normalizes_to_v2() -> None:
+    legacy = {
+        "version": 1,
+        "deletion_id": "legacy-deletion",
+        "created_at": NOW.isoformat(),
+        "memory_ids": [],
+        "source_event_ids": [],
+        "message_ids": [],
+        "world_event_ids": [],
+        "source_ids": [],
+        "tool_run_ids": [],
+    }
+    normalized = validate_record(legacy)
+    assert normalized["version"] == 2
+    assert normalized["life_record_ids"] == []
 
 
 def test_wrong_passphrase_or_tampered_backup_never_creates_restore_target(tmp_path) -> None:

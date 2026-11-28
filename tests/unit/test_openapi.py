@@ -50,6 +50,11 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/world/events/{event_id}", "put"),
         ("/v1/world/events/{event_id}", "patch"),
         ("/v1/life-review", "post"),
+        ("/v1/life-records", "get"),
+        ("/v1/life-records", "post"),
+        ("/v1/life-records/{record_id}", "get"),
+        ("/v1/life-records/{record_id}", "put"),
+        ("/v1/life-records/{record_id}", "delete"),
         ("/v1/intentions", "get"),
         ("/v1/intentions", "post"),
         ("/v1/intentions/{id}", "put"),
@@ -112,6 +117,9 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "LifeReviewResponse" in contract["components"]["schemas"]
     assert "LifeReviewOverview" in contract["components"]["schemas"]
     assert "LifeReviewOverviewMetric" in contract["components"]["schemas"]
+    assert "LifeRecordRecord" in contract["components"]["schemas"]
+    assert "LifeRecordListResponse" in contract["components"]["schemas"]
+    assert "LifeRecordDeleteResponse" in contract["components"]["schemas"]
     review_sources = contract["components"]["schemas"]["LifeReviewRequest"]["properties"]["sources"]
     assert review_sources["maxItems"] == 4
     assert "status_history" in review_sources["items"]["enum"]
@@ -125,6 +133,9 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/intentions/{id}", "put"),
         ("/v1/intentions/{id}/transition", "post"),
         ("/v1/life-review", "post"),
+        ("/v1/life-records", "post"),
+        ("/v1/life-records/{record_id}", "put"),
+        ("/v1/life-records/{record_id}", "delete"),
         ("/v1/feedback", "post"),
         ("/v1/cognition/research", "post"),
         ("/v1/cognition/research/{research_id}/cancel", "post"),
