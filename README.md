@@ -2,7 +2,7 @@
 
 交付基线：设计 V3.0 / 工程规范 1.0 · 2026-11-28
 
-LifeAgent 是单用户、中文优先的数字伙伴应用，本地能力覆盖 M0–M5：Mock 聊天、来源可追溯记忆与生活状态、持久意图、本地提醒、显式反馈、默认关闭的受限公开资料读取、课程登记及有哈希审批的技能注册、运维总览、个人数据导出、加密 SQLite 备份与隔离恢复。M6 全面验收仍在进行。模型仍使用 Mock，技能/生成代码运行、真实主动外发与生产部署均未启用。LifeAgent 是暂定工程名，可配置显示名称，默认时区 Asia/Shanghai（可配置）。不包含模型训练、真实意识或实体机器人。
+LifeAgent 是单用户、中文优先的数字伙伴应用，本地能力覆盖 M0–M6：Mock 聊天、来源可追溯记忆与生活状态、持久意图、本地提醒、显式反馈、默认关闭的受限公开资料读取、课程登记及有哈希审批的技能注册、运维总览、个人数据导出、加密 SQLite 备份与隔离恢复。M6 本地阶段门以可复现测试通过；Linux 2GB/72 小时 soak 和真实渠道仍标记 `BLOCKED_EXTERNAL`。模型仍使用 Mock，技能/生成代码运行、真实主动外发与生产部署均未启用。LifeAgent 是暂定工程名，可配置显示名称，默认时区 Asia/Shanghai（可配置）。不包含模型训练、真实意识或实体机器人。
 
 ## 给编码 Agent 的阅读顺序
 
@@ -55,3 +55,16 @@ uv sync --locked --extra test --no-install-project
 恢复目标必须是新路径。恢复会验证认证标签、SQLite 完整性并重放删除日志，清除旧会话、撤销待决审批、取消待发送队列、把发送中的结果标为未知，然后进入恢复隔离。检查隔离库和审计结果后，管理员在本机显式运行 `.\.venv\Scripts\python.exe -m app.cli restore-ack --db <恢复数据库>` 并输入确认短语；该命令要求交互终端，清除隔离后需重启应用，主动功能仍只按当前配置运行。备份口令需另行妥善保管；遗失无法恢复。本版本不自动安排定时任务或上传备份。
 
 当前只接受 Mock provider，真实模型调用、真实渠道发送与远程部署均未启用。预算以整数微元在 SQLite 中按用户时区原子预留和结算；Mock 调用记录零费用。聊天中明确使用“记住：我喜欢/目标/计划……”可提出候选，确认后才进入后续上下文；“记住：我的考试日期还没定”会保存为未知日期，不会猜测具体时间。“记忆”页支持搜索、更正与双步预览删除；“生活状态”页展示能力边界、持久意图、已核实活动和生活安排，并支持安排状态维护。来源删除会清理关联消息和生活事件更正链。运行 `\.venv\Scripts\python.exe -m pytest` 可复现本机测试；完整测试报告与阶段状态见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)。真实外部能力仍标记为 `BLOCKED_EXTERNAL`。
+
+## M6 本地验收
+
+固定回放使用独立临时 SQLite 与 FakeClock，生成 30 天合成聊天，评估 10 条记忆事实问答和 20 条生活事件日期/精度记录；它不调用模型，也不代表真人理解质量。Mock soak 同样只使用临时 SQLite，报告 RSS、延迟、错误和重复计数。Windows 短测只能验证工具运行；T18 必须在 Linux、内存上限不超过 2 GiB 的环境连续运行 72 小时才可通过。
+
+```powershell
+.\.venv\Scripts\python.exe -m app.cli evaluate-trajectory
+.\.venv\Scripts\python.exe -m app.cli mock-soak --duration-seconds 5 --interval-seconds 0.5
+# T18 完整验收命令：在符合条件的 Linux 主机运行
+python -m app.cli mock-soak --duration-hours 72 --interval-seconds 60
+```
+
+短测即使返回命令成功，报告也会将尚未满足环境/时长门的 T18 写为 `BLOCKED_EXTERNAL`；只有报告中的 `status=PASS` 才表示 72 小时门通过。
