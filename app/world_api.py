@@ -13,6 +13,7 @@ from app.world import (
     WorldEventConflict,
     WorldEventNotFound,
     create_world_event,
+    get_world_event,
     list_world_events,
     update_world_event_status,
 )
@@ -65,6 +66,29 @@ def register_world_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> No
             connection.close()
         response.headers["Cache-Control"] = "no-store"
         return WorldEventListResponse(events=records)
+
+    @app.get(
+        "/v1/world/events/{event_id}",
+        response_model=WorldEventRecord,
+        summary="读取一项生活事件",
+    )
+    def event_detail(
+        request: Request,
+        response: Response,
+        event_id: str = Path(..., min_length=1, max_length=120),
+    ) -> WorldEventRecord | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            record = get_world_event(connection, event_id=event_id, now=clock.now())
+        except WorldEventNotFound:
+            return error_response(404, "not_found", "未找到生活安排")
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return WorldEventRecord(**record)
 
     @app.post(
         "/v1/world/events",

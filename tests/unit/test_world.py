@@ -67,6 +67,12 @@ def test_date_parser_requires_explicit_statement_and_preserves_precision() -> No
         "time_precision": "month",
         "correction": False,
     }
+    assert parse_explicit_world_event("记住：我的年度体检日期是2026年12月") == {
+        "title": "年度体检",
+        "start_at": "2026-12",
+        "time_precision": "month",
+        "correction": False,
+    }
     assert parse_explicit_world_event("记住：更正我的考试日期改为2026-12-05")["correction"] is True
     assert parse_explicit_world_event("记住：我的考试日期是2026年2月31日") is None
     assert parse_explicit_world_event("记住：我的考试日期大概在2026年12月") is None
@@ -376,6 +382,7 @@ def test_world_event_api_is_protected_and_idempotent(tmp_path) -> None:
     _database(database)
     with TestClient(create_app(db_path=database)) as client:
         assert client.get("/v1/state").status_code == 401
+        assert client.get("/v1/world/events/missing-event").status_code == 401
         csrf = _login(client)
         assert client.get("/v1/state").json()["recent_verified_activities"] == []
         payload = {
@@ -402,6 +409,10 @@ def test_world_event_api_is_protected_and_idempotent(tmp_path) -> None:
         listed = client.get("/v1/world/events")
         assert listed.status_code == 200
         assert listed.json()["events"][0]["id"] == created.json()["id"]
+        detail = client.get(f"/v1/world/events/{created.json()['id']}")
+        assert detail.status_code == 200
+        assert detail.json()["title"] == "课程项目截止"
+        assert client.get("/v1/world/events/missing-event").status_code == 404
         started = client.patch(
             f"/v1/world/events/{created.json()['id']}",
             json={"revision": 1, "status": "ongoing"},

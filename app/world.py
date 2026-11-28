@@ -18,7 +18,7 @@ _EVENT_EXPLICIT = re.compile(
     r"^(?:请)?记住[：:,，\s]*(?:(?P<correction>更正|改期)[：:,，\s]*)?"
     r"(?:我的)?(?P<title>[\u3400-\u9fffA-Za-z0-9]{2,40}?)"
     r"(?:日期|时间)?(?P<link>是|在|为|改为|改到)"
-    r"(?P<date>20\d{2}(?:[-/]\d{1,2}(?:[-/]\d{1,2})?|年\d{1,2}(?:月\d{1,2}日?)?))$"
+    r"(?P<date>20\d{2}(?:[-/]\d{1,2}(?:[-/]\d{1,2})?|年\d{1,2}月(?:\d{1,2}日?)?))$"
 )
 _EVENT_DATE_UNKNOWN = re.compile(
     r"^(?:请)?记住[：:,，\s]*(?:(?P<correction>更正|改期)[：:,，\s]*)?"
@@ -477,6 +477,20 @@ def list_world_events(
     for event in events:
         event["overdue"] = _is_overdue(event, now)
     return events
+
+
+def get_world_event(
+    connection: sqlite3.Connection,
+    *,
+    event_id: str,
+    now: datetime,
+) -> dict[str, Any]:
+    row = connection.execute("SELECT * FROM world_events WHERE id=?", (event_id,)).fetchone()
+    if row is None:
+        raise WorldEventNotFound(event_id)
+    event = _event_from_row(row)
+    event["overdue"] = _is_overdue(event, now)
+    return event
 
 
 def retrieve_world_context(
