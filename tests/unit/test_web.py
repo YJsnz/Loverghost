@@ -25,7 +25,11 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert "待办、目标与自主跟进" in page.text
     assert 'id="life-review-form"' in page.text
     assert 'id="life-review-overview"' in page.text
+    assert 'id="life-record-form"' in page.text
+    assert 'id="life-record-list"' in page.text
     assert 'value="status_history"' in page.text
+    assert 'value="user_records"' in page.text
+    assert "生活回顾需单独勾选" in page.text
     assert "选择日期和记录来源" in page.text
 
     manifest = client.get("/manifest.webmanifest")
@@ -63,6 +67,9 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert "我的待办 / 目标" in script.text
     assert "LoverGhost 自主跟进" in script.text
     assert '"/v1/life-review"' in script.text
+    assert '"/v1/life-records?limit=50"' in script.text
+    assert '"/v1/life-records"' in script.text
+    assert '"DELETE"' in script.text
     assert 'review.overview.metrics' in script.text
     assert 'status_change' in script.text
     assert "状态变化或观察" in script.text

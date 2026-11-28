@@ -10,7 +10,7 @@ from app.world_schemas import StrictModel
 
 
 LifeReviewSource = Literal[
-    "world_events", "intentions", "verified_activities", "status_history"
+    "world_events", "intentions", "verified_activities", "status_history", "user_records"
 ]
 
 
@@ -18,7 +18,7 @@ class LifeReviewRequest(StrictModel):
     start_date: str = Field(min_length=10, max_length=10)
     end_date: str = Field(min_length=10, max_length=10)
     timezone: str = Field(min_length=1, max_length=80)
-    sources: list[LifeReviewSource] = Field(min_length=1, max_length=4)
+    sources: list[LifeReviewSource] = Field(min_length=1, max_length=5)
 
     @field_validator("start_date", "end_date")
     @classmethod
@@ -57,10 +57,10 @@ class LifeReviewRequest(StrictModel):
 
 class LifeReviewFact(StrictModel):
     fact_id: str = Field(min_length=1, max_length=200)
-    category: Literal["schedule", "intention", "verified_activity", "status_change"]
-    summary: str = Field(min_length=1, max_length=1800)
+    category: Literal["schedule", "intention", "verified_activity", "status_change", "user_record"]
+    summary: str = Field(min_length=1, max_length=2400)
     occurred_at: str | None
-    source_type: Literal["world_event", "intention", "tool_run"]
+    source_type: Literal["world_event", "intention", "tool_run", "life_record"]
     source_id: str = Field(min_length=1, max_length=120)
     evidence_ids: list[str] = Field(max_length=32)
 
@@ -73,7 +73,7 @@ class LifeReviewSuggestion(StrictModel):
 
 
 class LifeReviewOverviewMetric(StrictModel):
-    category: Literal["schedule", "intention", "verified_activity"]
+    category: Literal["schedule", "intention", "verified_activity", "user_record"]
     status_code: str | None = Field(default=None, max_length=40)
     label: str = Field(min_length=1, max_length=80)
     count: int = Field(ge=1, le=300)
@@ -81,7 +81,7 @@ class LifeReviewOverviewMetric(StrictModel):
 
 
 class LifeReviewOverview(StrictModel):
-    sources: list[LifeReviewSource] = Field(min_length=1, max_length=4)
+    sources: list[LifeReviewSource] = Field(min_length=1, max_length=5)
     metrics: list[LifeReviewOverviewMetric] = Field(max_length=20)
 
 

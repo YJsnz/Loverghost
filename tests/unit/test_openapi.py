@@ -121,8 +121,9 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "LifeRecordListResponse" in contract["components"]["schemas"]
     assert "LifeRecordDeleteResponse" in contract["components"]["schemas"]
     review_sources = contract["components"]["schemas"]["LifeReviewRequest"]["properties"]["sources"]
-    assert review_sources["maxItems"] == 4
+    assert review_sources["maxItems"] == 5
     assert "status_history" in review_sources["items"]["enum"]
+    assert "user_records" in review_sources["items"]["enum"]
     assert any(
         parameter["name"] == "X-CSRF-Token"
         for parameter in contract["paths"]["/v1/deletions/confirm"]["post"]["parameters"]

@@ -55,6 +55,17 @@ const stateLimitations = document.querySelector("#state-limitations");
 const stateIntentions = document.querySelector("#state-intentions");
 const intentionsEmpty = document.querySelector("#intentions-empty");
 const intentionForm = document.querySelector("#intention-form");
+const lifeRecordForm = document.querySelector("#life-record-form");
+const lifeRecordDate = document.querySelector("#life-record-date");
+const lifeRecordTimezone = document.querySelector("#life-record-timezone");
+const lifeRecordTitle = document.querySelector("#life-record-title");
+const lifeRecordContent = document.querySelector("#life-record-content");
+const lifeRecordSubmit = document.querySelector("#life-record-submit");
+const lifeRecordCancel = document.querySelector("#life-record-cancel");
+const lifeRecordNotice = document.querySelector("#life-record-notice");
+const lifeRecordList = document.querySelector("#life-record-list");
+const lifeRecordCount = document.querySelector("#life-record-count");
+const lifeRecordsEmpty = document.querySelector("#life-records-empty");
 const lifeReviewForm = document.querySelector("#life-review-form");
 const lifeReviewStart = document.querySelector("#life-review-start");
 const lifeReviewEnd = document.querySelector("#life-review-end");
@@ -157,8 +168,11 @@ let memorySearchTimer = null;
 let growthSearchTimer = null;
 let pendingWorldEvent = null;
 let pendingIntention = null;
+let pendingLifeRecord = null;
+let editingLifeRecord = null;
 const pendingIntentionTransitions = new Map();
 const pendingIntentionUpdates = new Map();
+const pendingLifeRecordDeletions = new Map();
 const pendingFeedback = new Map();
 const pendingGrowthRequests = new Map();
 
@@ -795,10 +809,11 @@ function createIntentionEditForm(intention) {
 async function loadWorldState() {
   refreshStateButton.disabled = true;
   try {
-    const [state, events, intentions] = await Promise.all([
+    const [state, events, intentions, lifeRecords] = await Promise.all([
       memoryRequest("/v1/state"),
       memoryRequest("/v1/world/events?limit=100"),
       memoryRequest("/v1/intentions?limit=50"),
+      memoryRequest("/v1/life-records?limit=50"),
     ]);
     stateIdentity.textContent = `${state.identity_id} · ${state.persona_version} · 修订 ${state.revision}`;
     stateCapabilities.replaceChildren();
@@ -815,6 +830,10 @@ async function loadWorldState() {
     for (const event of events.events) renderWorldEvent(event);
     worldEventCount.textContent = `${events.events.length} 项`;
     worldEventsEmpty.hidden = events.events.length > 0;
+    lifeRecordList.replaceChildren();
+    for (const record of lifeRecords.records) renderLifeRecord(record);
+    updateLifeRecordCount();
+    lifeRecordsEmpty.hidden = lifeRecords.records.length > 0;
     setStateNotice("");
   } catch (error) {
     if (csrfToken !== null) setStateNotice(error.message || "无法读取生活状态。", "error");
@@ -1821,8 +1840,185 @@ function setLifeReviewRange(days) {
   if (!lifeReviewTimezone.value) {
     lifeReviewTimezone.value = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
   }
+  clearLifeReviewResults();
+}
+
+function clearLifeReviewResults(message = "") {
   lifeReviewResults.hidden = true;
-  setLifeReviewNotice("");
+  lifeReviewOverview.replaceChildren();
+  lifeReviewFacts.replaceChildren();
+  lifeReviewSuggestions.replaceChildren();
+  lifeReviewLimitations.replaceChildren();
+  setLifeReviewNotice(message);
+}
+
+function setLifeRecordNotice(message, kind = "normal") {
+  lifeRecordNotice.textContent = message;
+  lifeRecordNotice.hidden = !message;
+  lifeRecordNotice.classList.toggle("is-error", kind === "error");
+}
+
+function setLifeRecordDefaults() {
+  lifeRecordDate.value = calendarDateValue(new Date());
+  lifeRecordTimezone.value = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
+}
+
+function updateLifeRecordCount() {
+  lifeRecordCount.textContent = `${lifeRecordList.children.length} 条`;
+}
+
+function renderLifeRecord(record, prepend = false) {
+  const previous = Array.from(lifeRecordList.children)
+    .find((item) => item.dataset.lifeReviewSourceId === record.id);
+  previous?.remove();
+  const item = document.createElement("li");
+  item.className = "life-record-card";
+  item.dataset.lifeReviewSourceType = "life_record";
+  item.dataset.lifeReviewSourceId = record.id;
+  item.dataset.entryDate = record.entry_date;
+  item.dataset.createdAt = record.created_at;
+  const meta = document.createElement("p");
+  meta.className = "life-record-meta";
+  meta.textContent = `${record.entry_date} · ${record.timezone} · 修订 ${record.revision}`;
+  item.append(meta);
+  if (record.title) {
+    const title = document.createElement("p");
+    title.className = "life-record-title";
+    title.textContent = record.title;
+    item.append(title);
+  }
+  const content = document.createElement("p");
+  content.className = "life-record-content";
+  content.textContent = record.content;
+  item.append(content);
+  const actions = document.createElement("div");
+  actions.className = "life-record-actions";
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.textContent = "更正记录";
+  edit.addEventListener("click", () => editLifeRecord(record));
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.textContent = "删除记录";
+  remove.addEventListener("click", () => void deleteLifeRecord(record, remove));
+  actions.append(edit, remove);
+  item.append(actions);
+  if (prepend) lifeRecordList.prepend(item);
+  else lifeRecordList.append(item);
+  const ordered = Array.from(lifeRecordList.children).sort((left, right) =>
+    right.dataset.entryDate.localeCompare(left.dataset.entryDate)
+      || right.dataset.createdAt.localeCompare(left.dataset.createdAt));
+  lifeRecordList.replaceChildren(...ordered);
+  updateLifeRecordCount();
+  lifeRecordsEmpty.hidden = lifeRecordList.children.length > 0;
+  return item;
+}
+
+function editLifeRecord(record) {
+  editingLifeRecord = { id: record.id, revision: record.revision };
+  pendingLifeRecord = null;
+  lifeRecordDate.value = record.entry_date;
+  lifeRecordTimezone.value = record.timezone;
+  lifeRecordTitle.value = record.title;
+  lifeRecordContent.value = record.content;
+  lifeRecordSubmit.textContent = "保存更正";
+  lifeRecordCancel.hidden = false;
+  lifeRecordForm.scrollIntoView({
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    block: "center",
+  });
+  lifeRecordTitle.focus({ preventScroll: true });
+  setLifeRecordNotice("正在更正这条记录；保存后生活回顾会读取更新后的内容。 ");
+}
+
+function cancelLifeRecordEdit() {
+  editingLifeRecord = null;
+  pendingLifeRecord = null;
+  lifeRecordForm.reset();
+  setLifeRecordDefaults();
+  lifeRecordSubmit.textContent = "保存记录";
+  lifeRecordCancel.hidden = true;
+  setLifeRecordNotice("");
+}
+
+async function deleteLifeRecord(record, button) {
+  if (!window.confirm("删除后，这条记录会从回顾和之后的备份恢复中移除。确定删除吗？")) return;
+  if (!pendingLifeRecordDeletions.has(record.id)) {
+    pendingLifeRecordDeletions.set(record.id, idempotencyKey());
+  }
+  button.disabled = true;
+  try {
+    await memoryRequest(
+      `/v1/life-records/${encodeURIComponent(record.id)}?revision=${record.revision}`,
+      {
+        method: "DELETE",
+        headers: { "Idempotency-Key": pendingLifeRecordDeletions.get(record.id) },
+      },
+    );
+    pendingLifeRecordDeletions.delete(record.id);
+    if (editingLifeRecord?.id === record.id) cancelLifeRecordEdit();
+    clearLifeReviewResults("日常记录已删除；如需查看更新后的回顾，请重新生成。 ");
+    setLifeRecordNotice("日常记录已删除，删除日志会阻止旧备份重新带回正文。 ");
+    await loadLifeRecords();
+  } catch (error) {
+    setLifeRecordNotice(`${error.message || "删除记录失败"}；重试会复用同一请求键。`, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function loadLifeRecords() {
+  try {
+    const result = await memoryRequest("/v1/life-records?limit=50");
+    lifeRecordList.replaceChildren();
+    for (const record of result.records) renderLifeRecord(record);
+    updateLifeRecordCount();
+    lifeRecordsEmpty.hidden = result.records.length > 0;
+  } catch (error) {
+    if (csrfToken !== null) setLifeRecordNotice(error.message || "无法读取日常记录。", "error");
+  }
+}
+
+async function submitLifeRecord(event) {
+  event.preventDefault();
+  if (!pendingLifeRecord) {
+    const body = {
+      entry_date: lifeRecordDate.value,
+      timezone: lifeRecordTimezone.value.trim(),
+      title: lifeRecordTitle.value.trim(),
+      content: lifeRecordContent.value.trim(),
+    };
+    if (editingLifeRecord) body.revision = editingLifeRecord.revision;
+    pendingLifeRecord = {
+      key: idempotencyKey(),
+      method: editingLifeRecord ? "PUT" : "POST",
+      url: editingLifeRecord
+        ? `/v1/life-records/${encodeURIComponent(editingLifeRecord.id)}`
+        : "/v1/life-records",
+      body,
+    };
+  }
+  lifeRecordSubmit.disabled = true;
+  try {
+    const record = await memoryRequest(pendingLifeRecord.url, {
+      method: pendingLifeRecord.method,
+      headers: { "Idempotency-Key": pendingLifeRecord.key },
+      body: JSON.stringify(pendingLifeRecord.body),
+    });
+    pendingLifeRecord = null;
+    editingLifeRecord = null;
+    lifeRecordForm.reset();
+    setLifeRecordDefaults();
+    lifeRecordSubmit.textContent = "保存记录";
+    lifeRecordCancel.hidden = true;
+    clearLifeReviewResults("日常记录已保存或更正；如需查看更新后的回顾，请重新生成。 ");
+    setLifeRecordNotice("日常记录已保存；它仍只用于你明确勾选的生活回顾。 ");
+    renderLifeRecord(record, true);
+  } catch (error) {
+    setLifeRecordNotice(`${error.message || "保存日常记录失败"}；保持内容不变重试会复用同一请求键。`, "error");
+  } finally {
+    lifeRecordSubmit.disabled = false;
+  }
 }
 
 function lifeReviewSourceLabel(sourceType) {
@@ -1830,13 +2026,23 @@ function lifeReviewSourceLabel(sourceType) {
     world_event: "生活安排",
     intention: "待办 / 目标",
     tool_run: "已核实后台活动",
+    life_record: "日常记录",
   })[sourceType] || sourceType;
 }
 
-function focusLifeReviewSource(sourceType, sourceId) {
-  const target = Array.from(document.querySelectorAll("[data-life-review-source-id]"))
+async function focusLifeReviewSource(sourceType, sourceId) {
+  let target = Array.from(document.querySelectorAll("[data-life-review-source-id]"))
     .find((item) => item.dataset.lifeReviewSourceType === sourceType
       && item.dataset.lifeReviewSourceId === sourceId);
+  if (!target && sourceType === "life_record") {
+    try {
+      const record = await memoryRequest(`/v1/life-records/${encodeURIComponent(sourceId)}`);
+      target = renderLifeRecord(record, true);
+    } catch (error) {
+      setLifeReviewNotice(error.message || `无法读取日常记录来源 ${sourceId}。`, "error");
+      return;
+    }
+  }
   if (!target) {
     setLifeReviewNotice(`来源记录 ${sourceId} 当前不在可见列表中；请刷新页面后核对记录编号。`, "error");
     return;
@@ -1852,7 +2058,7 @@ function appendLifeReviewSource(container, sourceType, sourceId) {
   button.type = "button";
   button.className = "life-review-source";
   button.textContent = `查看来源：${lifeReviewSourceLabel(sourceType)} · ${sourceId}`;
-  button.addEventListener("click", () => focusLifeReviewSource(sourceType, sourceId));
+  button.addEventListener("click", () => void focusLifeReviewSource(sourceType, sourceId));
   container.append(button);
 }
 
@@ -1865,6 +2071,7 @@ function renderLifeReview(review) {
     { source: "intentions", category: "intention", title: "待办与目标当前状态", sourceType: "intention" },
     { source: "verified_activities", category: "verified_activity", title: "已核实后台活动", sourceType: "tool_run" },
     { source: "status_history", category: "status_change", title: "状态变化历史" },
+    { source: "user_records", category: "user_record", title: "我的日常记录", sourceType: "life_record" },
   ];
   for (const group of overviewGroups) {
     if (!review.overview.sources.includes(group.source)) continue;
@@ -1984,7 +2191,7 @@ function setLifeReviewNotice(message, kind = "normal") {
 
 async function submitLifeReview(event) {
   event.preventDefault();
-  lifeReviewResults.hidden = true;
+  clearLifeReviewResults();
   const sources = Array.from(
     lifeReviewForm.querySelectorAll('input[name="source"]:checked'),
     (input) => input.value,
@@ -2618,19 +2825,26 @@ intentionForm.addEventListener("change", () => {
 });
 lifeReviewForm.addEventListener("submit", (event) => void submitLifeReview(event));
 lifeReviewForm.addEventListener("input", () => {
-  lifeReviewResults.hidden = true;
-  setLifeReviewNotice("");
+  clearLifeReviewResults();
 });
 lifeReviewForm.addEventListener("change", () => {
-  lifeReviewResults.hidden = true;
-  setLifeReviewNotice("");
+  clearLifeReviewResults();
 });
+lifeRecordForm.addEventListener("submit", (event) => void submitLifeRecord(event));
+lifeRecordForm.addEventListener("input", () => {
+  pendingLifeRecord = null;
+});
+lifeRecordForm.addEventListener("change", () => {
+  pendingLifeRecord = null;
+});
+lifeRecordCancel.addEventListener("click", cancelLifeRecordEdit);
 lifeReviewTodayButton.addEventListener("click", () => setLifeReviewRange(1));
 lifeReviewWeekButton.addEventListener("click", () => setLifeReviewRange(7));
 worldPrecisionInput.addEventListener("change", syncWorldDatePrecision);
 
 async function boot() {
   setLifeReviewRange(1);
+  setLifeRecordDefaults();
   try {
     const response = await fetch("/v1/auth/session", { credentials: "same-origin" });
     if (response.status === 401) {

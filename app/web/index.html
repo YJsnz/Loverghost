@@ -216,6 +216,32 @@
                 <button class="primary-button" type="submit">保存安排</button>
               </form>
             </details>
+            <section class="life-records" aria-labelledby="life-records-title">
+              <div class="world-heading">
+                <div>
+                  <h3 id="life-records-title">我的日常记录</h3>
+                  <p>由你亲自记录和更正。正文仅保存在你的服务器，不会自动进入聊天或模型；生活回顾需单独勾选。</p>
+                </div>
+                <span class="memory-count" id="life-record-count">0 条</span>
+              </div>
+              <p class="memory-notice" id="life-record-notice" role="status" aria-live="polite" hidden></p>
+              <form class="life-record-form" id="life-record-form">
+                <label for="life-record-date">记录日期</label>
+                <input id="life-record-date" name="entry_date" type="date" required>
+                <label for="life-record-timezone">记录时区</label>
+                <input id="life-record-timezone" name="timezone" maxlength="80" required>
+                <label for="life-record-title">标题（可选）</label>
+                <input id="life-record-title" name="title" maxlength="120">
+                <label for="life-record-content">今天想记下什么？</label>
+                <textarea id="life-record-content" name="content" rows="4" maxlength="2000" required></textarea>
+                <div class="life-record-form-actions">
+                  <button class="primary-button" id="life-record-submit" type="submit">保存记录</button>
+                  <button class="quiet-button" id="life-record-cancel" type="button" hidden>取消更正</button>
+                </div>
+              </form>
+              <ol class="life-record-list" id="life-record-list"></ol>
+              <p class="state-empty" id="life-records-empty" hidden>还没有日常记录。你可以先写下一件真实发生的小事。</p>
+            </section>
             <section class="life-review" aria-labelledby="life-review-title">
               <div class="world-heading life-review-heading">
                 <div>
@@ -241,6 +267,7 @@
                   <label><input name="source" type="checkbox" value="intentions" checked> 待办与目标</label>
                   <label><input name="source" type="checkbox" value="verified_activities" checked> 已核实后台活动</label>
                   <label><input name="source" type="checkbox" value="status_history"> 状态变化历史</label>
+                  <label><input name="source" type="checkbox" value="user_records"> 我的日常记录（默认不选）</label>
                 </fieldset>
                 <button class="primary-button" id="life-review-submit" type="submit">生成回顾</button>
               </form>

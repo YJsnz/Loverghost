@@ -10,6 +10,7 @@ from app.chat.store import enqueue_message
 from app.clock import FakeClock
 from app.life_review import build_life_review
 from app.life_review_schemas import LifeReviewRequest
+from app.life_records import create_life_record, delete_life_record, update_life_record
 from app.main import create_app
 from app.memory.store import utc_text
 from app.storage.db import migrate, open_database
@@ -305,6 +306,130 @@ def test_life_review_can_show_status_history_with_truthful_baseline_language(tmp
         assert all(fact["evidence_ids"] for fact in report["facts"])
     finally:
         connection.close()
+
+
+def test_life_review_includes_only_selected_in_range_user_records_and_current_edits(tmp_path) -> None:
+    database = tmp_path / "life-review-user-records.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        record = create_life_record(
+            connection,
+            entry_date="2026-04-30",
+            timezone_name="Pacific/Honolulu",
+            title="真实发生的合成事项",
+            content="一段用户明确录入的私人记录。",
+            idempotency_key="life-review-user-record",
+            now=NOW,
+        )
+        create_life_record(
+            connection,
+            entry_date="2026-04-26",
+            timezone_name="Asia/Shanghai",
+            title="范围外记录",
+            content="不应进入本次回顾。",
+            idempotency_key="life-review-user-record-outside",
+            now=NOW,
+        )
+        selected = build_life_review(
+            connection,
+            request=_request(sources=("user_records",)),
+            now=NOW,
+        )
+        assert selected["overview"]["sources"] == ["user_records"]
+        assert len(selected["facts"]) == 1
+        fact = selected["facts"][0]
+        assert fact["category"] == "user_record"
+        assert fact["source_type"] == "life_record"
+        assert fact["source_id"] == record["id"]
+        assert fact["occurred_at"] == "2026-04-30"
+        assert "Pacific/Honolulu" in fact["summary"]
+        assert "一段用户明确录入的私人记录。" in fact["summary"]
+        assert fact["evidence_ids"] == []
+        assert selected["overview"]["metrics"] == [
+            {
+                "category": "user_record",
+                "status_code": None,
+                "label": "个人日常记录",
+                "count": 1,
+                "source_ids": [record["id"]],
+            }
+        ]
+
+        excluded = build_life_review(
+            connection,
+            request=_request(sources=("world_events",)),
+            now=NOW,
+        )
+        assert excluded["facts"] == []
+        assert "user_records" not in excluded["overview"]["sources"]
+
+        updated = update_life_record(
+            connection,
+            record_id=record["id"],
+            revision=1,
+            entry_date="2026-04-30",
+            timezone_name="Pacific/Honolulu",
+            title="更正后的标题",
+            content="更正后的日常内容。",
+            idempotency_key="life-review-user-record-correction",
+            now=NOW,
+        )
+        corrected = build_life_review(
+            connection,
+            request=_request(sources=("user_records",)),
+            now=NOW,
+        )
+        assert updated["revision"] == 2
+        assert "更正后的日常内容。" in corrected["facts"][0]["summary"]
+        assert "一段用户明确录入的私人记录。" not in corrected["facts"][0]["summary"]
+
+        delete_life_record(
+            connection,
+            record_id=record["id"],
+            revision=2,
+            idempotency_key="life-review-user-record-delete",
+            now=NOW,
+        )
+        deleted = build_life_review(
+            connection,
+            request=_request(sources=("user_records",)),
+            now=NOW,
+        )
+        assert deleted["facts"] == []
+        assert deleted["overview"]["metrics"] == []
+    finally:
+        connection.close()
+
+
+def test_life_review_api_reads_personal_records_only_when_selected(tmp_path) -> None:
+    database = tmp_path / "life-review-user-records-api.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        create_life_record(
+            connection,
+            entry_date="2026-05-01",
+            timezone_name="Asia/Hong_Kong",
+            title="用户选择的记录",
+            content="这条正文只用于用户主动选择的本次回顾。",
+            idempotency_key="life-review-api-record",
+            now=NOW,
+        )
+    finally:
+        connection.close()
+    with TestClient(create_app(db_path=database, clock=FakeClock(NOW))) as client:
+        csrf = client.post("/v1/auth/login", json={"password": PASSWORD}).json()["csrf_token"]
+        body = {
+            "start_date": "2026-05-01",
+            "end_date": "2026-05-01",
+            "timezone": "Asia/Hong_Kong",
+            "sources": ["user_records"],
+        }
+        response = client.post("/v1/life-review", json=body, headers={"X-CSRF-Token": csrf})
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert "这条正文只用于用户主动选择的本次回顾。" in response.json()["facts"][0]["summary"]
 
 
 def test_life_review_api_requires_session_csrf_and_rejects_future_period(tmp_path) -> None:

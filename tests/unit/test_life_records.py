@@ -97,6 +97,11 @@ def test_life_record_update_revision_audit_and_delete_are_private(tmp_path) -> N
             **_payload(title="更正后的标题", content="更正后的私人记录正文"),
             "revision": 1,
         }
+        assert client.put(
+            f"/v1/life-records/{record_id}",
+            json=update_body,
+            headers={"X-CSRF-Token": "invalid", "Idempotency-Key": "rejected-update"},
+        ).status_code == 403
         updated = client.put(
             f"/v1/life-records/{record_id}",
             json=update_body,
@@ -119,6 +124,11 @@ def test_life_record_update_revision_audit_and_delete_are_private(tmp_path) -> N
         assert stale.status_code == 409
 
         delete_headers = {"X-CSRF-Token": csrf, "Idempotency-Key": "delete-private-record"}
+        assert client.delete(
+            f"/v1/life-records/{record_id}?revision=2",
+            headers={"X-CSRF-Token": "invalid", "Idempotency-Key": "rejected-delete"},
+        ).status_code == 403
+        assert client.get(f"/v1/life-records/{record_id}").status_code == 200
         deleted = client.delete(
             f"/v1/life-records/{record_id}?revision=2", headers=delete_headers
         )

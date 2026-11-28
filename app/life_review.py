@@ -118,6 +118,7 @@ def build_life_review(
     schedule_status_sources: dict[str, list[str]] = {}
     intention_status_sources: dict[str, list[str]] = {}
     verified_activity_ids: list[str] = []
+    life_record_ids: list[str] = []
 
     if "world_events" in request.sources:
         rows = connection.execute(
@@ -329,6 +330,32 @@ def build_life_review(
                 }
             )
 
+    if "user_records" in request.sources:
+        rows = connection.execute(
+            "SELECT id,entry_date,timezone,title,content FROM life_records "
+            "WHERE entry_date>=? AND entry_date<=? ORDER BY entry_date,id LIMIT 301",
+            (request.start_date, request.end_date),
+        ).fetchall()
+        if len(rows) > 300:
+            raise ValueError("回顾范围内个人日常记录过多，请缩短日期范围")
+        for row in rows:
+            summary = f"你记录于 {row['entry_date']}（记录时区 {row['timezone']}）"
+            if row["title"]:
+                summary += f" · {row['title']}"
+            summary += f"：{row['content']}"
+            facts.append(
+                {
+                    "fact_id": f"life-record:{row['id']}",
+                    "category": "user_record",
+                    "summary": summary,
+                    "occurred_at": row["entry_date"],
+                    "source_type": "life_record",
+                    "source_id": row["id"],
+                    "evidence_ids": [],
+                }
+            )
+            life_record_ids.append(row["id"])
+
     if len(facts) > 300:
         raise ValueError("回顾范围内记录过多，请缩短日期范围或减少数据来源")
 
@@ -378,6 +405,16 @@ def build_life_review(
                 "source_ids": verified_activity_ids,
             }
         )
+    if life_record_ids:
+        overview_metrics.append(
+            {
+                "category": "user_record",
+                "status_code": None,
+                "label": "个人日常记录",
+                "count": len(life_record_ids),
+                "source_ids": life_record_ids,
+            }
+        )
     if overdue_events:
         suggestions.append(
             {
@@ -414,8 +451,9 @@ def build_life_review(
         "facts": facts,
         "suggestions": suggestions,
         "limitations": [
-            "仅汇总你在本次明确勾选的日程、待办和带成功结果/证据编号的后台活动；不会读取完整聊天正文，也不会调用语言模型。",
+            "仅汇总你在本次明确勾选的资料来源；日常记录正文只有在勾选“我的日常记录”后才会返回。不会读取完整聊天正文，也不会调用语言模型。",
             "事件按其保存的本地日期归入范围；状态概览显示生成时的当前状态。状态历史从 schema v15 安装观察点开始，既有记录更早状态未知；状态记录变化不证明现实活动已完成。",
+            "日常记录按录入日期归档，不随本次回顾时区重新换算；回顾结果仅在本次响应返回，不会自动写入记忆。",
             "建议只依据列出的记录生成，用于核对和安排；不代表对你的情绪、心理或健康状况作出判断。",
             "报告仅在本次页面响应中生成，不另存副本；更正或删除来源后重新生成即可看到更新。",
         ],
