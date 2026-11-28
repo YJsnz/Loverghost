@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import getpass
+import json
 import os
 import sqlite3
 import sys
+import tempfile
 import warnings
+from pathlib import Path
 
 from app.auth.admin import AdminAlreadyExists, initialize_admin
 from app.clock import SystemClock
@@ -50,6 +54,18 @@ def main(argv: list[str] | None = None) -> int:
     restore_ack_command.add_argument(
         "--db", default=os.environ.get("LIFEAGENT_DB", "./data/lifeagent.db")
     )
+    commands.add_parser(
+        "evaluate-trajectory",
+        help="run the fixed 30-day synthetic memory and life-state evaluation",
+    )
+    soak_command = commands.add_parser(
+        "mock-soak",
+        help="run synthetic Mock traffic in an isolated temporary database",
+    )
+    duration = soak_command.add_mutually_exclusive_group(required=True)
+    duration.add_argument("--duration-hours", type=float)
+    duration.add_argument("--duration-seconds", type=float)
+    soak_command.add_argument("--interval-seconds", type=float, default=60)
     args = parser.parse_args(argv)
 
     if args.command == "migrate":
@@ -147,6 +163,35 @@ def main(argv: list[str] | None = None) -> int:
             print(f"restore_quarantine_clear_failed: {exc}", file=sys.stderr)
             return 2
         print("restore_quarantine_cleared_restart_required")
+        return 0
+
+    if args.command == "evaluate-trajectory":
+        from app.evaluation.trajectory import run_30_day_trajectory
+
+        with tempfile.TemporaryDirectory(prefix="lifeagent-t20-") as temporary_directory:
+            report = run_30_day_trajectory(Path(temporary_directory) / "trajectory.db")
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["status"] == "PASS" else 1
+
+    if args.command == "mock-soak":
+        from app.evaluation.soak import run_mock_soak
+
+        duration_seconds = (
+            args.duration_seconds
+            if args.duration_seconds is not None
+            else args.duration_hours * 60 * 60
+        )
+        with tempfile.TemporaryDirectory(prefix="lifeagent-t18-") as temporary_directory:
+            report = asyncio.run(
+                run_mock_soak(
+                    Path(temporary_directory) / "soak.db",
+                    duration_seconds=duration_seconds,
+                    interval_seconds=args.interval_seconds,
+                )
+            )
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        if report["status"] == "FAIL":
+            return 1
         return 0
 
     raise AssertionError("argparse accepted an unknown command")
