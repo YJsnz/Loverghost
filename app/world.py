@@ -501,8 +501,10 @@ def retrieve_world_context(
 ) -> list[dict[str, Any]]:
     rows = connection.execute(
         "SELECT * FROM world_events WHERE status IN ('planned','ongoing') "
-        "ORDER BY CASE WHEN start_at IS NULL THEN 1 ELSE 0 END,start_at,id LIMIT ?",
-        (limit,),
+        "ORDER BY CASE WHEN status='ongoing' THEN 0 WHEN start_at>=? THEN 1 "
+        "WHEN start_at IS NULL THEN 2 ELSE 3 END, "
+        "abs(julianday(start_at)-julianday(?)),id LIMIT ?",
+        (now.date().isoformat(), now.date().isoformat(), limit),
     )
     result = []
     for row in rows:
