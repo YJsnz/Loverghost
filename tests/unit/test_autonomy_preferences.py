@@ -63,6 +63,7 @@ def _profile(
     wechat: bool = False,
     quiet_start: str = "22:30",
     quiet_end: str = "08:00",
+    max_research_tasks_daily: int | None = None,
 ):
     return AutonomyProfile(
         autonomy_enabled=enabled,
@@ -71,6 +72,7 @@ def _profile(
         minimum_interval_minutes=180,
         quiet_start=quiet_start,
         quiet_end=quiet_end,
+        max_research_tasks_daily=max_research_tasks_daily,
         wechat_proactive_enabled=wechat,
     )
 
@@ -140,6 +142,7 @@ def test_server_limits_reject_expansion_and_research_without_both_capabilities(t
             ({"max_nonessential_messages_daily": 3}, "daily_limit_exceeds_server_cap"),
             ({"minimum_interval_minutes": 30}, "message_interval_below_server_floor"),
             ({"quiet_start": "23:00"}, "quiet_hours_below_server_floor"),
+            ({"max_research_tasks_daily": 1}, "research_daily_limit_exceeds_server_cap"),
             ({"allowed_categories": ["cognitive_research"]}, "category_not_server_allowed"),
             ({"daily_model_budget_micro": settings.budget.daily_micro + 1}, "daily_budget_exceeds_server_cap"),
             ({"monthly_model_budget_micro": settings.budget.monthly_micro + 1}, "monthly_budget_exceeds_server_cap"),
@@ -184,6 +187,57 @@ def test_personal_model_budgets_are_persisted_and_clamped_to_server_limits(tmp_p
         assert restored.revision == 1
         assert restored.effective.daily_model_budget_micro == settings.budget.daily_micro // 2
         assert restored.effective.monthly_model_budget_micro == settings.budget.monthly_micro // 2
+    finally:
+        connection.close()
+
+
+def test_personal_research_quota_is_capped_by_server_settings(tmp_path) -> None:
+    database = tmp_path / "autonomy-research-quota.db"
+    _database(database)
+    base = _settings(categories=["intention_reminder", "cognitive_research"])
+    settings = base.model_copy(
+        update={
+            "learning": base.learning.model_copy(update={"enabled": True, "max_tasks_daily": 3}),
+            "web_read": base.web_read.model_copy(update={"enabled": True}),
+        }
+    )
+    connection = open_database(database)
+    try:
+        current = get_autonomy_profile(connection, settings=settings)
+        assert current.limits.max_research_tasks_daily == 3
+        saved = update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=current.revision,
+                ceiling_fingerprint=current.ceiling_fingerprint,
+                profile=_profile(
+                    categories=["cognitive_research"],
+                    max_research_tasks_daily=2,
+                ),
+            ),
+            settings=settings,
+            now=NOW,
+        )
+        assert saved.profile.max_research_tasks_daily == 2
+        assert saved.effective.max_research_tasks_daily == 2
+        try:
+            update_autonomy_profile(
+                connection,
+                update=AutonomyProfileUpdate(
+                    revision=saved.revision,
+                    ceiling_fingerprint=current.ceiling_fingerprint,
+                    profile=_profile(
+                        categories=["cognitive_research"],
+                        max_research_tasks_daily=4,
+                    ),
+                ),
+                settings=settings,
+                now=NOW,
+            )
+        except AutonomyProfileViolation as exc:
+            assert exc.code == "research_daily_limit_exceeds_server_cap"
+        else:
+            raise AssertionError("personal research quota must not exceed the server cap")
     finally:
         connection.close()
 

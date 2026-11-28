@@ -73,6 +73,7 @@ class AutonomyWorker:
             "minimum_interval_minutes": effective.minimum_interval_minutes,
             "quiet_start": effective.quiet_start,
             "quiet_end": effective.quiet_end,
+            "max_research_tasks_daily": effective.max_research_tasks_daily,
             "wechat_proactive_enabled": effective.wechat_proactive_enabled,
             "policy_revision": snapshot.revision,
         }
@@ -98,6 +99,7 @@ class AutonomyWorker:
                 and self.research_worker is not None
                 and self.settings.learning.enabled
                 and self.settings.web_read.enabled
+                and int(runtime["max_research_tasks_daily"]) > 0
                 and "cognitive_research" in runtime["allowed_categories"]
             )
             self._cognitive_choice_revision = int(runtime["policy_revision"])
@@ -162,6 +164,7 @@ class AutonomyWorker:
                     and self._cognitive_choice_revision is not None
                     and int(runtime["policy_revision"]) == self._cognitive_choice_revision
                     and runtime["autonomy_enabled"]
+                    and int(runtime["max_research_tasks_daily"]) > 0
                     and "cognitive_research" in runtime["allowed_categories"]
                 ):
                     await self.research_worker.run_once(

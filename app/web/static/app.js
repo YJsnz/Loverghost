@@ -116,6 +116,8 @@ const autonomyDailyLimitInput = document.querySelector("#autonomy-daily-limit");
 const autonomyDailyCapNote = document.querySelector("#autonomy-daily-cap-note");
 const autonomyMinIntervalInput = document.querySelector("#autonomy-min-interval");
 const autonomyIntervalFloorNote = document.querySelector("#autonomy-interval-floor-note");
+const autonomyResearchLimitInput = document.querySelector("#autonomy-research-limit");
+const autonomyResearchLimitNote = document.querySelector("#autonomy-research-limit-note");
 const autonomyQuietStartInput = document.querySelector("#autonomy-quiet-start");
 const autonomyQuietEndInput = document.querySelector("#autonomy-quiet-end");
 const autonomyQuietNote = document.querySelector("#autonomy-quiet-note");
@@ -1580,6 +1582,15 @@ function renderAutonomyProfile(snapshot) {
   ));
   autonomyMinIntervalInput.disabled = !limits.autonomy_ceiling_enabled;
   autonomyIntervalFloorNote.textContent = `服务器最低间隔：${limits.minimum_interval_floor} 分钟`;
+  autonomyResearchLimitInput.max = String(limits.max_research_tasks_daily);
+  autonomyResearchLimitInput.value = String(
+    profile.max_research_tasks_daily ?? limits.max_research_tasks_daily,
+  );
+  autonomyResearchLimitInput.disabled = !limits.autonomy_ceiling_enabled
+    || limits.max_research_tasks_daily === 0;
+  autonomyResearchLimitNote.textContent = limits.max_research_tasks_daily > 0
+    ? `服务器上限：${limits.max_research_tasks_daily} 次/日；未知或中断的请求也计入`
+    : "服务器未开放后台研究或每日上限为 0。";
   autonomyQuietStartInput.value = profile.quiet_start;
   autonomyQuietEndInput.value = profile.quiet_end;
   autonomyQuietStartInput.disabled = !limits.autonomy_ceiling_enabled;
@@ -1642,6 +1653,7 @@ async function saveAutonomyProfile(event) {
           allowed_categories: allowedCategories,
           max_nonessential_messages_daily: Number(autonomyDailyLimitInput.value),
           minimum_interval_minutes: Number(autonomyMinIntervalInput.value),
+          max_research_tasks_daily: Number(autonomyResearchLimitInput.value),
           quiet_start: autonomyQuietStartInput.value,
           quiet_end: autonomyQuietEndInput.value,
           daily_model_budget_micro: budgetYuanToMicro(autonomyDailyBudgetInput),

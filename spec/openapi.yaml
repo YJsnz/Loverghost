@@ -1419,6 +1419,7 @@ components:
         minimum_interval_minutes: {type: integer, minimum: 0, maximum: 10080}
         quiet_start: {type: string, pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$', default: '22:30', description: 'Personal quiet window may extend, but must fully cover, the server quiet window.'}
         quiet_end: {type: string, pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$', default: '08:00'}
+        max_research_tasks_daily: {type: [integer, 'null'], minimum: 0, description: 'Personal daily cap for background research model calls; cannot exceed the server limit.'}
         wechat_proactive_enabled: {type: boolean}
         daily_model_budget_micro: {type: [integer, 'null'], minimum: 0}
         monthly_model_budget_micro: {type: [integer, 'null'], minimum: 0}
@@ -1432,12 +1433,13 @@ components:
         allowed_categories: {type: array, items: {type: string}}
         quiet_start: {type: string}
         quiet_end: {type: string}
+        max_research_tasks_daily: {type: integer, minimum: 0}
         max_nonessential_messages_daily: {type: integer, minimum: 0, maximum: 20}
         minimum_interval_floor: {type: integer, minimum: 0, maximum: 10080}
         daily_model_budget_micro: {type: integer, minimum: 0}
         monthly_model_budget_micro: {type: integer, minimum: 0}
         wechat_proactive_available: {type: boolean}
-      required: [autonomy_ceiling_enabled, restore_quarantined, allowed_categories, quiet_start, quiet_end, max_nonessential_messages_daily, minimum_interval_floor, daily_model_budget_micro, monthly_model_budget_micro, wechat_proactive_available]
+      required: [autonomy_ceiling_enabled, restore_quarantined, allowed_categories, quiet_start, quiet_end, max_research_tasks_daily, max_nonessential_messages_daily, minimum_interval_floor, daily_model_budget_micro, monthly_model_budget_micro, wechat_proactive_available]
     AutonomyProfileSnapshot:
       type: object
       additionalProperties: false

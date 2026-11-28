@@ -134,7 +134,7 @@ class ResearchWorker:
             local_end=local_start+timedelta(days=1)
             window=(utc_text(local_start),utc_text(local_end))
             count=connection.execute("SELECT count(*) FROM model_calls WHERE purpose='cognition' AND started_at>=? AND started_at<?",window).fetchone()[0]
-            if count>=settings.learning.max_tasks_daily:
+            if count>=profile.effective.max_research_tasks_daily:
                 connection.commit()
                 return 'daily_limit'
             connection.execute("UPDATE cognitive_research SET status='reading',updated_at=? WHERE id=?",(utc_text(self.clock.now()),job['id']))

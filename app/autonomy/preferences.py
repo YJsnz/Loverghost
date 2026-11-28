@@ -30,6 +30,7 @@ class AutonomyProfile(_StrictModel):
     minimum_interval_minutes: int = Field(ge=0, le=MAX_USER_INTERVAL_MINUTES)
     quiet_start: str = Field(default="22:30", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     quiet_end: str = Field(default="08:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    max_research_tasks_daily: int | None = Field(default=None, ge=0)
     wechat_proactive_enabled: bool = False
     daily_model_budget_micro: int | None = Field(default=None, ge=0)
     monthly_model_budget_micro: int | None = Field(default=None, ge=0)
@@ -64,6 +65,7 @@ class AutonomyProfileLimits(_StrictModel):
     allowed_categories: list[str]
     quiet_start: str
     quiet_end: str
+    max_research_tasks_daily: int = Field(ge=0)
     max_nonessential_messages_daily: int = Field(ge=0, le=MAX_USER_DAILY_MESSAGES)
     minimum_interval_floor: int = Field(ge=0, le=MAX_USER_INTERVAL_MINUTES)
     daily_model_budget_micro: int = Field(ge=0)
@@ -173,6 +175,9 @@ def _limits(settings: Settings, *, restore_quarantined: bool) -> AutonomyProfile
         allowed_categories=allowed_categories,
         quiet_start=settings.autonomy.quiet_start,
         quiet_end=settings.autonomy.quiet_end,
+        max_research_tasks_daily=(
+            settings.learning.max_tasks_daily if "cognitive_research" in allowed_categories else 0
+        ),
         max_nonessential_messages_daily=settings.autonomy.max_nonessential_messages_daily,
         minimum_interval_floor=settings.autonomy.min_message_interval_minutes,
         daily_model_budget_micro=settings.budget.daily_micro,
@@ -206,6 +211,10 @@ def _profile_within_limits(profile: AutonomyProfile, limits: AutonomyProfileLimi
         and profile.minimum_interval_minutes >= limits.minimum_interval_floor
         and profile.minimum_interval_minutes <= MAX_USER_INTERVAL_MINUTES
         and _quiet_profile_covers(limits.quiet_start, limits.quiet_end, profile)
+        and (
+            profile.max_research_tasks_daily is None
+            or profile.max_research_tasks_daily <= limits.max_research_tasks_daily
+        )
         and profile.max_nonessential_messages_daily <= MAX_USER_DAILY_MESSAGES
         and (
             profile.daily_model_budget_micro is None
@@ -241,6 +250,12 @@ def _effective_profile(
         ),
         quiet_start=profile.quiet_start,
         quiet_end=profile.quiet_end,
+        max_research_tasks_daily=min(
+            limits.max_research_tasks_daily
+            if profile.max_research_tasks_daily is None
+            else profile.max_research_tasks_daily,
+            limits.max_research_tasks_daily,
+        ),
         daily_model_budget_micro=min(
             limits.daily_model_budget_micro
             if profile.daily_model_budget_micro is None
@@ -340,6 +355,15 @@ def _validate_update(
         raise AutonomyProfileViolation(
             "quiet_hours_below_server_floor",
             "个人静默时段必须完整覆盖服务器静默时段，只能延长、不能缩短。",
+            status_code=400,
+        )
+    if (
+        profile.max_research_tasks_daily is not None
+        and profile.max_research_tasks_daily > limits.max_research_tasks_daily
+    ):
+        raise AutonomyProfileViolation(
+            "research_daily_limit_exceeds_server_cap",
+            "每日后台研究次数不能超过服务器上限。",
             status_code=400,
         )
     if (

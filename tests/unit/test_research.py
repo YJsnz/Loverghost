@@ -133,6 +133,96 @@ def test_disabled_and_interrupted_research_never_repeats_external_step(tmp_path,
     c.close()
 
 
+def test_personal_zero_research_quota_prevents_public_read_and_model_call(tmp_path,monkeypatch):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    c=open_database(path)
+    current=get_autonomy_profile(c,settings=settings)
+    limited=AutonomyProfile(autonomy_enabled=True,allowed_categories=['cognitive_research'],
+        max_nonessential_messages_daily=0,
+        minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
+        max_research_tasks_daily=0)
+    saved=update_autonomy_profile(c,update=AutonomyProfileUpdate(
+        revision=current.revision,ceiling_fingerprint=current.ceiling_fingerprint,profile=limited,
+    ),settings=settings,now=NOW)
+    c.close()
+
+    provider=Provider()
+    result=asyncio.run(ResearchWorker(path,FakeClock(NOW),settings,provider).run_once(
+        expected_profile_revision=saved.revision,
+        research_id=identity,
+    ))
+    assert result=='daily_limit'
+    assert provider.calls==0
+    c=open_database(path)
+    try:
+        assert c.execute('SELECT status FROM cognitive_research WHERE id=?',(identity,)).fetchone()[0]=='queued'
+        assert c.execute('SELECT count(*) FROM tool_runs').fetchone()[0]==0
+        assert c.execute('SELECT count(*) FROM model_calls').fetchone()[0]==0
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize('status',['uncertain','cancelled'])
+def test_unknown_or_cancelled_research_call_consumes_personal_daily_quota(
+    tmp_path,monkeypatch,status,
+):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    c=open_database(path)
+    current=get_autonomy_profile(c,settings=settings)
+    limited=AutonomyProfile(autonomy_enabled=True,allowed_categories=['cognitive_research'],
+        max_nonessential_messages_daily=0,
+        minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
+        max_research_tasks_daily=1)
+    saved=update_autonomy_profile(c,update=AutonomyProfileUpdate(
+        revision=current.revision,ceiling_fingerprint=current.ceiling_fingerprint,profile=limited,
+    ),settings=settings,now=NOW)
+    c.execute(
+        "INSERT INTO model_calls(id,provider,model,purpose,day_key,month_key,status,reserved_micro,price_version,started_at) "
+        "VALUES ('prior-uncertain','mock','mock-v1','cognition','2026-05-01','2026-05',?,1,'test',?)",
+        (status,NOW.isoformat()),
+    )
+    c.close()
+
+    provider=Provider()
+    result=asyncio.run(ResearchWorker(path,FakeClock(NOW),settings,provider).run_once(
+        expected_profile_revision=saved.revision,
+        research_id=identity,
+    ))
+    assert result=='daily_limit'
+    assert provider.calls==0
+    c=open_database(path)
+    try:
+        assert c.execute('SELECT status FROM cognitive_research WHERE id=?',(identity,)).fetchone()[0]=='queued'
+        assert c.execute('SELECT count(*) FROM tool_runs').fetchone()[0]==0
+    finally:
+        c.close()
+
+
+def test_zero_personal_research_quota_keeps_autonomy_from_selecting_research(tmp_path,monkeypatch):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    c=open_database(path)
+    current=get_autonomy_profile(c,settings=settings)
+    limited=AutonomyProfile(autonomy_enabled=True,allowed_categories=['cognitive_research'],
+        max_nonessential_messages_daily=0,
+        minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
+        max_research_tasks_daily=0)
+    update_autonomy_profile(c,update=AutonomyProfileUpdate(
+        revision=current.revision,ceiling_fingerprint=current.ceiling_fingerprint,profile=limited,
+    ),settings=settings,now=NOW)
+    c.close()
+
+    worker=AutonomyWorker(path,FakeClock(NOW),enabled=True,settings=settings)
+    worker.run_once()
+    assert worker._cognitive_choice['action']!='research'
+    c=open_database(path)
+    try:
+        assert c.execute('SELECT status FROM cognitive_research WHERE id=?',(identity,)).fetchone()[0]=='queued'
+        assert c.execute('SELECT count(*) FROM tool_runs').fetchone()[0]==0
+        assert c.execute('SELECT count(*) FROM model_calls').fetchone()[0]==0
+    finally:
+        c.close()
+
+
 def test_revoked_autonomy_revision_cannot_claim_a_research_job(tmp_path,monkeypatch):
     path,identity,settings=setup(tmp_path,monkeypatch)
     c=open_database(path)
