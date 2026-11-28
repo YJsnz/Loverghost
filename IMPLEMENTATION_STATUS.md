@@ -6,9 +6,9 @@
 ## 当前结论
 
 - **产品规范：已形成可用基线。** 单用户、中文优先、默认 Mock/无外发、SQLite 持久化、分阶段验收和明确的安全边界都已写入文档。
-- **工程实现：M0 骨架进行中。** 已添加配置校验、UTC/FakeClock、严格模型契约、Mock Provider/Channel、SQLite WAL/首版迁移、迁移 CLI 和公开 liveness 端点；尚无聊天闭环，也未形成锁定依赖。
-- **阶段：M0 未完成。** 当前检测到 Python 3.14.3，未检测到 Python 3.12；全局环境没有 FastAPI、Pydantic、pytest。活动 Git 克隆位于 `D:\Code\loverghost-publish`；项目依赖仍是未锁定的范围，必须在目标运行时解析并验证。
-- **验证：测试已编写但未执行。** 依据根目录规则，运行新生成的应用和测试前需人工操作；同时目标 Python 3.12 尚不可用。因此没有任何需求或测试可标记 PASS。
+- **工程实现：M0 骨架进行中。** 已添加配置校验、UTC/FakeClock、严格模型契约、Mock Provider/Channel、SQLite WAL/首版迁移、迁移 CLI 和公开 liveness 端点；依赖已有锁文件，聊天闭环尚未实现。
+- **阶段：M0 未完成。** 已在 `D:\Code\loverghost-publish\.venv` 创建项目专属 CPython 3.12.16 环境，uv 管理的基础运行时位于项目 `.python`；系统 Python/PATH 未更改。`uv.lock` 已生成，24 个依赖已安装到 `.venv`；迁移、应用和测试仍未运行。
+- **验证：测试已编写但未执行。** Python 3.12.16 项目环境已准备好；依据根目录规则，运行新生成的应用和测试前需人工操作。因此没有任何需求或测试可标记 PASS。
 - **外部能力：BLOCKED_EXTERNAL。** DeepSeek 实际模型/价格/结构化输出能力、NanoBot 版本/许可/通道能力、微信或其他真实渠道的入站/主动出站与合规性，规范均注明尚未核实。后续可先做官方资料与接口能力核查，任何真实付费调用、真实发送或部署仍需单独授权。
 
 ## 规范质量评估
@@ -72,17 +72,17 @@
 
 ## 待验证项
 
-- **本机环境：** 安装/选择 Python 3.12 并确认 `py -3.12`、`python` 或项目启动器可复现；活动克隆为 `D:\Code\loverghost-publish`。原始导入目录 `D:\Code\loverghost` 不执行 `git init`。
-- **依赖：** 在 Python 3.12 下选择并锁定 FastAPI、Pydantic v2、pytest 等实际兼容版本；当前全局 Python 3.14 环境未列出这些项目依赖，且全局依赖不应视为项目环境。
+- **本机环境：** 已创建 `.venv`，并通过 `.python-version` 固定 Python 3.12.16；活动克隆为 `D:\Code\loverghost-publish`。原始导入目录 `D:\Code\loverghost` 不执行 `git init`。
+- **依赖：** `uv.lock` 已固定 Python 3.12.16 环境的依赖，24 个运行/测试包已安装；仍需通过测试验证实际兼容性。
 - **SQLite：** 目标 Python/SQLite 构建是否包含 FTS5；中文二元切词方案、WAL 恢复和一致性备份实测。
 - **第三方能力：** 官方 DeepSeek 模型 ID、输入/输出价格与结构化输出行为；NanoBot 版本/许可证/入站/主动出站；真实渠道的合规接口、凭据寿命、幂等与消息状态查询。价格未知前禁止真实付费调用。
 - **生产部署：** Linux 2GB 内存、TLS/反向代理、权限隔离、供应商额度硬上限、加密备份和真实 72h 运行，必须单独实测；未经授权不部署、不发送。
 
 ## 本轮证据与限制
 
-- 远端基线提交包含 19 个现有规范/配置文件；M0 工作树现在额外包含 `app/`、`tests/` 和 `pyproject.toml`，并未生成依赖锁文件。
-- `python --version` 未找到 `python` 命令；`py -0p` 仅列出 Python 3.14；`py -3.12 --version` 未找到合适运行时；`py -3.14 --version` 返回 3.14.3。
-- `git status`/`git log` 在克隆的工作区可用；提交 `9e09830` 已推送至 `main`。
+- 远端基线提交包含 19 个现有规范/配置文件；M0 工作树额外包含 `app/`、`tests/`、`pyproject.toml` 和 `uv.lock`。`.venv/` 与 `.python/` 均由 `.gitignore` 排除。
+- 系统 `py -0p` 仍仅列出 Python 3.14.3；项目 `D:\Code\loverghost-publish\.venv\Scripts\python.exe --version` 返回 Python 3.12.16，`sys.prefix` 指向项目 `.venv`，`sys.base_prefix` 指向项目 `.python`。
+- `git status`/`git log` 在克隆的工作区可用；基线和 M0 代码提交已推送至 `main`，本次 Python 环境配置文件尚未提交。
 - 本轮新增单元测试，但未运行测试、应用启动或数据库迁移；也未进行真实模型调用、外部渠道发送或部署。以上未验证项没有被标记为成功。
 
 ## M0 代码与测试映射
