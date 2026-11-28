@@ -348,7 +348,7 @@ paths:
                 subject: {type: string, minLength: 1, maxLength: 120}
                 predicate: {type: string, minLength: 1, maxLength: 120}
                 object: {type: object}
-                source_event_id: {type: [string, 'null']}
+                source_event_id: {type: [string, 'null'], maxLength: 120}
                 importance: {type: number, minimum: 0, maximum: 1, default: 0.5}
               required: [type, subject, predicate, object]
       responses:
@@ -594,23 +594,104 @@ paths:
           type: string
   /v1/state:
     get:
-      summary: Cognitive state
+      summary: Read self model and evidence-backed activities
       responses:
         '200':
-          description: Success
+          description: Persistent self state with verified tool evidence
           content:
             application/json:
-              schema: *id001
-        '400':
-          description: Invalid request
-        '401':
-          description: Unauthorized
-        '403':
-          description: Forbidden
-        '409':
-          description: Conflict
-        '429':
-          description: Rate or budget limit
+              schema: {$ref: '#/components/schemas/SelfStateResponse'}
+        '401': {description: Unauthorized}
+  /v1/world/events:
+    get:
+      summary: List life events and plans
+      parameters:
+      - name: include_cancelled
+        in: query
+        schema: {type: boolean, default: false}
+      - name: limit
+        in: query
+        schema: {type: integer, minimum: 1, maximum: 100, default: 100}
+      responses:
+        '200':
+          description: Stored events; planned events are not assumed completed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorldEventListResponse'}
+        '401': {description: Unauthorized}
+    post:
+      summary: Record an explicit date-based event
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: {type: string, minLength: 1, maxLength: 120}
+                start_at: {type: [string, 'null'], minLength: 7, maxLength: 10}
+                end_at: {type: [string, 'null'], maxLength: 10}
+                time_precision: {type: string, enum: [date, month, unknown]}
+                timezone: {type: string, maxLength: 80}
+                source_event_id: {type: [string, 'null']}
+              required: [title, time_precision, timezone]
+      responses:
+        '201':
+          description: Planned event with explicit source data
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorldEventRecord'}
+        '400': {description: Invalid event or timezone}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF check failed}
+        '409': {description: Idempotency key conflict}
+  /v1/world/events/{event_id}:
+    patch:
+      summary: Update a life event status
+      parameters:
+      - name: event_id
+        in: path
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 120}
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                revision: {type: integer, minimum: 1}
+                status: {type: string, enum: [planned, ongoing, completed, cancelled, unknown]}
+              required: [revision, status]
+      responses:
+        '200':
+          description: Updated state with revision and audit entry
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorldEventRecord'}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF check failed}
+        '404': {description: Event not found}
+        '409': {description: Revision changed or idempotency conflict}
   /v1/budget:
     get:
       summary: Budget status
@@ -1072,7 +1153,8 @@ components:
         memories: {type: integer, minimum: 0}
         source_events: {type: integer, minimum: 0}
         messages: {type: integer, minimum: 0}
-      required: [memories, source_events, messages]
+        world_events: {type: integer, minimum: 0}
+      required: [memories, source_events, messages, world_events]
     DeletionResultResponse:
       type: object
       additionalProperties: false
@@ -1081,6 +1163,96 @@ components:
         counts: {$ref: '#/components/schemas/DeletionCounts'}
         scope_hash: {type: string}
       required: [status, counts, scope_hash]
+    WorldEventRecord:
+      type: object
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        title: {type: string}
+        status: {type: string, enum: [planned, ongoing, completed, cancelled, unknown]}
+        start_at: {type: [string, 'null']}
+        end_at: {type: [string, 'null']}
+        time_precision: {type: string, enum: [date, month, unknown]}
+        timezone: {type: string}
+        evidence: {type: array, items: {$ref: '#/components/schemas/WorldEventEvidence'}}
+        confidence: {type: number, minimum: 0, maximum: 1}
+        revision: {type: integer, minimum: 1}
+        superseded_by: {type: [string, 'null']}
+        updated_at: {type: string, format: date-time}
+        overdue: {type: boolean}
+      required: [id, title, status, start_at, end_at, time_precision, timezone, evidence, confidence, revision, superseded_by, updated_at, overdue]
+    WorldEventEvidence:
+      type: object
+      additionalProperties: false
+      properties:
+        kind: {type: string, enum: [explicit_user_statement, administrator_entry]}
+        source_event_id: {type: [string, 'null'], maxLength: 120}
+      required: [kind]
+    WorldEventListResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        events: {type: array, items: {$ref: '#/components/schemas/WorldEventRecord'}}
+      required: [events]
+    SelfStateResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: {type: integer, minimum: 1}
+        identity_id: {type: string}
+        persona_version: {type: string}
+        capabilities: {type: array, items: {type: string}}
+        active_intentions: {type: array, items: {$ref: '#/components/schemas/SelfIntention'}, maxItems: 50}
+        known_limitations: {type: array, items: {type: string}}
+        workspace: {$ref: '#/components/schemas/SelfWorkspace'}
+        updated_at: {type: string, format: date-time}
+        recent_verified_activities:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              activity_id: {type: string}
+              tool_name: {type: string}
+              tool_version: {type: string}
+              evidence_ids: {type: array, items: {type: string}}
+              verified_at: {type: string, format: date-time}
+            required: [activity_id, tool_name, tool_version, evidence_ids, verified_at]
+      required: [revision, identity_id, persona_version, capabilities, active_intentions, known_limitations, workspace, updated_at, recent_verified_activities]
+    SelfWorkspace:
+      type: object
+      additionalProperties: false
+      properties:
+        focus_topics: {type: array, items: {type: string}, maxItems: 32}
+        open_questions: {type: array, items: {type: string}, maxItems: 32}
+        pending_intentions: {type: array, items: {type: string}, maxItems: 32}
+        viewpoints:
+          type: array
+          maxItems: 32
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              claim: {type: string, minLength: 1, maxLength: 500}
+              evidence_ids: {type: array, items: {type: string}, maxItems: 20}
+              counter_evidence_ids: {type: array, items: {type: string}, maxItems: 20}
+              confidence: {type: number, minimum: 0, maximum: 1}
+              as_of: {type: string, format: date-time}
+            required: [claim, evidence_ids, counter_evidence_ids, confidence, as_of]
+        last_event_id: {type: [string, 'null']}
+      required: [focus_topics, open_questions, pending_intentions, viewpoints, last_event_id]
+    SelfIntention:
+      type: object
+      additionalProperties: false
+      properties:
+        id: {type: string, minLength: 1, maxLength: 120}
+        title: {type: string, minLength: 1, maxLength: 240}
+        goal: {type: string, minLength: 1, maxLength: 1000}
+        status: {type: string, enum: [proposed, ready, running, waiting, blocked, succeeded, failed, paused, cancelled, expired]}
+        due_at: {type: [string, 'null'], format: date-time}
+        next_run_at: {type: [string, 'null'], format: date-time}
+        revision: {type: integer, minimum: 1}
+      required: [id, title, goal, status, due_at, next_run_at, revision]
   securitySchemes:
     bearerAuth:
       type: http

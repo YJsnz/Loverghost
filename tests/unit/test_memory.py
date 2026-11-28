@@ -259,7 +259,12 @@ def test_memory_only_deletion_erases_memory_and_suppresses_reextraction(tmp_path
             include_sources=False,
             now=NOW,
         )
-        assert preview["counts"] == {"memories": 1, "source_events": 0, "messages": 0}
+        assert preview["counts"] == {
+            "memories": 1,
+            "source_events": 0,
+            "messages": 0,
+            "world_events": 0,
+        }
         result = confirm_deletion(
             connection,
             preview_token=preview["preview_token"],
@@ -327,7 +332,12 @@ def test_deletion_with_sources_redacts_original_chat_and_survives_reopen(tmp_pat
         idempotency_key="delete-with-source",
         now=NOW,
     )
-    assert result["counts"] == {"memories": 1, "source_events": 1, "messages": 2}
+    assert result["counts"] == {
+        "memories": 1,
+        "source_events": 1,
+        "messages": 2,
+        "world_events": 0,
+    }
     connection.close()
 
     connection = open_database(database)
@@ -406,3 +416,93 @@ def test_deletion_api_requires_csrf_and_confirms_exact_preview(tmp_path) -> None
         )
         assert confirmed.status_code == 200
         assert confirmed.json()["status"] == "deleted"
+
+
+def test_source_deletion_clears_world_events_and_correction_sources(tmp_path) -> None:
+    database = tmp_path / "lifeagent.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        first = enqueue_message(
+            connection,
+            conversation_id="primary",
+            text="记住：我的考试日期是2026年12月2日",
+            idempotency_key="delete-world-first",
+            now=NOW,
+        )
+    finally:
+        connection.close()
+    asyncio.run(ChatWorker(database, FakeClock(NOW)).run_once())
+
+    connection = open_database(database)
+    memory_id = propose_memory(
+        connection,
+        memory_type="semantic",
+        subject="user",
+        predicate="exam_date",
+        object_value={"value": "2026-12-02"},
+        source_event_id=first.event_id,
+        explicit=True,
+        confidence=1.0,
+        importance=0.7,
+        now=NOW,
+    )
+    connection.close()
+    assert memory_id is not None
+
+    connection = open_database(database)
+    try:
+        correction = enqueue_message(
+            connection,
+            conversation_id="primary",
+            text="记住：更正我的考试日期改为2026年12月5日",
+            idempotency_key="delete-world-correction",
+            now=NOW.replace(second=1),
+        )
+    finally:
+        connection.close()
+    asyncio.run(ChatWorker(database, FakeClock(NOW.replace(second=1))).run_once())
+    correction_id = correction.event_id
+    connection = open_database(database)
+    try:
+        preview = preview_deletion(
+            connection,
+            memory_id=memory_id,
+            include_sources=True,
+            now=NOW,
+        )
+        assert preview["counts"] == {
+            "memories": 1,
+            "source_events": 2,
+            "messages": 4,
+            "world_events": 2,
+        }
+        result = confirm_deletion(
+            connection,
+            preview_token=preview["preview_token"],
+            idempotency_key="delete-world-source-chain",
+            now=NOW,
+        )
+        assert result["counts"]["world_events"] == 2
+    finally:
+        connection.close()
+
+    connection = open_database(database)
+    try:
+        events = list(connection.execute("SELECT * FROM world_events ORDER BY id"))
+        assert len(events) == 2
+        assert all(row["title"] == "已删除安排" for row in events)
+        assert all(row["status"] == "cancelled" for row in events)
+        assert all(row["start_at"] is None and row["end_at"] is None for row in events)
+        assert all(row["evidence_json"] == "[]" for row in events)
+        assert all(row["superseded_by"] is None for row in events)
+        assert connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT COUNT(*) FROM dependencies WHERE child_type='world_event'"
+        ).fetchone()[0] == 0
+        correction = connection.execute(
+            "SELECT payload_json,error_code FROM events WHERE id=?", (correction_id,)
+        ).fetchone()
+        assert tuple(correction) == ('{"redacted":true}', "deleted")
+    finally:
+        connection.close()

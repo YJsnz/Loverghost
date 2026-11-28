@@ -122,6 +122,7 @@ class DeletionCounts(StrictModel):
     memories: int = Field(ge=0)
     source_events: int = Field(ge=0)
     messages: int = Field(ge=0)
+    world_events: int = Field(ge=0)
 
 
 class DeletionPreviewResponse(StrictModel):

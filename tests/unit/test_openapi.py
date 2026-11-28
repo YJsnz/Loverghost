@@ -24,6 +24,10 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/memories/{memory_id}", "patch"),
         ("/v1/deletions/preview", "post"),
         ("/v1/deletions/confirm", "post"),
+        ("/v1/state", "get"),
+        ("/v1/world/events", "get"),
+        ("/v1/world/events", "post"),
+        ("/v1/world/events/{event_id}", "patch"),
     ):
         assert method in contract["paths"][path]
         assert method in implementation["paths"][path]
@@ -39,6 +43,8 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "ChatEventStatus" in contract["components"]["schemas"]
     assert "MemoryRecord" in contract["components"]["schemas"]
     assert "DeletionPreviewResponse" in contract["components"]["schemas"]
+    assert "WorldEventRecord" in contract["components"]["schemas"]
+    assert "SelfStateResponse" in contract["components"]["schemas"]
     assert any(
         parameter["name"] == "X-CSRF-Token"
         for parameter in contract["paths"]["/v1/deletions/confirm"]["post"]["parameters"]

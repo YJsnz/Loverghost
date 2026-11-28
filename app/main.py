@@ -17,6 +17,7 @@ from app.clock import Clock, SystemClock
 from app.memory.api import register_memory_routes
 from app.providers.mock import MockProvider
 from app.settings import Settings, load_settings
+from app.world_api import register_world_routes
 
 
 def create_app(
@@ -38,6 +39,7 @@ def create_app(
         daily_budget_micro=app_settings.budget.daily_micro,
         monthly_budget_micro=app_settings.budget.monthly_micro,
         budget_timezone=app_settings.identity.timezone,
+        user_timezone=app_settings.identity.timezone,
     )
 
     @asynccontextmanager
@@ -77,6 +79,7 @@ def create_app(
     register_auth_routes(app, database_path, app.state.clock, secure_cookies)
     register_chat_routes(app, database_path, app.state.clock)
     register_memory_routes(app, database_path, app.state.clock)
+    register_world_routes(app, database_path, app.state.clock)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

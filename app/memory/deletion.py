@@ -39,8 +39,10 @@ def _collect_scope(
     if root is None:
         raise DeletionNotFound(memory_id)
     memory_ids = {memory_id}
+    source_event_ids: set[str] = set()
+    world_event_revisions: dict[str, int] = {}
     while True:
-        before = len(memory_ids)
+        before = (len(memory_ids), len(source_event_ids), len(world_event_revisions))
         parents = sorted(memory_ids)
         marks = ",".join("?" for _ in parents)
         rows = connection.execute(
@@ -56,15 +58,40 @@ def _collect_scope(
                 "AND source_event_id IS NOT NULL",
                 sorted(memory_ids),
             )
-            event_ids = [row[0] for row in event_rows]
-            if event_ids:
+            source_event_ids.update(row[0] for row in event_rows)
+            if source_event_ids:
+                event_ids = sorted(source_event_ids)
                 event_marks = ",".join("?" for _ in event_ids)
                 sourced = connection.execute(
                     "SELECT id FROM memories WHERE source_event_id IN (" + event_marks + ")",
                     event_ids,
                 )
                 memory_ids.update(row[0] for row in sourced)
-        if len(memory_ids) == before:
+                world_rows = connection.execute(
+                    "WITH RECURSIVE related(id) AS ("
+                    "SELECT child_id FROM dependencies WHERE parent_type='event' "
+                    "AND child_type='world_event' AND parent_id IN (" + event_marks + ") "
+                    "UNION SELECT event.id FROM world_events AS event "
+                    "JOIN related ON event.superseded_by=related.id "
+                    "UNION SELECT event.superseded_by FROM world_events AS event "
+                    "JOIN related ON event.id=related.id WHERE event.superseded_by IS NOT NULL) "
+                    "SELECT id,revision,evidence_json FROM world_events "
+                    "WHERE id IN (SELECT id FROM related) ORDER BY id",
+                    event_ids,
+                )
+                for world_row in world_rows:
+                    world_event_revisions[world_row["id"]] = world_row["revision"]
+                    evidence = json.loads(world_row["evidence_json"])
+                    if not isinstance(evidence, list):
+                        continue
+                    source_event_ids.update(
+                        item["source_event_id"]
+                        for item in evidence
+                        if isinstance(item, dict)
+                        and isinstance(item.get("source_event_id"), str)
+                    )
+        after = (len(memory_ids), len(source_event_ids), len(world_event_revisions))
+        if after == before:
             break
     ids = sorted(memory_ids)
     marks = ",".join("?" for _ in ids)
@@ -77,23 +104,25 @@ def _collect_scope(
     )
     if len(rows) != len(ids):
         raise DeletionConflict("memory scope changed")
-    source_event_ids = sorted({row["source_event_id"] for row in rows if row["source_event_id"]})
+    source_event_ids.update(row["source_event_id"] for row in rows if row["source_event_id"])
+    ordered_source_event_ids = sorted(source_event_ids)
     message_ids: list[str] = []
-    if include_sources and source_event_ids:
-        event_marks = ",".join("?" for _ in source_event_ids)
+    if include_sources and ordered_source_event_ids:
+        event_marks = ",".join("?" for _ in ordered_source_event_ids)
         message_ids = [
             row[0]
             for row in connection.execute(
                 "SELECT id FROM messages WHERE event_id IN (" + event_marks + ") ORDER BY id",
-                source_event_ids,
+                ordered_source_event_ids,
             )
         ]
     return {
         "root_memory_id": memory_id,
         "include_sources": include_sources,
         "memory_revisions": {row["id"]: row["revision"] for row in rows},
-        "source_event_ids": source_event_ids,
+        "source_event_ids": ordered_source_event_ids if include_sources else [],
         "message_ids": message_ids,
+        "world_event_revisions": world_event_revisions,
         "suppression_hashes": sorted(
             {
                 (row["source_event_id"], predicate_hash(row["subject"], row["predicate"]))
@@ -137,6 +166,7 @@ def preview_deletion(
                 if include_sources
                 else 0,
                 "messages": len(scope["message_ids"]),
+                "world_events": len(scope["world_event_revisions"]),
             },
             "include_sources": include_sources,
         }
@@ -229,6 +259,7 @@ def confirm_deletion(
             [*memory_ids, *memory_ids],
         )
         connection.execute("DELETE FROM memories WHERE id IN (" + marks + ")", memory_ids)
+        world_event_ids = sorted(current_scope["world_event_revisions"])
         if current_scope["include_sources"]:
             event_ids = current_scope["source_event_ids"]
             if event_ids:
@@ -244,12 +275,44 @@ def confirm_deletion(
                     + ")",
                     [json.dumps({"redacted": True}, separators=(",", ":")), *event_ids],
                 )
+            if world_event_ids:
+                world_marks = ",".join("?" for _ in world_event_ids)
+                connection.execute(
+                    "UPDATE world_events SET title='已删除安排',status='cancelled',start_at=NULL,"
+                    "end_at=NULL,time_precision='date',timezone='UTC',evidence_json='[]',"
+                    "confidence=0,superseded_by=NULL,revision=revision+1,updated_at=? WHERE id IN ("
+                    + world_marks
+                    + ")",
+                    [timestamp, *world_event_ids],
+                )
+                connection.execute(
+                    "DELETE FROM dependencies WHERE child_type='world_event' AND child_id IN ("
+                    + world_marks
+                    + ")",
+                    world_event_ids,
+                )
+                for world_event_id in world_event_ids:
+                    connection.execute(
+                        "INSERT INTO audit_log(id,actor,operation,object_type,object_id,"
+                        "correlation_id,result,created_at) VALUES (?,?,?,?,?,?,?,?)",
+                        (
+                            str(uuid4()),
+                            "admin",
+                            "world_event.deleted",
+                            "world_event",
+                            world_event_id,
+                            str(uuid4()),
+                            "success",
+                            timestamp,
+                        ),
+                    )
         refs = {
             "memories": memory_ids,
             "source_events": current_scope["source_event_ids"]
             if current_scope["include_sources"]
             else [],
             "messages": current_scope["message_ids"],
+            "world_events": world_event_ids,
             "include_sources": current_scope["include_sources"],
         }
         scope_json = _canonical(current_scope)
@@ -264,6 +327,7 @@ def confirm_deletion(
                 "memories": len(memory_ids),
                 "source_events": len(refs["source_events"]),
                 "messages": len(refs["messages"]),
+                "world_events": len(refs["world_events"]),
             },
             "scope_hash": scope_hash,
         }
