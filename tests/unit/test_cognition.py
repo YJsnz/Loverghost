@@ -185,7 +185,7 @@ def test_reflection_can_beat_queued_research_and_disabled_research_is_not_a_cand
     c.close()
 
 
-def test_schema_v12_preserves_cognitive_history_and_accepts_research_decisions(tmp_path):
+def test_schema_v13_preserves_cognitive_history_and_accepts_share_decisions(tmp_path):
     c = open_database(tmp_path / 'cognition-migration.db')
     migrate(c, target_version=11)
     seed(c)
@@ -203,8 +203,16 @@ def test_schema_v12_preserves_cognitive_history_and_accepts_research_decisions(t
         "VALUES ('research-decision',?,'research','approved_research_selected',?)",
         (thought_id, NOW.isoformat()),
     )
+    c.execute(
+        "INSERT INTO cognitive_decisions(id,thought_id,action,reason_code,created_at) "
+        "VALUES ('share-decision',?,'share','evidence_backed_share_selected',?)",
+        (thought_id, NOW.isoformat()),
+    )
     assert c.execute('PRAGMA foreign_key_check').fetchall() == []
     assert c.execute(
         "SELECT action FROM cognitive_decisions WHERE id='research-decision'"
     ).fetchone()[0] == 'research'
+    assert c.execute(
+        "SELECT action FROM cognitive_decisions WHERE id='share-decision'"
+    ).fetchone()[0] == 'share'
     c.close()

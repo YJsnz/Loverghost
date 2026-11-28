@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 INITIAL_SCHEMA_VERSION = 1
 DEFAULT_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "spec" / "schema.sql"
 DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
@@ -21,6 +21,7 @@ MIGRATIONS = {
     10: DEFAULT_MIGRATIONS_DIR / "0010_cognition.sql",
     11: DEFAULT_MIGRATIONS_DIR / "0011_research.sql",
     12: DEFAULT_MIGRATIONS_DIR / "0012_cognitive_action_arbitration.sql",
+    13: DEFAULT_MIGRATIONS_DIR / "0013_research_share_decision.sql",
 }
 
 

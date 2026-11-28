@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.clock import FakeClock
@@ -11,6 +11,7 @@ from app.autonomy.preferences import (
     update_autonomy_profile,
 )
 from app.autonomy.worker import AutonomyWorker
+import app.autonomy.worker as autonomy_worker_module
 from app.settings import load_settings
 from app.storage.db import migrate, open_database
 from app.cognition.loop import cognitive_tick
@@ -71,12 +72,25 @@ def test_research_records_evidence_and_withdraws_derived_share_on_source_delete(
     c=open_database(path)
     assert c.execute("SELECT count(*) FROM tool_runs WHERE status='succeeded'").fetchone()[0]==1
     assert c.execute("SELECT count(*) FROM model_calls WHERE status='settled'").fetchone()[0]==1
-    assert prepare_research_shares(c,now=NOW,enabled=True,allowed_categories=(),timezone_name='UTC')==1
+    assert prepare_research_shares(
+        c,now=NOW,enabled=True,allowed_categories=('cognitive_share',),
+        timezone_name='UTC',channel='web',
+    )==0
+    assert c.execute('SELECT count(*) FROM intentions').fetchone()[0]==0
+    choice=cognitive_tick(c,now=NOW+timedelta(minutes=1),enabled=True)
+    assert choice['action']=='share'
+    assert choice['research_id']==identity
+    assert prepare_research_shares(
+        c,now=NOW+timedelta(minutes=1),enabled=True,allowed_categories=(),
+        timezone_name='UTC',research_id=identity,
+    )==1
     assert c.execute('SELECT status FROM intentions').fetchone()[0]=='proposed'
     assert c.execute('SELECT count(*) FROM outbox').fetchone()[0]==0
     c.execute("UPDATE intentions SET status='ready'")
-    assert prepare_research_shares(c,now=NOW,enabled=True,allowed_categories=('cognitive_share',),timezone_name='UTC',channel='web')==1
-    assert prepare_research_shares(c,now=NOW,enabled=True,allowed_categories=('cognitive_share',),timezone_name='UTC',channel='web')==0
+    assert prepare_research_shares(c,now=NOW+timedelta(minutes=1),enabled=True,
+        allowed_categories=('cognitive_share',),timezone_name='UTC',channel='web')==1
+    assert prepare_research_shares(c,now=NOW+timedelta(minutes=1),enabled=True,
+        allowed_categories=('cognitive_share',),timezone_name='UTC',channel='web')==0
     source=c.execute('SELECT source_id FROM cognitive_research').fetchone()[0]
     delete_public_source(c,source_id=source,now=NOW)
     assert c.execute('SELECT count(*) FROM cognitive_research').fetchone()[0]==0
@@ -421,6 +435,59 @@ def test_autonomy_loop_runs_only_the_research_action_selected_by_cognition(tmp_p
         assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
     finally:
         connection.close()
+
+
+def test_autonomy_loop_prepares_only_the_selected_research_share(tmp_path, monkeypatch):
+    path, identity, settings = setup(tmp_path, monkeypatch)
+    assert asyncio.run(ResearchWorker(path,FakeClock(NOW),settings,Provider()).run_once())=='completed'
+    connection = open_database(path)
+    try:
+        current = get_autonomy_profile(connection, settings=settings)
+        profile = AutonomyProfile(
+            autonomy_enabled=True,
+            allowed_categories=['cognitive_share'],
+            max_nonessential_messages_daily=0,
+            minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
+            daily_model_budget_micro=settings.budget.daily_micro,
+            monthly_model_budget_micro=settings.budget.monthly_micro,
+        )
+        update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=current.revision,
+                ceiling_fingerprint=current.ceiling_fingerprint,
+                profile=profile,
+            ),
+            settings=settings,
+            now=NOW,
+        )
+    finally:
+        connection.close()
+
+    selected_ids = []
+    def capture_share_selection(connection, **kwargs):
+        selected_ids.append(kwargs.get('research_id'))
+        return 0
+
+    monkeypatch.setattr(autonomy_worker_module,'prepare_research_shares',capture_share_selection)
+
+    async def serve_once():
+        stop = asyncio.Event()
+        worker = AutonomyWorker(
+            path,
+            FakeClock(NOW + timedelta(minutes=1)),
+            enabled=True,
+            settings=settings,
+            tick_seconds=180,
+        )
+        asyncio.get_running_loop().call_later(0.02,stop.set)
+        await worker.serve(stop)
+        return worker._cognitive_choice
+
+    choice = asyncio.run(serve_once())
+    assert choice['action'] == 'share'
+    assert choice['research_id'] == identity
+    assert selected_ids == [identity]
 
 
 def test_autonomy_loop_discards_research_selection_after_profile_revision_changes(tmp_path, monkeypatch):

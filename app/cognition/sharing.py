@@ -4,7 +4,6 @@ import json
 from datetime import timedelta
 from uuid import uuid5, UUID
 from app.memory.store import utc_text
-from app.cognition.policy import choose_behavior
 from app.autonomy.intentions import _time_segment
 from app.autonomy.preferences import current_profile_revision
 
@@ -17,6 +16,7 @@ def prepare_research_shares(
     allowed_categories,
     timezone_name,
     channel=None,
+    research_id: str | None = None,
     expected_profile_revision: int | None = None,
 ):
     if not enabled:
@@ -27,9 +27,18 @@ def prepare_research_shares(
                 and current_profile_revision(connection) != expected_profile_revision):
             connection.rollback()
             return 0
-        rows=connection.execute("SELECT r.*,s.tool_run_id,i.status AS intention_status FROM cognitive_research r JOIN public_sources s ON s.id=r.source_id "
-            "JOIN thought_pool t ON t.id=r.thought_id LEFT JOIN intentions i ON i.id=r.intention_id WHERE r.status='completed' AND (r.intention_id IS NULL OR (? IS NOT NULL AND i.status IN ('proposed','ready'))) "
-            "AND t.status!='cancelled' AND t.expires_at>? ORDER BY r.created_at,r.id LIMIT 8",(channel,utc_text(now))).fetchall()
+        if research_id is None:
+            rows=connection.execute("SELECT r.*,s.tool_run_id,i.status AS intention_status FROM cognitive_research r JOIN public_sources s ON s.id=r.source_id "
+                "JOIN thought_pool t ON t.id=r.thought_id JOIN tool_runs u ON u.id=s.tool_run_id "
+                "JOIN intentions i ON i.id=r.intention_id WHERE r.status='completed' AND i.status='ready' "
+                "AND t.status IN ('open','prepared') AND t.expires_at>? AND u.status='succeeded' "
+                "ORDER BY r.created_at,r.id LIMIT 8",(utc_text(now),)).fetchall()
+        else:
+            rows=connection.execute("SELECT r.*,s.tool_run_id,i.status AS intention_status FROM cognitive_research r JOIN public_sources s ON s.id=r.source_id "
+                "JOIN thought_pool t ON t.id=r.thought_id JOIN tool_runs u ON u.id=s.tool_run_id "
+                "LEFT JOIN intentions i ON i.id=r.intention_id WHERE r.id=? AND r.status='completed' "
+                "AND r.intention_id IS NULL AND t.status IN ('open','prepared') AND t.expires_at>? "
+                "AND u.status='succeeded'",(research_id,utc_text(now))).fetchall()
         created=0
         for row in rows:
             result=json.loads(row['result_json'])
@@ -39,8 +48,11 @@ def prepare_research_shares(
             action_id=str(uuid5(UUID(row['id']),'share-action'))
             expiry=utc_text(now+timedelta(days=1))
             context=_time_segment(now,timezone_name)
-            selected=choose_behavior(connection,candidates={'cognitive_share':0.55},context=context)
-            auto_authorized='cognitive_share' in allowed_categories and selected=='cognitive_share' and channel is not None
+            auto_authorized=(
+                research_id is not None
+                and 'cognitive_share' in allowed_categories
+                and channel is not None
+            )
             user_approved=row['intention_id'] is not None and row['intention_status']=='ready'
             authorized=auto_authorized or (user_approved and channel is not None and 'cognitive_share' in allowed_categories)
             scope=json.dumps({'kind':'research_share','research_id':row['id']})

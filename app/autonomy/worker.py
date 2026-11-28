@@ -176,6 +176,14 @@ class AutonomyWorker:
                                 if runtime["wechat_proactive_enabled"]
                                 else None
                             ),
+                            research_id=(
+                                self._cognitive_choice.get("research_id")
+                                if (
+                                    self._cognitive_choice.get("action") == "share"
+                                    and self._cognitive_choice_revision == int(runtime["policy_revision"])
+                                )
+                                else None
+                            ),
                             expected_profile_revision=int(runtime["policy_revision"]),
                         )
                 finally:

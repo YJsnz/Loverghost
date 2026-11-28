@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -78,6 +79,25 @@ def cognitive_tick(
                     research_job = dict(row)
                     break
 
+        share_job = None
+        for row in connection.execute(
+            "SELECT r.id,r.thought_id,r.result_json,t.priority FROM cognitive_research r "
+            "JOIN thought_pool t ON t.id=r.thought_id "
+            "JOIN public_sources s ON s.id=r.source_id "
+            "JOIN tool_runs u ON u.id=s.tool_run_id "
+            "WHERE r.status='completed' AND r.intention_id IS NULL "
+            "AND t.status IN ('open','prepared') AND t.expires_at>? AND u.status='succeeded' "
+            "ORDER BY r.updated_at,r.id LIMIT 16",
+            (utc_text(now),),
+        ):
+            try:
+                conclusion = json.loads(row['result_json'])
+            except (TypeError, ValueError):
+                continue
+            if conclusion.get('next_action') == 'share' and conclusion.get('evidence_ids'):
+                share_job = dict(row)
+                break
+
         candidate_scores = {'wait': 0.5}
         if thought is not None and drives.energy >= 0.1:
             priority = float(thought['priority'])
@@ -102,6 +122,11 @@ def cognitive_tick(
                     0.0,
                 ))
             )
+        if share_job is not None and drives.energy >= 0.1:
+            candidate_scores['cognitive_share'] = (
+                0.43 + 0.22 * drives.social + 0.18 * drives.goal
+                + 0.10 * float(share_job['priority']) + 0.08 * drives.energy
+            )
 
         selected = choose_behavior(
             connection,
@@ -125,6 +150,21 @@ def cognitive_tick(
                 'research_id': research_job['id'],
             }
             drives.learning = max(0.0, drives.learning - 0.03)
+        elif selected == 'cognitive_share' and share_job is not None:
+            decision_id = str(uuid5(
+                NAMESPACE_URL, f"loverghost:cognitive-decision:share:{share_job['id']}"
+            ))
+            connection.execute(
+                "INSERT OR IGNORE INTO cognitive_decisions(id,thought_id,action,reason_code,created_at) "
+                "VALUES (?,?, 'share','evidence_backed_share_selected',?)",
+                (decision_id, share_job['thought_id'], utc_text(now)),
+            )
+            result = {
+                'action': 'share',
+                'reason_code': 'evidence_backed_share_selected',
+                'thought_id': share_job['thought_id'],
+                'research_id': share_job['id'],
+            }
         elif selected in {'reflect', 'associate'} and thought is not None:
             if selected == 'associate':
                 for activation, memory_id in sorted(matches, reverse=True)[:4]:
