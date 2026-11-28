@@ -37,17 +37,24 @@ def enqueue_message(
     text: str,
     idempotency_key: str,
     now: datetime,
+    source: str = "web",
+    channel: str = "web",
+    sender_ref: str = "admin",
 ) -> EnqueueResult:
     if not idempotency_key or len(idempotency_key) > 128:
         raise ValueError("invalid idempotency key")
+    if not source or len(source) > 64 or not channel or len(channel) > 64:
+        raise ValueError("invalid chat source or channel")
+    if not sender_ref or len(sender_ref) > 100:
+        raise ValueError("invalid sender reference")
     event_id = str(uuid4())
     message_id = str(uuid4())
     correlation_id = str(uuid4())
     timestamp = _utc_text(now)
     payload = {
         "conversation_id": conversation_id,
-        "sender_ref": "admin",
-        "channel": "web",
+        "sender_ref": sender_ref,
+        "channel": channel,
         "text": text,
     }
     payload_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
@@ -57,8 +64,8 @@ def enqueue_message(
         existing = connection.execute(
             "SELECT events.id, events.payload_json, events.status, messages.id AS message_id "
             "FROM events JOIN messages ON messages.event_id=events.id "
-            "WHERE events.source='web' AND events.dedupe_key=? AND messages.role='user'",
-            (idempotency_key,),
+            "WHERE events.source=? AND events.dedupe_key=? AND messages.role='user'",
+            (source, idempotency_key),
         ).fetchone()
         if existing is not None:
             old_payload = json.loads(existing["payload_json"])
@@ -78,9 +85,10 @@ def enqueue_message(
         connection.execute(
             "INSERT INTO events(id,kind,source,dedupe_key,occurred_at,received_at,"
             "correlation_id,payload_json,status) "
-            "VALUES (?, 'message.received', 'web', ?, ?, ?, ?, ?, 'pending')",
+            "VALUES (?, 'message.received', ?, ?, ?, ?, ?, ?, 'pending')",
             (
                 event_id,
+                source,
                 idempotency_key,
                 timestamp,
                 timestamp,
@@ -90,8 +98,8 @@ def enqueue_message(
         )
         connection.execute(
             "INSERT INTO messages(id,event_id,conversation_id,role,channel,content,"
-            "created_at,delivery_status) VALUES (?, ?, ?, 'user', 'web', ?, ?, 'received')",
-            (message_id, event_id, conversation_id, text, timestamp),
+            "created_at,delivery_status) VALUES (?, ?, ?, 'user', ?, ?, ?, 'received')",
+            (message_id, event_id, conversation_id, channel, text, timestamp),
         )
         connection.commit()
         return EnqueueResult(event_id, message_id, "pending", True)
@@ -172,11 +180,56 @@ def list_messages(
     return messages, next_cursor
 
 
-def get_event_status(connection: sqlite3.Connection, event_id: str) -> dict[str, str | None] | None:
+def get_event_status(
+    connection: sqlite3.Connection,
+    event_id: str,
+    *,
+    source: str = "web",
+) -> dict[str, str | None] | None:
     row = connection.execute(
-        "SELECT id,status,error_code FROM events WHERE id=? AND source='web'",
-        (event_id,),
+        "SELECT id,status,error_code FROM events WHERE id=? AND source=?",
+        (event_id, source),
     ).fetchone()
     if row is None:
         return None
     return {"event_id": row["id"], "status": row["status"], "error_code": row["error_code"]}
+
+
+def get_assistant_reply(
+    connection: sqlite3.Connection,
+    event_id: str,
+    *,
+    source: str,
+) -> dict[str, str] | None:
+    row = connection.execute(
+        "SELECT messages.id,messages.content,messages.delivery_status "
+        "FROM messages JOIN events ON events.id=messages.event_id "
+        "WHERE events.id=? AND events.source=? AND messages.role='assistant' "
+        "AND messages.deleted_at IS NULL",
+        (event_id, source),
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "message_id": row["id"],
+        "content": row["content"],
+        "delivery_status": row["delivery_status"],
+    }
+
+
+def update_delivery_status(
+    connection: sqlite3.Connection,
+    message_id: str,
+    *,
+    status: str,
+) -> bool:
+    if status not in {"sending", "sent", "failed", "unknown"}:
+        raise ValueError("invalid delivery status")
+    expected_status = "available" if status == "sending" else "sending"
+    cursor = connection.execute(
+        "UPDATE messages SET delivery_status=? WHERE id=? AND role='assistant' "
+        "AND delivery_status=?",
+        (status, message_id, expected_status),
+    )
+    connection.commit()
+    return cursor.rowcount == 1

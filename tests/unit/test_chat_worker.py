@@ -44,16 +44,29 @@ class CapturingProvider:
         )
 
 
-def _enqueue(database, now, key="worker-request", text="请回应这条合成消息"):
+def _enqueue(
+    database,
+    now,
+    key="worker-request",
+    text="请回应这条合成消息",
+    *,
+    source="web",
+    channel="web",
+    conversation_id="primary",
+    sender_ref="admin",
+):
     connection = open_database(database)
     try:
         migrate(connection)
         return enqueue_message(
             connection,
-            conversation_id="primary",
+            conversation_id=conversation_id,
             text=text,
             idempotency_key=key,
             now=now,
+            source=source,
+            channel=channel,
+            sender_ref=sender_ref,
         )
     finally:
         connection.close()
@@ -99,6 +112,37 @@ def test_mock_worker_completes_event_and_persists_zero_cost_call(tmp_path) -> No
         assert connection.execute(
             "SELECT COUNT(*) FROM budget_periods WHERE used_micro=0 AND reserved_micro=0"
         ).fetchone()[0] == 2
+    finally:
+        connection.close()
+
+
+def test_mock_worker_processes_personal_wechat_events_and_keeps_channel(tmp_path) -> None:
+    database = tmp_path / "lifeagent.db"
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    event = _enqueue(
+        database,
+        now,
+        "wechat-worker-request",
+        "请处理合成微信消息",
+        source="personal_wechat",
+        channel="personal_wechat",
+        conversation_id="personal-wechat",
+        sender_ref="owner",
+    )
+
+    assert asyncio.run(ChatWorker(database, FakeClock(now)).run_once()) is True
+
+    connection = open_database(database)
+    try:
+        assert get_event_status(
+            connection, event.event_id, source="personal_wechat"
+        )["status"] == "done"
+        reply = connection.execute(
+            "SELECT channel,content FROM messages WHERE event_id=? AND role='assistant'",
+            (event.event_id,),
+        ).fetchone()
+        assert reply["channel"] == "personal_wechat"
+        assert reply["content"] == "[Mock 回复] 已收到：请处理合成微信消息"
     finally:
         connection.close()
 

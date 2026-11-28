@@ -7,7 +7,10 @@ from app.chat.store import (
     IdempotencyConflict,
     InvalidCursor,
     enqueue_message,
+    get_assistant_reply,
+    get_event_status,
     list_messages,
+    update_delivery_status,
 )
 from app.storage.db import migrate, open_database
 
@@ -52,6 +55,68 @@ def test_enqueue_is_atomic_idempotent_and_rejects_key_reuse(tmp_path) -> None:
                 now=now,
             )
         assert connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_personal_wechat_source_is_isolated_and_reply_delivery_is_persisted(tmp_path) -> None:
+    connection = open_database(tmp_path / "lifeagent.db")
+    try:
+        migrate(connection)
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        event = enqueue_message(
+            connection,
+            conversation_id="personal-wechat",
+            text="合成微信消息",
+            idempotency_key="same-event-id",
+            now=now,
+            source="personal_wechat",
+            channel="personal_wechat",
+            sender_ref="owner",
+        )
+        duplicate = enqueue_message(
+            connection,
+            conversation_id="personal-wechat",
+            text="合成微信消息",
+            idempotency_key="same-event-id",
+            now=now,
+            source="personal_wechat",
+            channel="personal_wechat",
+            sender_ref="owner",
+        )
+
+        assert event.created is True
+        assert duplicate.created is False
+        assert get_event_status(connection, event.event_id) is None
+        assert get_event_status(
+            connection, event.event_id, source="personal_wechat"
+        ) == {
+            "event_id": event.event_id,
+            "status": "pending",
+            "error_code": None,
+        }
+        user = connection.execute(
+            "SELECT channel FROM messages WHERE event_id=? AND role='user'",
+            (event.event_id,),
+        ).fetchone()
+        assert user["channel"] == "personal_wechat"
+
+        connection.execute(
+            "INSERT INTO messages(id,event_id,conversation_id,role,channel,content,"
+            "created_at,delivery_status) VALUES ('reply-id',?,'personal-wechat',"
+            "'assistant','personal_wechat','合成回复',?,'available')",
+            (event.event_id, now.isoformat()),
+        )
+        assert get_assistant_reply(
+            connection, event.event_id, source="personal_wechat"
+        ) == {
+            "message_id": "reply-id",
+            "content": "合成回复",
+            "delivery_status": "available",
+        }
+        assert update_delivery_status(connection, "reply-id", status="sending") is True
+        assert update_delivery_status(connection, "reply-id", status="sent") is True
+        assert update_delivery_status(connection, "reply-id", status="unknown") is False
     finally:
         connection.close()
 

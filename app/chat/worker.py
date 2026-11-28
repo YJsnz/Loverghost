@@ -111,14 +111,15 @@ class ChatWorker:
             connection.execute(
                 "UPDATE events SET status='dead',error_code='attempts_exhausted',"
                 "lease_token=NULL,lease_until=NULL "
-                "WHERE source='web' AND kind='message.received' AND attempts>=? AND ("
+                "WHERE source IN ('web','personal_wechat') AND kind='message.received' "
+                "AND attempts>=? AND ("
                 "(status='pending' AND (next_run_at IS NULL OR next_run_at<=?)) OR "
                 "(status='processing' AND lease_until<=?))",
                 (self.max_attempts, now_text, now_text),
             )
             row = connection.execute(
                 "SELECT id,payload_json,attempts FROM events "
-                "WHERE source='web' AND kind='message.received' AND ("
+                "WHERE source IN ('web','personal_wechat') AND kind='message.received' AND ("
                 "(status='pending' AND (next_run_at IS NULL OR next_run_at<=?)) OR "
                 "(status='processing' AND lease_until<=?)) AND attempts<? "
                 "ORDER BY received_at,id LIMIT 1",
@@ -199,11 +200,12 @@ class ChatWorker:
             connection.execute(
                 "INSERT OR IGNORE INTO messages(id,event_id,conversation_id,role,channel,"
                 "content,created_at,delivery_status) "
-                "VALUES (?, ?, ?, 'assistant', 'web', ?, ?, 'available')",
+                "VALUES (?, ?, ?, 'assistant', ?, ?, ?, 'available')",
                 (
                     assistant_message_id,
                     job.event_id,
                     payload.conversation_id,
+                    payload.channel,
                     reply.text,
                     timestamp,
                 ),
