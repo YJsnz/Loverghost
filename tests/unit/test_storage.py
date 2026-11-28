@@ -94,6 +94,25 @@ def test_migration_upgrades_existing_schema_version(tmp_path) -> None:
         connection.close()
 
 
+def test_migration_upgrades_version_8_runtime_controls(tmp_path) -> None:
+    connection = open_database(tmp_path / "lifeagent-v8.db")
+    try:
+        migrate(connection, target_version=8)
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='runtime_controls'"
+        ).fetchone() is None
+        assert migrate(connection) is True
+        assert connection.execute(
+            "SELECT MAX(version) FROM schema_migrations"
+        ).fetchone()[0] == 9
+        assert connection.execute(
+            "SELECT restore_quarantined,restore_source FROM runtime_controls WHERE id=1"
+        ).fetchone()[:] == (0, None)
+        assert migrate(connection) is False
+    finally:
+        connection.close()
+
+
 def test_migration_rejects_gapped_version_history(tmp_path) -> None:
     connection = open_database(tmp_path / "lifeagent.db")
     try:

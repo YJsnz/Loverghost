@@ -33,6 +33,7 @@ from app.memory.store import (
     review_memory,
 )
 from app.storage.db import open_database
+from app.storage.deletion_journal import journal_path as database_journal_path
 
 
 def register_memory_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> None:
@@ -164,6 +165,7 @@ def register_memory_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> N
                 preview_token=payload.preview_token,
                 idempotency_key=idempotency_key,
                 now=clock.now(),
+                journal_path=database_journal_path(db_path),
             )
         except DeletionNotFound:
             return error_response(404, "not_found", "删除预览不存在")

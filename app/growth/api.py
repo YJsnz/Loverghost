@@ -50,6 +50,7 @@ from app.growth.sources import (
 )
 from app.growth.web_read import PublicReadError
 from app.storage.db import open_database
+from app.storage.deletion_journal import journal_path as database_journal_path
 
 
 def register_growth_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> None:
@@ -175,7 +176,12 @@ def register_growth_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> N
                 return session
             if not request_csrf_is_valid(session, request):
                 return error_response(403, "csrf_invalid", "CSRF 令牌无效")
-            delete_public_source(connection, source_id=source_id, now=clock.now())
+            delete_public_source(
+                connection,
+                source_id=source_id,
+                now=clock.now(),
+                journal_path=database_journal_path(db_path),
+            )
         except SourceNotFound:
             return error_response(404, "source_not_found", "没有找到这条资料")
         finally:

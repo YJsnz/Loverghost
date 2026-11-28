@@ -4,11 +4,17 @@ import hashlib
 import json
 import sqlite3
 from datetime import datetime, time, timedelta, timezone
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from app.growth.web_read import PublicReadError, read_public_url
+from app.storage.deletion_journal import (
+    append_record,
+    journal_path_for_connection,
+    make_record,
+)
 
 
 class SourceRequestConflict(RuntimeError):
@@ -219,8 +225,15 @@ def list_public_sources(
     return [_source_record(row) for row in rows]
 
 
-def delete_public_source(connection: sqlite3.Connection, *, source_id: str, now: datetime) -> None:
+def delete_public_source(
+    connection: sqlite3.Connection,
+    *,
+    source_id: str,
+    now: datetime,
+    journal_path: str | Path | None = None,
+) -> None:
     now_text = _utc_text(now)
+    effective_journal_path = journal_path or journal_path_for_connection(connection)
     connection.execute("BEGIN IMMEDIATE")
     try:
         row = connection.execute(
@@ -239,6 +252,26 @@ def delete_public_source(connection: sqlite3.Connection, *, source_id: str, now:
             "VALUES (?,?,?,?,?,?,?,?)",
             (str(uuid4()), "admin", "public_source.deleted", "public_source", source_id, str(uuid4()), "success", now_text),
         )
+        if effective_journal_path is not None:
+            deletion_id = str(uuid4())
+            connection.execute(
+                "INSERT INTO deletion_log(id,scope_hash,object_refs_json,created_at) VALUES (?,?,?,?)",
+                (
+                    deletion_id,
+                    hashlib.sha256(source_id.encode("utf-8")).hexdigest(),
+                    _json({"source_ids": [source_id], "tool_run_ids": [row["tool_run_id"]]}),
+                    now_text,
+                ),
+            )
+            append_record(
+                effective_journal_path,
+                make_record(
+                    deletion_id=deletion_id,
+                    created_at=now_text,
+                    source_ids=[source_id],
+                    tool_run_ids=[row["tool_run_id"]],
+                ),
+            )
         connection.commit()
     except Exception:
         connection.rollback()

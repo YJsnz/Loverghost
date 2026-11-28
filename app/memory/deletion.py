@@ -5,10 +5,16 @@ import json
 import secrets
 import sqlite3
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from app.memory.store import predicate_hash, utc_text
+from app.storage.deletion_journal import (
+    append_record,
+    journal_path_for_connection,
+    make_record,
+)
 
 
 class DeletionNotFound(LookupError):
@@ -181,6 +187,7 @@ def confirm_deletion(
     preview_token: str,
     idempotency_key: str,
     now: datetime,
+    journal_path: str | Path | None = None,
 ) -> dict[str, Any]:
     if not preview_token or len(preview_token) > 256:
         raise DeletionNotFound("invalid token")
@@ -260,6 +267,7 @@ def confirm_deletion(
         )
         connection.execute("DELETE FROM memories WHERE id IN (" + marks + ")", memory_ids)
         world_event_ids = sorted(current_scope["world_event_revisions"])
+        effective_journal_path = journal_path or journal_path_for_connection(connection)
         if current_scope["include_sources"]:
             event_ids = current_scope["source_event_ids"]
             if event_ids:
@@ -274,6 +282,15 @@ def confirm_deletion(
                     + event_marks
                     + ")",
                     [json.dumps({"redacted": True}, separators=(",", ":")), *event_ids],
+                )
+                connection.execute(
+                    "UPDATE outbox SET status=CASE status WHEN 'pending' THEN 'cancelled' "
+                    "WHEN 'sending' THEN 'unknown' ELSE status END,payload_json=?,"
+                    "lease_token=NULL,lease_until=NULL,next_run_at=NULL,updated_at=? "
+                    "WHERE action_id IN (SELECT id FROM actions WHERE event_id IN ("
+                    + event_marks
+                    + "))",
+                    ['{"redacted":true}', timestamp, *event_ids],
                 )
             if world_event_ids:
                 world_marks = ",".join("?" for _ in world_event_ids)
@@ -317,9 +334,10 @@ def confirm_deletion(
         }
         scope_json = _canonical(current_scope)
         scope_hash = _digest(scope_json)
+        deletion_id = str(uuid4())
         connection.execute(
             "INSERT INTO deletion_log(id,scope_hash,object_refs_json,created_at) VALUES (?,?,?,?)",
-            (str(uuid4()), scope_hash, _canonical(refs), timestamp),
+            (deletion_id, scope_hash, _canonical(refs), timestamp),
         )
         result = {
             "status": "deleted",
@@ -350,6 +368,18 @@ def confirm_deletion(
                 timestamp,
             ),
         )
+        if effective_journal_path is not None:
+            append_record(
+                effective_journal_path,
+                make_record(
+                    deletion_id=deletion_id,
+                    created_at=timestamp,
+                    memory_ids=refs["memories"],
+                    source_event_ids=refs["source_events"],
+                    message_ids=refs["messages"],
+                    world_event_ids=refs["world_events"],
+                ),
+            )
         connection.commit()
         return result
     except Exception:

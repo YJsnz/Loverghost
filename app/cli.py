@@ -8,6 +8,13 @@ import sys
 import warnings
 
 from app.auth.admin import AdminAlreadyExists, initialize_admin
+from app.clock import SystemClock
+from app.storage.backup import (
+    BackupError,
+    clear_restore_quarantine,
+    create_encrypted_backup,
+    restore_encrypted_backup,
+)
 from app.storage.db import migrate, open_database
 
 
@@ -27,6 +34,21 @@ def main(argv: list[str] | None = None) -> int:
         "--db",
         default=os.environ.get("LIFEAGENT_DB", "./data/lifeagent.db"),
         help="SQLite database path (default: LIFEAGENT_DB or ./data/lifeagent.db)",
+    )
+    backup_command = commands.add_parser("backup", help="create an encrypted SQLite backup")
+    backup_command.add_argument(
+        "--db", default=os.environ.get("LIFEAGENT_DB", "./data/lifeagent.db")
+    )
+    backup_command.add_argument("--output", required=True)
+    restore_command = commands.add_parser("restore", help="restore an encrypted backup in isolation")
+    restore_command.add_argument("--backup", required=True)
+    restore_command.add_argument("--target", required=True)
+    restore_command.add_argument("--deletion-journal")
+    restore_ack_command = commands.add_parser(
+        "restore-ack", help="clear restore quarantine after operator review"
+    )
+    restore_ack_command.add_argument(
+        "--db", default=os.environ.get("LIFEAGENT_DB", "./data/lifeagent.db")
     )
     args = parser.parse_args(argv)
 
@@ -73,6 +95,58 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             connection.close()
         print("administrator_initialized")
+        return 0
+
+    if args.command in {"backup", "restore"}:
+        if not sys.stdin.isatty():
+            print("interactive_terminal_required", file=sys.stderr)
+            return 2
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                passphrase = getpass.getpass("备份加密口令（至少 12 个字符）：")
+                if args.command == "backup":
+                    confirmation = getpass.getpass("再次输入备份加密口令：")
+                    if passphrase != confirmation:
+                        print("passphrase_confirmation_mismatch", file=sys.stderr)
+                        return 2
+        except (EOFError, getpass.GetPassWarning):
+            print("secure_password_prompt_unavailable", file=sys.stderr)
+            return 2
+        try:
+            if args.command == "backup":
+                result = create_encrypted_backup(args.db, args.output, passphrase=passphrase)
+            else:
+                result = restore_encrypted_backup(
+                    args.backup,
+                    args.target,
+                    passphrase=passphrase,
+                    newer_deletion_journal=args.deletion_journal,
+                )
+        except (BackupError, OSError, sqlite3.Error, ValueError) as exc:
+            print(f"backup_operation_failed: {exc}", file=sys.stderr)
+            return 2
+        print(" ".join(f"{key}={value}" for key, value in result.items()))
+        return 0
+
+    if args.command == "restore-ack":
+        confirmation = "我已检查恢复数据并确认解除隔离"
+        if not sys.stdin.isatty():
+            print("interactive_terminal_required", file=sys.stderr)
+            return 2
+        print("请确认已检查恢复数据、删除重放和出站队列；解除隔离后仅按当前配置运行。")
+        if input(f"输入“{confirmation}”继续：") != confirmation:
+            print("restore_quarantine_confirmation_mismatch", file=sys.stderr)
+            return 2
+        try:
+            clear_restore_quarantine(
+                args.db,
+                now=SystemClock().now().isoformat(timespec="microseconds"),
+            )
+        except (BackupError, OSError, sqlite3.Error) as exc:
+            print(f"restore_quarantine_clear_failed: {exc}", file=sys.stderr)
+            return 2
+        print("restore_quarantine_cleared_restart_required")
         return 0
 
     raise AssertionError("argparse accepted an unknown command")

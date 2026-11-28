@@ -13,6 +13,7 @@ dependencies = [
     "uvicorn>=0.34,<1",
     "PyYAML>=6,<7",
     "tzdata>=2025.2,<2027",
+    "cryptography>=50,<51",
 ]
 
 [project.optional-dependencies]
