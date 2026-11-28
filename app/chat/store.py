@@ -49,14 +49,15 @@ def enqueue_message(
         "sender_ref": "admin",
         "channel": "web",
         "text": text,
-        "message_id": message_id,
     }
     payload_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
     try:
         connection.execute("BEGIN IMMEDIATE")
         existing = connection.execute(
-            "SELECT id, payload_json, status FROM events WHERE source='web' AND dedupe_key=?",
+            "SELECT events.id, events.payload_json, events.status, messages.id AS message_id "
+            "FROM events JOIN messages ON messages.event_id=events.id "
+            "WHERE events.source='web' AND events.dedupe_key=? AND messages.role='user'",
             (idempotency_key,),
         ).fetchone()
         if existing is not None:
@@ -69,7 +70,7 @@ def enqueue_message(
             connection.commit()
             return EnqueueResult(
                 event_id=existing["id"],
-                message_id=old_payload["message_id"],
+                message_id=existing["message_id"],
                 status=existing["status"],
                 created=False,
             )

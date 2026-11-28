@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -37,6 +38,10 @@ def test_enqueue_is_atomic_idempotent_and_rejects_key_reuse(tmp_path) -> None:
         assert duplicate.message_id == first.message_id
         assert connection.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 1
+        payload = json.loads(
+            connection.execute("SELECT payload_json FROM events").fetchone()[0]
+        )
+        assert set(payload) == {"conversation_id", "sender_ref", "channel", "text"}
 
         with pytest.raises(IdempotencyConflict):
             enqueue_message(

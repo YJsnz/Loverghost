@@ -105,7 +105,7 @@ readiness、Web 聊天、登录和 Mock E2E 尚未完成，属于后续阶段。
 - 迁移器现检查版本历史连续性，避免数据库带有缺失迁移记录时静默跳过版本。
 - 代码与测试路径：`app/storage/db.py`、`migrations/0002_auth_sessions.sql`、`tests/unit/test_storage.py`。
 - 验证命令：`.\.venv\Scripts\python.exe -m pytest`。
-- 验证结果：Python 3.12.16 / pytest 8.4.2，全套 **29 passed in 3.80s**，无警告；覆盖认证安全、HTTP 登录登出、会话重启、CSRF，以及消息幂等入库与历史分页。
+- 验证结果：Python 3.12.16 / pytest 8.4.2，全套 **29 passed in 3.84s**，无警告；覆盖认证安全、HTTP 登录登出、会话重启、CSRF，以及消息幂等入库、事件 payload 契约与历史分页。
 - 代码与测试路径：`app/auth/`、`app/chat/store.py`、`app/cli.py`、`app/main.py`、`spec/openapi.yaml`、`tests/unit/test_auth.py`、`tests/unit/test_auth_api.py`、`tests/unit/test_chat_store.py`、`tests/unit/test_sessions.py`、`tests/unit/test_openapi.py`。
 - 阶段状态：数据库认证基础和本地管理员初始化通过；M1 整体仍未完成。
 - 下一步：基于持久事件实现租约工作器和 Mock 回复，再接入鉴权/CSRF 聊天 API 与手机界面。
