@@ -35,6 +35,7 @@ uv python install 3.12.16
 uv sync --locked --extra test --no-install-project
 .\.venv\Scripts\python -m app.cli migrate
 .\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+\.venv\Scripts\python -m pytest
 ```
 
-目前仅接受 Mock provider；真实模型和渠道尚未实现。上述迁移、应用启动与测试尚未运行，不能视为通过。
+目前仅接受 Mock provider；真实模型和渠道尚未实现。Python 3.12 下 11 项单元测试通过，临时数据库迁移及完整性检查通过；独立 Uvicorn 进程启动尚未验证。
