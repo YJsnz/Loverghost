@@ -221,3 +221,10 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - `LIFEAGENT_PROVIDER` 当前明确为 `mock`，用户环境中未设置 `DEEPSEEK_API_KEY`。`scripts/configure-deepseek.ps1` 使用隐藏输入保存 key 并同时切换当前用户/进程 provider；只做了 PowerShell AST 语法检查，未输入密钥、未调用 API、未产生费用。运行时配置尚未真实验收，保持 `BLOCKED_EXTERNAL`。
 - 价格上限按 10 元/美元为 DeepSeek 官方峰值未命中价保留缓冲（Flash 输入 $0.30、输出 $1.20/百万 token）；该汇率是本项目的保守预算假设，不是实时报价。来源：[DeepSeek 官方价格页](https://api-docs.deepseek.com/quick_start/pricing/)。
 - 路径：`scripts/configure-deepseek.ps1`、`README.md`。
+
+## R06 记忆回顾检索修正（2026-11-28）
+
+- 截图问题已复现：本机导入库有 58 条记录，但关键词检索对“你记得我吗”返回 0 条；用户追问“你不能获取我给你的记忆吗”才命中 4 条。原因是通用人称问句与记忆正文不共享关键词，并非导入失败。
+- `app/memory/store.py` 对明确的记忆回顾问句增加窄回退：最多取 4 条未过期 active 的 profile/relationship 记录；普通问题仍走原关键词检索，不扩散个人资料，proposed/episodic/过期记录不会通过该回退注入。`app/state/self_model.py` 与提示词规范要求区分可读取的历史摘要和已核实事实，并默认不输出内部 evidence ID。
+- 本机真实数据库只读复核：两种记忆回顾问句各返回 4 个证据 ID；“今天天气怎么样”返回 0 条。过滤 profile/relationship 类型在 SQL 中先于 LIMIT 执行，记忆量超过 100 条时也不会漏掉低频个人档案。没有读取或打印记忆正文，没有调用 DeepSeek API。定向回归 **22 passed**，全量回归 **144 passed in 25.46s**。
+- 需求/测试映射：R06 → `app/memory/store.py`、`app/state/self_model.py`、`tests/unit/test_memory_recall.py`、`docs/03_记忆与认知.md`、`docs/08_提示词与界面.md`。

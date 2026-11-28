@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from app.memory.store import _insert_memory, retrieve_active_context
+from app.state.self_model import self_system_instruction
+from app.storage.db import migrate, open_database
+
+
+NOW = datetime(2026, 11, 28, 12, tzinfo=timezone.utc)
+
+
+def _add_memory(
+    connection,
+    *,
+    memory_id: str,
+    memory_type: str,
+    status: str = "active",
+    importance: float = 0.7,
+    expires_at: str | None = None,
+) -> None:
+    _insert_memory(
+        connection,
+        memory_id=memory_id,
+        memory_type=memory_type,
+        subject="user",
+        predicate=memory_id,
+        object_value={
+            "text": "synthetic historical profile context",
+            "verification": "historical_context_not_independently_verified",
+        },
+        source_event_id=None,
+        explicit=False,
+        confidence=0.8,
+        importance=importance,
+        status=status,
+        now=NOW,
+        expires_at=expires_at,
+    )
+
+
+def _database(path):
+    connection = open_database(path)
+    migrate(connection)
+    return connection
+
+
+def test_memory_recall_question_returns_active_profile_not_unrelated_or_unreviewed_records(tmp_path) -> None:
+    connection = _database(tmp_path / "lifeagent.db")
+    _add_memory(connection, memory_id="profile-fact", memory_type="profile", importance=0.9)
+    _add_memory(connection, memory_id="profile-fact-2", memory_type="profile", importance=0.85)
+    _add_memory(connection, memory_id="relationship-fact", memory_type="relationship", importance=0.8)
+    _add_memory(connection, memory_id="profile-fact-3", memory_type="profile", importance=0.75)
+    _add_memory(connection, memory_id="profile-fact-4", memory_type="profile", importance=0.7)
+    _add_memory(connection, memory_id="episodic-fact", memory_type="episodic", importance=1.0)
+    _add_memory(
+        connection,
+        memory_id="proposed-profile",
+        memory_type="profile",
+        status="proposed",
+        importance=1.0,
+    )
+    _add_memory(
+        connection,
+        memory_id="expired-profile",
+        memory_type="profile",
+        importance=1.0,
+        expires_at="2026-11-01T00:00:00+00:00",
+    )
+
+    result = retrieve_active_context(connection, query="你记得我吗", now=NOW)
+    assert len(result) == 4
+    assert [item["evidence_id"] for item in result] == [
+        "profile-fact",
+        "profile-fact-2",
+        "relationship-fact",
+        "profile-fact-3",
+    ]
+    assert not {"episodic-fact", "proposed-profile", "expired-profile"} & {
+        item["evidence_id"] for item in result
+    }
+    assert retrieve_active_context(
+        connection,
+        query="你不能获取我给你的记忆吗",
+        now=NOW,
+    ) == result
+    connection.close()
+
+
+def test_unrelated_query_does_not_expand_to_personal_profile_context(tmp_path) -> None:
+    connection = _database(tmp_path / "lifeagent.db")
+    _add_memory(connection, memory_id="profile-fact", memory_type="profile")
+    assert retrieve_active_context(connection, query="今天天气怎么样", now=NOW) == []
+    connection.close()
+
+
+def test_profile_recall_filters_types_before_limiting_large_memory_tables(tmp_path) -> None:
+    connection = _database(tmp_path / "lifeagent.db")
+    _add_memory(
+        connection,
+        memory_id="low-priority-profile",
+        memory_type="profile",
+        importance=0.1,
+    )
+    for index in range(105):
+        _add_memory(
+            connection,
+            memory_id=f"episodic-{index:03d}",
+            memory_type="episodic",
+            importance=1.0,
+        )
+
+    result = retrieve_active_context(connection, query="你记得我吗", now=NOW)
+    assert [item["evidence_id"] for item in result] == ["low-priority-profile"]
+    connection.close()
+
+
+def test_system_prompt_explains_stored_history_without_claiming_verified_facts() -> None:
+    prompt = self_system_instruction({"known_limitations": []})
+    assert "说明你能读取已保存的摘要" in prompt
+    assert "active 仅表示可检索" in prompt
+    assert "不要输出内部 evidence_id" in prompt

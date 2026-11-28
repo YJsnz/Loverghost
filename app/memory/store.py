@@ -14,6 +14,12 @@ from uuid import UUID, uuid4, uuid5
 MEMORY_NAMESPACE = UUID("4d31ae12-9bdf-4c48-bd5c-fc90406eacb9")
 _WORD = re.compile(r"[\w]+", re.UNICODE)
 _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]+")
+_MEMORY_RECALL_QUERY = re.compile(
+    r"(?:你.{0,3}(?:记得|记住)(?:我|什么|哪些)|我给你的记忆|关于我的记忆|"
+    r"你.{0,4}(?:获取|读取|查看).{0,6}记忆|你对我的了解|"
+    r"do you remember me|what do you remember about me|what do you know about me)",
+    re.IGNORECASE,
+)
 
 
 class MemoryNotFound(LookupError):
@@ -50,6 +56,11 @@ def _search_tokens(value: str) -> list[str]:
 
 def _search_text(subject: str, predicate: str, object_json: str) -> str:
     return f"{subject} {predicate} {object_json}"
+
+
+def _is_memory_recall_query(query: str) -> bool:
+    normalized = unicodedata.normalize("NFKC", query).casefold()
+    return _MEMORY_RECALL_QUERY.search(normalized) is not None
 
 
 def predicate_hash(subject: str, predicate: str) -> str:
@@ -205,6 +216,7 @@ def list_memories(
     now: datetime,
     query: str = "",
     status: str | None = None,
+    memory_types: tuple[str, ...] | None = None,
     limit: int = 30,
 ) -> list[dict[str, Any]]:
     if not 1 <= limit <= 100:
@@ -222,6 +234,11 @@ def list_memories(
         parameters.append(status)
     else:
         clauses.append("m.status NOT IN ('rejected','superseded')")
+    if memory_types is not None:
+        if not memory_types or any(not isinstance(memory_type, str) for memory_type in memory_types):
+            raise ValueError("memory_types must contain at least one string")
+        clauses.append("m.type IN (" + ",".join("?" for _ in memory_types) + ")")
+        parameters.extend(memory_types)
     tokens = _search_tokens(query)
     if tokens:
         clauses.append(
@@ -279,13 +296,23 @@ def retrieve_active_context(
     max_hits: int = 8,
     max_characters: int = 6000,
 ) -> list[dict[str, Any]]:
-    candidates = list_memories(
-        connection,
-        now=now,
-        query=query,
-        status="active",
-        limit=max_hits,
-    )
+    if _is_memory_recall_query(query):
+        candidates = list_memories(
+            connection,
+            now=now,
+            query="",
+            status="active",
+            memory_types=("profile", "relationship"),
+            limit=min(max_hits, 4),
+        )
+    else:
+        candidates = list_memories(
+            connection,
+            now=now,
+            query=query,
+            status="active",
+            limit=max_hits,
+        )
     selected: list[dict[str, Any]] = []
     used = 0
     for item in candidates:
