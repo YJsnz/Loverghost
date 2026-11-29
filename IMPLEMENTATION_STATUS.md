@@ -14,6 +14,14 @@
 - **本轮验证结果：** Android `assembleDebug` 与 `testDebugUnitTest` **BUILD SUCCESSFUL**，Android JUnit **3 passed / 0 failures**；APK 包名 `com.loverghost.mobile`、version `0.1.0`，APK Signature Scheme v2 验签通过，SHA-256 为 `6A6011F47671C8FC9282172614C55DAD3950CBABB46A6A3A7D50A7090BDCFE48`。Python Web/admin 定向测试 **6 passed**；移动工作台浏览器 E2E **7 passed**（390×844 模拟视口、临时数据库/合成数据）；Android URL 纯 Java 冒烟检查 **7 项通过**；PowerShell 语法、Manifest/XML、JavaScript 语法及 `git diff --check` 通过。`start-project.ps1 -CheckOnly` 显示 `deepseek / deepseek-flash / low`，未启动服务、未迁移数据库、未调用模型 API。
 - **待验收：** `adb devices -l` 未发现手机设备；本轮没有安装 APK、连接本机服务或验证真机权限保存。用户将自行安装并在本机联调；后续需在可信 Wi-Fi 确认登录、权限读取/保存、日程/生活记录和数据库迁移边界。服务器硬上限、管理员认证和 HTTP 局域网风险提示仍有效。
 
+## MOBILE-REPLY-01 手机问答未完成诊断（等待本机数据库迁移）
+
+- **症状与证据：** 手机成功登录并可读取大部分页面；聊天 POST 返回 202，但两条聊天事件最终为 `dead`。本机数据库只读检查显示 schema v19，而当前代码要求 v23；v20 `source_mode` 和 v22 `affective_state` 等迁移未应用。`/v1/cognition` 因缺少 `source_mode` 返回 500；`ChatWorker` 在准备上下文时访问缺失的 `affective_state`，在 DeepSeek 请求发出前抛错。
+- **费用与状态：** 两个事件没有对应 `model_calls` 记录，也没有模型费用预留；此次失败没有发送 DeepSeek API 请求。事件已终止，不会自动回复；完成迁移后需重新发送问题。
+- **代码修复：** Worker 现在区分模型请求开始前和开始后的异常；请求开始前的异常记录 `chat_preparation_failed` 并取消预留，不再误报 `provider_outcome_uncertain`。`start-project.ps1` 通过只读 schema 探针拒绝旧库启动，显示加密备份与迁移命令。
+- **验证：** `tests/unit/test_chat_worker.py` 与 schema 探针测试合计 **18 passed**；Windows PowerShell 5.1 下，schema v23 临时库 `-CheckOnly` 成功，schema v19 当前库被正确拒绝启动。未停止现有服务、未读取聊天正文、未备份或迁移真实数据库、未发起模型 API 请求。
+- **待用户操作：** 在正在运行服务的窗口按 `Ctrl+C`；按启动脚本提示先执行加密备份，再运行 `migrate --db D:\Code\loverghost-publish\data\lifeagent.db`；随后重新运行 `start-project.ps1 -Lan`。迁移完成后重新发送刚才的问题。
+
 ## OSS-TRIAL-01 开源认知模块适配试用（2026-11-29）
 
 - **当前状态：** 已完成候选调研、兼容性评估和本地试用；仅把通过验收的窄机制接入 LoverGhost，自主学习/外发仍由现有默认关闭的权限配置控制，不因“有开源实现”引入整个 Agent/runtime。

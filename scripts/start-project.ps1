@@ -39,8 +39,36 @@ if ($LASTEXITCODE -ne 0) {
 $runtime = $configJson | ConvertFrom-Json
 Write-Host ("当前模型：{0} / {1}；思考强度：{2}" -f $runtime.provider, $runtime.model_id, $runtime.reasoning_effort)
 
+$databasePath = [Environment]::GetEnvironmentVariable('LIFEAGENT_DB', 'Process')
+if ([string]::IsNullOrWhiteSpace($databasePath)) {
+    $databasePath = Join-Path $projectRoot 'data\loverghost.db'
+} elseif (-not [IO.Path]::IsPathRooted($databasePath)) {
+    $databasePath = Join-Path $projectRoot $databasePath
+}
+$schemaJson = & $pythonPath (Join-Path $PSScriptRoot 'check-db-schema.py') $databasePath
+if ($LASTEXITCODE -ne 0) {
+    throw '无法只读检查本机数据库版本；请确认数据库文件有效且未被其他程序独占。'
+}
+$schema = $schemaJson | ConvertFrom-Json
+if (-not $schema.exists) {
+    throw "找不到数据库：$databasePath。首次启动前请先执行 migrate 并初始化管理员。"
+}
+if ([int]$schema.version -lt [int]$schema.required) {
+    $backupPath = Join-Path $projectRoot ("data\loverghost-before-migration-{0}.lgb" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    Write-Host ("数据库 schema v{0}，当前程序要求 v{1}。已阻止启动。" -f $schema.version, $schema.required) -ForegroundColor Yellow
+    Write-Host '请确认旧服务已停止，然后先运行备份命令（会隐藏提示输入备份口令）：'
+    Write-Host ("  .\.venv\Scripts\python.exe -m app.cli backup --db `"{0}`" --output `"{1}`"" -f $databasePath, $backupPath)
+    Write-Host '备份完成后再运行迁移：'
+    Write-Host ("  .\.venv\Scripts\python.exe -m app.cli migrate --db `"{0}`"" -f $databasePath)
+    throw '数据库版本不匹配，已拒绝启动。'
+}
+if ([int]$schema.version -gt [int]$schema.required) {
+    throw "数据库 schema v$($schema.version) 高于当前程序支持的 v$($schema.required)，请更新程序。"
+}
+Write-Host ("数据库 schema：v{0}（已匹配）" -f $schema.version)
+
 if ($CheckOnly) {
-    Write-Host '配置检查完成；没有启动服务、迁移数据库或调用模型 API。'
+    Write-Host '配置与数据库版本检查完成；没有启动服务、迁移数据库或调用模型 API。'
     return
 }
 

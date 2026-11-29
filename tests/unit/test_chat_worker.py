@@ -85,6 +85,28 @@ class CostedCapturingProvider(CapturingProvider):
         return 1
 
 
+class CountingDeepSeekProvider:
+    provider = "deepseek"
+    model_id = "deepseek-flash"
+    price_version = "deepseek-test-v1"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def estimate_cost_micro(self, _input_tokens, _output_tokens):
+        return 1
+
+    async def generate(self, _request):
+        self.calls += 1
+        return ModelResult(
+            text='{"reply":"合成回复","affect":{"tone":"neutral"}}',
+            provider=self.provider,
+            model=self.model_id,
+            status="ok",
+            usage={"prompt_tokens": 1, "completion_tokens": 1},
+        )
+
+
 def _enqueue(
     database,
     now,
@@ -153,6 +175,43 @@ def test_mock_worker_completes_event_and_persists_zero_cost_call(tmp_path) -> No
         assert connection.execute(
             "SELECT COUNT(*) FROM budget_periods WHERE used_micro=0 AND reserved_micro=0"
         ).fetchone()[0] == 2
+    finally:
+        connection.close()
+
+
+def test_old_schema_preparation_failure_is_not_marked_as_unknown_provider_call(tmp_path) -> None:
+    database = tmp_path / "old-schema-chat.db"
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    connection = open_database(database)
+    try:
+        migrate(connection, target_version=19)
+        event = enqueue_message(
+            connection,
+            conversation_id="primary",
+            text="请回应这条合成消息",
+            idempotency_key="old-schema-request",
+            now=now,
+            source="web",
+            channel="web",
+            sender_ref="admin",
+        )
+    finally:
+        connection.close()
+
+    provider = CountingDeepSeekProvider()
+    assert asyncio.run(ChatWorker(database, FakeClock(now), provider).run_once()) is True
+
+    connection = open_database(database)
+    try:
+        assert get_event_status(connection, event.event_id) == {
+            "event_id": event.event_id,
+            "status": "dead",
+            "error_code": "chat_preparation_failed",
+        }
+        assert provider.calls == 0
+        assert connection.execute(
+            "SELECT COUNT(*) FROM model_calls WHERE event_id=?", (event.event_id,)
+        ).fetchone()[0] == 0
     finally:
         connection.close()
 

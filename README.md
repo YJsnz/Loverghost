@@ -79,7 +79,7 @@ $env:ANDROID_HOME = (Resolve-Path .local\android-sdk).Path
 
 把终端显示的电脑私网地址（例如 `http://192.168.1.20:8000`）填入 APK 的“连接设置”。`-Lan` 会监听局域网，但不会自动更改 Windows 防火墙；请只在可信开发网络使用。默认启动仍只监听 `127.0.0.1`。手机管理操作仍受服务端管理员认证和权限边界保护；这不等于授予 APK Android 系统级权限。实际手机登录和权限保存需再做设备联调。
 
-`scripts/start-project.ps1` 会自动切换到仓库根目录、检查项目 Python 3.12 环境并显示有效模型路由；`-CheckOnly` 只核对配置，不启动服务、不迁移数据库、不调用模型 API。从 `scripts` 子目录运行配置脚本后，也可直接运行 `.\start-project.ps1` 启动。配置和密钥从当前 PowerShell 进程环境读取；旧终端缺少的 `LIFEAGENT_*` / `DEEPSEEK_*` 值会从当前 Windows 用户环境导入进程，不会显示密钥。
+`scripts/start-project.ps1` 会自动切换到仓库根目录、检查项目 Python 3.12 环境、模型路由和 SQLite schema 版本；数据库低于当前代码要求时会拒绝启动，并提示先备份、再迁移。`-CheckOnly` 只读核对配置和数据库版本，不启动服务、不迁移数据库、不调用模型 API。从 `scripts` 子目录运行配置脚本后，也可直接运行 `.\start-project.ps1` 启动。配置和密钥从当前 PowerShell 进程环境读取；旧终端缺少的 `LIFEAGENT_*` / `DEEPSEEK_*` 值会从当前 Windows 用户环境导入进程，不会显示密钥。
 
 ### 连接个人微信 AI Bot
 

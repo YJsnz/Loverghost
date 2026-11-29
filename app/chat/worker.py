@@ -329,6 +329,7 @@ class ChatWorker:
             return False
         started_at = self.clock.now()
         reservation: Reservation | None = None
+        provider_started = False
         try:
             payload = ChatEventPayload.model_validate(job.payload)
             connection = open_database(self.db_path)
@@ -420,6 +421,7 @@ class ChatWorker:
             else:
                 self._fail(job, "budget_policy_changed")
                 return True
+            provider_started = True
             raw_result = await asyncio.wait_for(
                 self.provider.generate(request),
                 timeout=self.timeout_seconds,
@@ -490,13 +492,21 @@ class ChatWorker:
         except BudgetExceeded:
             self._dead(job, "budget_exhausted")
         except asyncio.CancelledError:
-            self._finish_reservation(reservation, uncertain=True)
-            if self.provider_name == "deepseek":
+            self._finish_reservation(
+                reservation,
+                uncertain=provider_started and self.provider_name == "deepseek",
+            )
+            if provider_started and self.provider_name == "deepseek":
                 self._dead(job, "provider_outcome_uncertain")
+            elif not provider_started:
+                self._fail(job, "worker_cancelled_before_provider")
             raise
         except TimeoutError:
-            self._finish_reservation(reservation, uncertain=True)
-            if self.provider_name == "deepseek":
+            self._finish_reservation(
+                reservation,
+                uncertain=provider_started and self.provider_name == "deepseek",
+            )
+            if provider_started and self.provider_name == "deepseek":
                 self._dead(job, "provider_outcome_uncertain")
             else:
                 self._fail(job, "provider_timeout")
@@ -508,15 +518,25 @@ class ChatWorker:
             else:
                 self._dead(job, exc.code)
         except ValidationError:
-            self._finish_reservation(reservation, uncertain=True)
-            if self.provider_name == "deepseek":
+            self._finish_reservation(
+                reservation,
+                uncertain=provider_started and self.provider_name == "deepseek",
+            )
+            if provider_started and self.provider_name == "deepseek":
                 self._dead(job, "provider_outcome_uncertain")
+            elif not provider_started:
+                self._dead(job, "chat_preparation_failed")
             else:
                 self._fail(job, "invalid_provider_result")
         except Exception:
-            self._finish_reservation(reservation, uncertain=True)
-            if self.provider_name == "deepseek":
+            self._finish_reservation(
+                reservation,
+                uncertain=provider_started and self.provider_name == "deepseek",
+            )
+            if provider_started and self.provider_name == "deepseek":
                 self._dead(job, "provider_outcome_uncertain")
+            elif not provider_started:
+                self._dead(job, "chat_preparation_failed")
             else:
                 self._fail(job, "provider_error")
         return True
