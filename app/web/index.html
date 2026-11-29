@@ -172,8 +172,8 @@
                     <input id="intention-title" name="title" maxlength="240" required>
                     <label for="intention-goal">目标描述</label>
                     <textarea id="intention-goal" name="goal" rows="3" maxlength="1000" required></textarea>
-                    <label for="intention-due">到期时间（可选，需含时区）</label>
-                    <input id="intention-due" name="due_at" type="text" placeholder="2026-12-02T09:00:00+08:00" maxlength="40">
+                    <label for="intention-due">到期时间（可选，使用手机本地时区）</label>
+                    <input id="intention-due" name="due_at" type="datetime-local">
                     <button class="primary-button" type="submit">保存为待确认</button>
                   </form>
                 </details>
@@ -200,17 +200,25 @@
               <form id="world-event-form">
                 <label for="world-title">事项</label>
                 <input id="world-title" name="title" maxlength="120" required>
-                <label for="world-start">开始日期或月份</label>
-                <input id="world-start" name="start_at" type="text" placeholder="2026-12-15 或 2026-12" maxlength="10" required>
-                <label for="world-end">结束日期或月份（可选）</label>
-                <input id="world-end" name="end_at" type="text" placeholder="与开始日期使用相同精度" maxlength="10">
                 <label for="world-precision">日期精度</label>
                 <select id="world-precision" name="time_precision">
                   <option value="date">具体日期</option>
                   <option value="month">仅知道月份</option>
                   <option value="unknown">日期尚未确定</option>
                 </select>
-                <p class="state-form-hint" id="world-date-help">日期不确定时选“日期尚未确定”；系统不会替你猜日期或时刻。</p>
+                <div id="world-date-fields">
+                  <label for="world-start">开始日期</label>
+                  <input id="world-start" name="start_date" type="date" required>
+                  <label for="world-end">结束日期（可选）</label>
+                  <input id="world-end" name="end_date" type="date">
+                </div>
+                <div id="world-month-fields" hidden>
+                  <label for="world-start-month">开始月份</label>
+                  <input id="world-start-month" name="start_month" type="month" disabled>
+                  <label for="world-end-month">结束月份（可选）</label>
+                  <input id="world-end-month" name="end_month" type="month" disabled>
+                </div>
+                <p class="state-form-hint" id="world-date-help">日期按设备时区记录，不会推断具体时刻。</p>
                 <label for="world-timezone">时区</label>
                 <input id="world-timezone" name="timezone" placeholder="例如 Asia/Shanghai" maxlength="80" required>
                 <button class="primary-button" type="submit">保存安排</button>

@@ -93,7 +93,12 @@ const worldEventCount = document.querySelector("#world-event-count");
 const worldEventForm = document.querySelector("#world-event-form");
 const worldStartInput = document.querySelector("#world-start");
 const worldEndInput = document.querySelector("#world-end");
+const worldStartMonthInput = document.querySelector("#world-start-month");
+const worldEndMonthInput = document.querySelector("#world-end-month");
+const worldDateFields = document.querySelector("#world-date-fields");
+const worldMonthFields = document.querySelector("#world-month-fields");
 const worldPrecisionInput = document.querySelector("#world-precision");
+const worldTimezoneInput = document.querySelector("#world-timezone");
 const growthCapabilities = document.querySelector("#growth-capabilities");
 const growthNotice = document.querySelector("#growth-notice");
 const sourceReadForm = document.querySelector("#source-read-form");
@@ -643,13 +648,26 @@ function addWorldStatusButton(container, worldEvent, label, status) {
 }
 
 function syncWorldDatePrecision() {
-  const dateKnown = worldPrecisionInput.value !== "unknown";
-  worldStartInput.required = dateKnown;
-  worldStartInput.disabled = !dateKnown;
-  worldEndInput.disabled = !dateKnown;
+  const precision = worldPrecisionInput.value;
+  const useDate = precision === "date";
+  const useMonth = precision === "month";
+  const dateKnown = useDate || useMonth;
+  worldDateFields.hidden = !useDate;
+  worldMonthFields.hidden = !useMonth;
+  worldStartInput.required = useDate;
+  worldStartInput.disabled = !useDate;
+  worldEndInput.disabled = !useDate;
+  worldStartMonthInput.required = useMonth;
+  worldStartMonthInput.disabled = !useMonth;
+  worldEndMonthInput.disabled = !useMonth;
+  document.querySelector("#world-date-help").textContent = dateKnown
+    ? "日期按设备时区记录，不会推断具体时刻。"
+    : "日期不确定时选择此项；系统会保存未知，不会替你猜日期或时刻。";
   if (!dateKnown) {
     worldStartInput.value = "";
     worldEndInput.value = "";
+    worldStartMonthInput.value = "";
+    worldEndMonthInput.value = "";
   }
 }
 
@@ -765,6 +783,15 @@ function localDateTimeValue(value) {
   if (Number.isNaN(date.valueOf())) return "";
   const offset = date.getTimezoneOffset() * 60_000;
   return new Date(date.valueOf() - offset).toISOString().slice(0, 16);
+}
+
+function localDateTimeToUtc(value) {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.valueOf())) throw new Error("到期时间无效，请重新选择。");
+  if (localDateTimeValue(parsed.toISOString()) !== value) {
+    throw new Error("所选本地时间不存在（可能遇到夏令时切换），请换一个时间。");
+  }
+  return parsed.toISOString();
 }
 
 function createIntentionEditForm(intention) {
@@ -2052,13 +2079,21 @@ async function changeIntention(intention, action, button) {
 async function submitIntention() {
   if (!pendingIntention) {
     const form = new FormData(intentionForm);
+    const dueInput = String(form.get("due_at") || "");
+    let dueAt = null;
+    try {
+      dueAt = dueInput ? localDateTimeToUtc(dueInput) : null;
+    } catch (error) {
+      setStateNotice(error.message || "到期时间无效。", "error");
+      return;
+    }
     pendingIntention = {
       key: idempotencyKey(),
       body: {
         title: String(form.get("title") || "").trim(),
         goal: String(form.get("goal") || "").trim(),
         scope: { kind: "local_reminder" },
-        due_at: String(form.get("due_at") || "").trim() || null,
+        due_at: dueAt,
         priority: 0,
       },
     };
@@ -2560,12 +2595,14 @@ async function submitWorldEvent() {
   if (!pendingWorldEvent) {
     const form = new FormData(worldEventForm);
     const precision = String(form.get("time_precision"));
+    const startValue = String(form.get(precision === "month" ? "start_month" : "start_date") || "").trim();
+    const endValue = String(form.get(precision === "month" ? "end_month" : "end_date") || "").trim();
     pendingWorldEvent = {
       key: idempotencyKey(),
       body: {
         title: String(form.get("title") || "").trim(),
-        start_at: precision === "unknown" ? null : String(form.get("start_at") || "").trim(),
-        end_at: precision === "unknown" ? null : String(form.get("end_at") || "").trim() || null,
+        start_at: precision === "unknown" ? null : startValue,
+        end_at: precision === "unknown" ? null : endValue || null,
         time_precision: precision,
         timezone: String(form.get("timezone") || "").trim(),
         source_event_id: null,
@@ -3150,6 +3187,8 @@ worldPrecisionInput.addEventListener("change", syncWorldDatePrecision);
 async function boot() {
   setLifeReviewRange(1);
   setLifeRecordDefaults();
+  worldTimezoneInput.value = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
+  syncWorldDatePrecision();
   try {
     const response = await fetch("/v1/auth/session", { credentials: "same-origin" });
     if (response.status === 401) {

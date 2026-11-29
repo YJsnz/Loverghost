@@ -29,6 +29,9 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert 'data-dashboard-action="record"' in page.text
     assert 'data-dashboard-action="review"' in page.text
     assert 'data-dashboard-action="permissions"' in page.text
+    assert 'id="intention-due" name="due_at" type="datetime-local"' in page.text
+    assert 'id="world-start" name="start_date" type="date"' in page.text
+    assert 'id="world-start-month" name="start_month" type="month"' in page.text
     assert "个人数据由服务器提供" in page.text
     assert "待办、目标与自主跟进" in page.text
     assert 'id="life-review-form"' in page.text
@@ -57,7 +60,7 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
 
     service_worker = client.get("/sw.js")
     assert service_worker.status_code == 200
-    assert 'const CACHE_NAME = "loverghost-shell-v8"' in service_worker.text
+    assert 'const CACHE_NAME = "loverghost-shell-v9"' in service_worker.text
     assert service_worker.headers["service-worker-allowed"] == "/"
     assert "url.pathname.startsWith(\"/v1/\")" in service_worker.text
     assert '"/v1/admin/overview"' not in service_worker.text
@@ -94,6 +97,8 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert '"/v1/world/events?limit=100"' in script.text
     assert '"/v1/intentions?limit=100"' in script.text
     assert "function renderDashboardToday(events, intentions)" in script.text
+    assert "function localDateTimeToUtc(value)" in script.text
+    assert 'form.get(precision === "month" ? "start_month" : "start_date")' in script.text
     assert "function openDashboardQuickAction(action)" in script.text
     assert 'disclosure.open = true' in script.text
     assert 'review: { workspace: "state", focus: "#life-review-start" }' in script.text
