@@ -494,6 +494,75 @@
                 <button type="button" data-workspace="memory">审核长期记忆 <span aria-hidden="true">↗</span></button>
               </nav>
             </section>
+            <section class="autonomy-controls" aria-labelledby="server-policy-title">
+              <div class="autonomy-controls-heading">
+                <div>
+                  <p class="eyebrow"><span class="eyebrow-line"></span>服务器管理员设置</p>
+                  <h3 id="server-policy-title">服务器总权限上限</h3>
+                  <p>这是全局允许范围。保存会立即更新调度器并写入本地数据库；个人自主开关仍需在下方单独确认。密钥只保存在服务器环境中。</p>
+                </div>
+                <button class="quiet-button" id="refresh-server-policy" type="button">刷新上限</button>
+              </div>
+              <p class="memory-notice" id="server-policy-status" role="status" aria-live="polite" hidden></p>
+              <form class="autonomy-policy-form" id="server-policy-form">
+                <label class="autonomy-toggle">
+                  <input id="server-autonomy-enabled" type="checkbox">
+                  <span><strong>允许服务器自主认知循环</strong><small>只开放系统上限；个人自主设置关闭时不会执行。</small></span>
+                </label>
+                <fieldset class="autonomy-category-fieldset" id="server-category-fieldset">
+                  <legend>服务器允许的行为类别</legend>
+                  <div class="autonomy-category-list" id="server-category-list"></div>
+                  <p class="autonomy-form-note">单独勾选类别不会执行行为；还要开启相应能力和个人偏好。</p>
+                </fieldset>
+                <div class="autonomy-frequency-grid">
+                  <label class="autonomy-toggle"><input id="server-learning-enabled" type="checkbox"><span><strong>允许后台学习</strong><small>仅处理已登记任务；代码执行仍保持关闭。</small></span></label>
+                  <label for="server-learning-limit">每日学习/研究任务上限
+                    <input id="server-learning-limit" type="number" min="0" max="20" step="1" required>
+                  </label>
+                  <label class="autonomy-toggle"><input id="server-web-read-enabled" type="checkbox"><span><strong>允许读取公开网页</strong><small>仅公开 URL；仍受来源校验、大小和次数限制。</small></span></label>
+                  <label for="server-web-read-limit">每日公开网页读取上限
+                    <input id="server-web-read-limit" type="number" min="0" max="100" step="1" required>
+                  </label>
+                  <label class="autonomy-toggle"><input id="server-web-search-enabled" type="checkbox"><span><strong>允许 Brave 联网搜索</strong><small id="server-search-capability"></small></span></label>
+                  <label for="server-search-daily-limit">每日搜索次数上限
+                    <input id="server-search-daily-limit" type="number" min="0" max="1" step="1" required>
+                  </label>
+                  <label for="server-search-monthly-limit">每月搜索次数上限
+                    <input id="server-search-monthly-limit" type="number" min="0" max="20" step="1" required>
+                  </label>
+                  <label for="server-daily-budget">每日模型费用总上限（元）
+                    <input id="server-daily-budget" type="number" min="0" max="15" step="0.000001" required>
+                  </label>
+                  <label for="server-monthly-budget">每月模型费用总上限（元）
+                    <input id="server-monthly-budget" type="number" min="0" max="15" step="0.000001" required>
+                  </label>
+                  <label for="server-max-messages">每日主动消息总上限
+                    <input id="server-max-messages" type="number" min="0" max="20" step="1" required>
+                  </label>
+                  <label for="server-min-interval">主动消息最短间隔（分钟）
+                    <input id="server-min-interval" type="number" min="0" max="10080" step="1" required>
+                  </label>
+                  <label for="server-quiet-start">服务器静默开始时间
+                    <input id="server-quiet-start" type="time" required>
+                  </label>
+                  <label for="server-quiet-end">服务器静默结束时间
+                    <input id="server-quiet-end" type="time" required>
+                  </label>
+                </div>
+                <label class="autonomy-toggle autonomy-wechat-toggle">
+                  <input id="server-wechat-enabled" type="checkbox">
+                  <span><strong>允许服务器连接个人微信 Bot</strong><small id="server-wechat-capability">只有服务器本机已绑定凭据时可开启。</small></span>
+                </label>
+                <label class="autonomy-toggle autonomy-wechat-toggle">
+                  <input id="server-wechat-proactive" type="checkbox">
+                  <span><strong>允许服务器主动发送微信</strong><small>这只开放全局上限；仍需个人授权和每条消息的来源/预算/频率校验。</small></span>
+                </label>
+                <div class="autonomy-form-actions">
+                  <button class="primary-button" id="save-server-policy" type="submit">保存服务器总上限</button>
+                  <span id="server-policy-effective" aria-live="polite"></span>
+                </div>
+              </form>
+            </section>
             <section class="autonomy-controls" aria-labelledby="autonomy-controls-title">
               <div class="autonomy-controls-heading">
                 <div>

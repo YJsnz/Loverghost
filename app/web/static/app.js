@@ -133,6 +133,30 @@ const adminQueues = document.querySelector("#admin-queues");
 const adminTools = document.querySelector("#admin-tools");
 const adminAuditList = document.querySelector("#admin-audit-list");
 const adminAuditEmpty = document.querySelector("#admin-audit-empty");
+const serverPolicyForm = document.querySelector("#server-policy-form");
+const serverPolicyStatus = document.querySelector("#server-policy-status");
+const serverAutonomyEnabledInput = document.querySelector("#server-autonomy-enabled");
+const serverCategoryList = document.querySelector("#server-category-list");
+const serverLearningEnabledInput = document.querySelector("#server-learning-enabled");
+const serverLearningLimitInput = document.querySelector("#server-learning-limit");
+const serverWebReadEnabledInput = document.querySelector("#server-web-read-enabled");
+const serverWebReadLimitInput = document.querySelector("#server-web-read-limit");
+const serverWebSearchEnabledInput = document.querySelector("#server-web-search-enabled");
+const serverSearchCapability = document.querySelector("#server-search-capability");
+const serverSearchDailyLimitInput = document.querySelector("#server-search-daily-limit");
+const serverSearchMonthlyLimitInput = document.querySelector("#server-search-monthly-limit");
+const serverDailyBudgetInput = document.querySelector("#server-daily-budget");
+const serverMonthlyBudgetInput = document.querySelector("#server-monthly-budget");
+const serverMaxMessagesInput = document.querySelector("#server-max-messages");
+const serverMinIntervalInput = document.querySelector("#server-min-interval");
+const serverQuietStartInput = document.querySelector("#server-quiet-start");
+const serverQuietEndInput = document.querySelector("#server-quiet-end");
+const serverWechatEnabledInput = document.querySelector("#server-wechat-enabled");
+const serverWechatProactiveInput = document.querySelector("#server-wechat-proactive");
+const serverWechatCapability = document.querySelector("#server-wechat-capability");
+const serverPolicyEffective = document.querySelector("#server-policy-effective");
+const saveServerPolicyButton = document.querySelector("#save-server-policy");
+const refreshServerPolicyButton = document.querySelector("#refresh-server-policy");
 const autonomyProfileForm = document.querySelector("#autonomy-policy-form");
 const autonomyProfileStatus = document.querySelector("#autonomy-profile-status");
 const autonomyEnabledInput = document.querySelector("#autonomy-enabled-input");
@@ -183,6 +207,8 @@ let pendingInstallPrompt = null;
 let autonomyProfileRevision = 0;
 let autonomyCeilingFingerprint = "";
 let currentWechatProactivePreference = false;
+let serverPolicyRevision = 0;
+let currentServerPolicy = null;
 let pendingSubmission = null;
 let activeWatchId = null;
 let memorySearchTimer = null;
@@ -2009,12 +2035,144 @@ const autonomyCategoryLabels = {
   learning_practice: "推进已登记的学习任务",
   world_followup: "生活安排跟进",
   intention_reminder: "持续意图提醒",
+  memory_consolidation: "夜间记忆整理",
 };
 
 function setAutonomyProfileStatus(message, kind = "normal") {
   autonomyProfileStatus.textContent = message;
   autonomyProfileStatus.hidden = !message;
   autonomyProfileStatus.classList.toggle("is-error", kind === "error");
+}
+
+function setServerPolicyStatus(message, kind = "normal") {
+  serverPolicyStatus.textContent = message;
+  serverPolicyStatus.hidden = !message;
+  serverPolicyStatus.classList.toggle("is-error", kind === "error");
+}
+
+function renderServerPolicy(snapshot) {
+  const { policy, capabilities } = snapshot;
+  currentServerPolicy = policy;
+  serverPolicyRevision = snapshot.revision;
+  serverAutonomyEnabledInput.checked = policy.autonomy_enabled;
+  serverLearningEnabledInput.checked = policy.learning_enabled;
+  serverLearningLimitInput.value = String(policy.max_learning_tasks_daily);
+  serverWebReadEnabledInput.checked = policy.web_read_enabled;
+  serverWebReadLimitInput.value = String(policy.max_web_reads_daily);
+  serverWebSearchEnabledInput.checked = policy.web_search_enabled;
+  serverSearchDailyLimitInput.value = String(policy.max_search_queries_daily);
+  serverSearchMonthlyLimitInput.value = String(policy.max_search_queries_monthly);
+  serverDailyBudgetInput.value = budgetMicroToYuanInput(policy.daily_model_budget_micro);
+  serverMonthlyBudgetInput.value = budgetMicroToYuanInput(policy.monthly_model_budget_micro);
+  serverMaxMessagesInput.value = String(policy.max_nonessential_messages_daily);
+  serverMinIntervalInput.value = String(policy.minimum_interval_minutes);
+  serverQuietStartInput.value = policy.quiet_start;
+  serverQuietEndInput.value = policy.quiet_end;
+  serverWechatEnabledInput.checked = policy.wechat_enabled;
+  serverWechatProactiveInput.checked = policy.wechat_proactive_enabled;
+
+  serverCategoryList.replaceChildren();
+  for (const [category, name] of Object.entries(autonomyCategoryLabels)) {
+    const label = document.createElement("label");
+    label.className = "autonomy-category-option";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.name = "server-allowed-category";
+    input.value = category;
+    input.checked = policy.allowed_categories.includes(category);
+    const text = document.createElement("span");
+    text.textContent = name;
+    label.append(input, text);
+    serverCategoryList.append(label);
+  }
+
+  serverSearchCapability.textContent = capabilities.brave_search_key_available
+    ? "密钥已在服务器环境中配置；保存不会发起搜索。"
+    : "服务器未配置 Brave 密钥；此项暂不可用。";
+  serverWebSearchEnabledInput.disabled = !capabilities.brave_search_key_available
+    && !policy.web_search_enabled;
+  serverWechatCapability.textContent = capabilities.wechat_credentials_available
+    ? "服务器已找到有效绑定凭据。"
+    : "服务器未找到有效微信绑定凭据；请先在电脑完成扫码绑定。";
+  serverWechatEnabledInput.disabled = !capabilities.wechat_credentials_available
+    && !policy.wechat_enabled;
+  serverWechatProactiveInput.disabled = !policy.wechat_enabled
+    && !policy.wechat_proactive_enabled;
+  serverPolicyEffective.textContent = policy.autonomy_enabled
+    ? "服务器总上限已开放；个人偏好与每条行为的来源、预算、静默和频率门控仍生效。"
+    : "服务器自主总上限关闭；下方个人偏好不会触发自主行为。";
+}
+
+async function loadServerPolicy() {
+  const snapshot = await memoryRequest("/v1/admin/server-policy");
+  renderServerPolicy(snapshot);
+  setServerPolicyStatus("");
+}
+
+async function saveServerPolicy(event) {
+  event.preventDefault();
+  if (!currentServerPolicy) return;
+  const allowedCategories = Array.from(
+    serverCategoryList.querySelectorAll('input[name="server-allowed-category"]:checked'),
+    (input) => input.value,
+  );
+  const policy = {
+    autonomy_enabled: serverAutonomyEnabledInput.checked,
+    allowed_categories: allowedCategories,
+    max_nonessential_messages_daily: Number(serverMaxMessagesInput.value),
+    minimum_interval_minutes: Number(serverMinIntervalInput.value),
+    quiet_start: serverQuietStartInput.value,
+    quiet_end: serverQuietEndInput.value,
+    learning_enabled: serverLearningEnabledInput.checked,
+    max_learning_tasks_daily: Number(serverLearningLimitInput.value),
+    web_read_enabled: serverWebReadEnabledInput.checked,
+    max_web_reads_daily: Number(serverWebReadLimitInput.value),
+    web_search_enabled: serverWebSearchEnabledInput.checked,
+    max_search_queries_daily: Number(serverSearchDailyLimitInput.value),
+    max_search_queries_monthly: Number(serverSearchMonthlyLimitInput.value),
+    wechat_enabled: serverWechatEnabledInput.checked,
+    wechat_proactive_enabled: serverWechatProactiveInput.checked,
+    daily_model_budget_micro: budgetYuanToMicro(serverDailyBudgetInput),
+    monthly_model_budget_micro: budgetYuanToMicro(serverMonthlyBudgetInput),
+  };
+  if (!policy.wechat_enabled) {
+    policy.wechat_proactive_enabled = false;
+    serverWechatProactiveInput.checked = false;
+  }
+  const confirmations = [];
+  const wechatConnectionChanged = policy.wechat_enabled !== currentServerPolicy.wechat_enabled;
+  if (policy.autonomy_enabled && !currentServerPolicy.autonomy_enabled) {
+    confirmations.push("开放服务器自主认知总上限（个人自主开关仍独立关闭）");
+  }
+  if (policy.web_search_enabled && !currentServerPolicy.web_search_enabled) {
+    confirmations.push("允许后续经确认的联网搜索（可能产生费用；保存时不会搜索）");
+  }
+  if (policy.wechat_enabled && !currentServerPolicy.wechat_enabled) {
+    confirmations.push("连接服务器已绑定的个人微信 Bot 并接收私聊");
+  }
+  if (policy.wechat_proactive_enabled && !currentServerPolicy.wechat_proactive_enabled) {
+    confirmations.push("开放主动微信发送上限（个人授权仍独立关闭）");
+  }
+  if (confirmations.length && !window.confirm(`确认调整服务器总权限：\n\n${confirmations.join("；\n")}？`)) {
+    return;
+  }
+
+  saveServerPolicyButton.disabled = true;
+  try {
+    const result = await memoryRequest("/v1/admin/server-policy", {
+      method: "PUT",
+      body: JSON.stringify({ revision: serverPolicyRevision, policy }),
+    });
+    renderServerPolicy(result);
+    await loadAdmin();
+    setServerPolicyStatus(
+      `服务器总上限已保存并即时应用；${result.cancelled_pending_count ? `已撤销 ${result.cancelled_pending_count} 条待发送消息。` : "个人自主偏好仍需单独确认。"}${wechatConnectionChanged ? (policy.wechat_enabled ? "个人微信接入将在服务重启后启动。" : "个人微信接入已在当前进程停止。") : ""}`,
+    );
+  } catch (error) {
+    setServerPolicyStatus(error.message || "服务器总上限保存失败，请刷新后重试。", "error");
+  } finally {
+    saveServerPolicyButton.disabled = false;
+  }
 }
 
 function budgetMicroToYuan(value) {
@@ -2174,6 +2332,7 @@ async function loadAdmin() {
       memoryRequest("/v1/admin/overview"),
       memoryRequest("/v1/admin/audit?limit=50"),
     ]);
+    await loadServerPolicy();
     await loadAutonomyProfile();
     renderManagementDashboard(overview);
     await loadDashboardToday();
@@ -3491,6 +3650,12 @@ refreshAutonomyProfileButton.addEventListener("click", () => {
     setAutonomyProfileStatus(error.message || "权限读取失败。", "error");
   });
 });
+refreshServerPolicyButton.addEventListener("click", () => {
+  void loadServerPolicy().catch((error) => {
+    setServerPolicyStatus(error.message || "服务器总上限读取失败。", "error");
+  });
+});
+serverPolicyForm.addEventListener("submit", (event) => void saveServerPolicy(event));
 autonomyProfileForm.addEventListener("submit", (event) => void saveAutonomyProfile(event));
 exportAdminButton.addEventListener("click", () => void exportAdminData());
 sourceReadForm.addEventListener("submit", (event) => {

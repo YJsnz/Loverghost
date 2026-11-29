@@ -285,6 +285,51 @@ def test_mobile_autonomy_panel_explains_disabled_server_ceiling(mobile_server: s
 
 
 @pytest.mark.browser_e2e
+def test_mobile_can_adjust_server_ceiling_without_enabling_personal_autonomy(
+    mobile_server: str,
+) -> None:
+    with mobile_page(mobile_server) as (page, page_errors, resource_failures):
+        server_toggle = page.locator("#server-autonomy-enabled")
+        personal_toggle = page.locator("#autonomy-enabled-input")
+        expect(server_toggle).not_to_be_checked()
+        expect(personal_toggle).to_be_disabled()
+
+        page.on("dialog", lambda dialog: dialog.accept())
+        server_toggle.check()
+        page.locator('#server-category-list input[value="intention_reminder"]').check()
+        page.locator("#server-max-messages").fill("4")
+        page.locator("#save-server-policy").click()
+
+        expect(page.locator("#server-policy-status")).to_contain_text(
+            "服务器总上限已保存并即时应用"
+        )
+        expect(server_toggle).to_be_checked()
+        expect(personal_toggle).to_be_enabled()
+        expect(personal_toggle).not_to_be_checked()
+
+        connection = open_database(mobile_server.database)
+        try:
+            row = connection.execute(
+                "SELECT revision,value_json FROM settings WHERE key='admin.server_policy.v1'"
+            ).fetchone()
+            assert row["revision"] == 1
+            policy = json.loads(row["value_json"])["policy"]
+            assert policy["autonomy_enabled"] is True
+            assert policy["allowed_categories"] == ["intention_reminder"]
+            assert policy["max_nonessential_messages_daily"] == 4
+            assert connection.execute(
+                "SELECT COUNT(*) FROM audit_log WHERE operation='server_policy.updated'"
+            ).fetchone()[0] == 1
+            assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
+        finally:
+            connection.close()
+
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+        assert page_errors == []
+        assert resource_failures == []
+
+
+@pytest.mark.browser_e2e
 def test_mobile_quick_action_creates_and_corrects_private_life_record(
     mobile_server: str,
 ) -> None:
