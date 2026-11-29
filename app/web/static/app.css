@@ -354,6 +354,24 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 .dashboard-shortcuts button { min-height: 38px; border: 1px solid rgba(164, 176, 217, .2); border-radius: 5px; padding: 0 11px; color: #dce1ff; background: rgba(255, 255, 255, .04); cursor: pointer; font-size: 10px; }
 .dashboard-shortcuts button:hover { border-color: rgba(170, 184, 255, .62); background: rgba(170, 184, 255, .09); }
 .dashboard-shortcuts button span { margin-left: 5px; color: #aab8ff; }
+.dashboard-today { margin-top: 17px; border-top: 1px solid rgba(164, 176, 217, .16); padding-top: 14px; }
+.dashboard-today-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dashboard-today-heading h4 { margin: 0; color: #f4f5ff; font-size: 13px; font-weight: 600; }
+.dashboard-today-heading p, .dashboard-today-note { margin: 5px 0 0; color: #8995b1; font-size: 9px; line-height: 1.6; overflow-wrap: anywhere; }
+.dashboard-today-heading .quiet-button { min-height: 32px; border-color: rgba(164, 176, 217, .2); padding: 5px 9px; color: #dce1ff; background: rgba(255, 255, 255, .04); font-size: 9px; }
+.dashboard-today-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 11px; }
+.dashboard-today-group { min-width: 0; border: 1px solid rgba(139, 158, 212, .12); border-radius: 6px; padding: 10px; background: rgba(255, 255, 255, .035); }
+.dashboard-today-group h5 { margin: 0 0 7px; color: #aab3ca; font-size: 9px; font-weight: 600; }
+.dashboard-today-group ul { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.dashboard-today-group li { min-width: 0; border-top: 1px solid rgba(164, 176, 217, .1); padding-top: 7px; }
+.dashboard-today-item-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.dashboard-today-item-top strong { min-width: 0; color: #e8eaff; font-size: 10px; font-weight: 550; line-height: 1.6; overflow-wrap: anywhere; }
+.dashboard-today-item-top span { flex: 0 0 auto; color: #aab8ff; font-size: 8px; line-height: 1.7; }
+.dashboard-today-group li p { margin: 3px 0 0; color: #8995b1; font-size: 8px; line-height: 1.6; overflow-wrap: anywhere; }
+.dashboard-today-empty { margin: 11px 0 0; color: #aab3ca; font-size: 10px; }
+.dashboard-today-note { margin-top: 9px; }
+.dashboard-today-manage { min-height: 34px; margin-top: 8px; border: 0; padding: 5px 0; color: #aab8ff; background: transparent; cursor: pointer; font-size: 9px; }
+.dashboard-today-manage span { margin-left: 4px; }
 .admin-card { min-width: 0; border: 1px solid var(--line); border-radius: 4px; padding: 16px; background: rgba(251, 252, 249, .78); }
 .admin-card-wide { grid-column: 1 / -1; }
 .admin-card h3 { margin: 0; font: 500 17px/1.5 var(--display); }
@@ -456,6 +474,8 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
   .dashboard-pulse { top: 3px; right: -2px; width: 40%; opacity: .45; }
   .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
   .dashboard-metrics > div { padding: 10px; }
+  .dashboard-today-heading { align-items: flex-start; }
+  .dashboard-today-groups { grid-template-columns: 1fr; }
   .dashboard-metrics dd { font-size: clamp(18px, 5vw, 22px); }
   .dashboard-connections { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 13px; }
   .dashboard-shortcuts { display: grid; grid-template-columns: 1fr; }

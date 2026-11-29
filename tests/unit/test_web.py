@@ -21,6 +21,9 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert 'id="dashboard-memories"' in page.text
     assert 'id="dashboard-intentions"' in page.text
     assert 'id="dashboard-cost"' in page.text
+    assert 'id="dashboard-today-groups"' in page.text
+    assert 'id="dashboard-today-status"' in page.text
+    assert "未标日期的事项不推断为今天" in page.text
     assert "个人数据由服务器提供" in page.text
     assert "待办、目标与自主跟进" in page.text
     assert 'id="life-review-form"' in page.text
@@ -73,6 +76,12 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert '"/v1/life-records?limit=50"' in script.text
     assert '"/v1/life-records"' in script.text
     assert '"DELETE"' in script.text
+    assert '"/v1/world/events?limit=100"' in script.text
+    assert '"/v1/intentions?limit=100"' in script.text
+    assert "function renderDashboardToday(events, intentions)" in script.text
+    assert 'const leftPriority = left.status === "ongoing" ? 0 : left.overdue ? 2 : 1' in script.text
+    assert "leftDistance >= 0 && rightDistance < 0" in script.text
+    assert "itemTitle.textContent = entry.title" in script.text
     assert "conversation_use_enabled: lifeRecordConversationUse.checked" in script.text
     assert "聊天参考${record.conversation_use_enabled" in script.text
     assert 'review.overview.metrics' in script.text

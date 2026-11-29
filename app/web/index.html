@@ -449,6 +449,19 @@
                 <div><dt>自主循环</dt><dd id="dashboard-autonomy">读取中</dd><small id="dashboard-learning">学习执行：读取中</small></div>
                 <div><dt>主动微信</dt><dd id="dashboard-proactive">读取中</dd><small>配置开关；实际投递另行记录</small></div>
               </dl>
+              <section class="dashboard-today" aria-labelledby="dashboard-today-title">
+                <header class="dashboard-today-heading">
+                  <div>
+                    <h4 id="dashboard-today-title">今天与近期</h4>
+                    <p id="dashboard-today-status" role="status" aria-live="polite">读取中</p>
+                  </div>
+                  <button class="quiet-button" id="refresh-dashboard-today" type="button">刷新安排</button>
+                </header>
+                <div id="dashboard-today-groups"></div>
+                <p class="dashboard-today-empty" id="dashboard-today-empty" hidden>暂无带明确日期的近期日程或待办。</p>
+                <p class="dashboard-today-note">只显示已登记的日期与待办；未标日期的事项不推断为今天，状态也不会自动视为已完成。</p>
+                <button class="dashboard-today-manage" id="dashboard-today-manage" type="button">管理日程与待办 <span aria-hidden="true">↗</span></button>
+              </section>
               <nav class="dashboard-shortcuts" aria-label="管理快捷入口">
                 <button type="button" data-workspace="cognition">查看思绪与研究 <span aria-hidden="true">↗</span></button>
                 <button type="button" data-workspace="state">管理日程与目标 <span aria-hidden="true">↗</span></button>

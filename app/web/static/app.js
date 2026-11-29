@@ -155,6 +155,11 @@ const dashboardWechatDetail = document.querySelector("#dashboard-wechat-detail")
 const dashboardAutonomy = document.querySelector("#dashboard-autonomy");
 const dashboardLearning = document.querySelector("#dashboard-learning");
 const dashboardProactive = document.querySelector("#dashboard-proactive");
+const dashboardTodayGroups = document.querySelector("#dashboard-today-groups");
+const dashboardTodayStatus = document.querySelector("#dashboard-today-status");
+const dashboardTodayEmpty = document.querySelector("#dashboard-today-empty");
+const refreshDashboardTodayButton = document.querySelector("#refresh-dashboard-today");
+const dashboardTodayManageButton = document.querySelector("#dashboard-today-manage");
 
 const conversationId = "primary";
 let csrfToken = null;
@@ -1523,6 +1528,172 @@ function renderManagementDashboard(overview) {
       : "外发已开 · 送达另行核验";
 }
 
+function dashboardTimezone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+function dateKeyInTimezone(date, timezone) {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return values.year + "-" + values.month + "-" + values.day;
+}
+
+function dashboardDayDistance(dateKey, todayKey) {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const [todayYear, todayMonth, todayDay] = todayKey.split("-").map(Number);
+  return Math.round((Date.UTC(year, month - 1, day) - Date.UTC(todayYear, todayMonth - 1, todayDay)) / 86400000);
+}
+
+function formatDashboardDueDate(value, timezone) {
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return "日期未确定";
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: timezone,
+    month: "numeric",
+    day: "numeric",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function dashboardWorldEventEntries(events, now, timezone) {
+  const todayInViewerTimezone = dateKeyInTimezone(now, timezone);
+  return events
+    .filter((event) => {
+      if (event.superseded_by || !["planned", "ongoing"].includes(event.status)) return false;
+      if (event.time_precision === "unknown" || !event.start_at) return event.status === "ongoing";
+      if (event.time_precision === "month") {
+        const [year, month] = event.start_at.split("-").map(Number);
+        const [todayYear, todayMonth] = todayInViewerTimezone.split("-").map(Number);
+        const monthDistance = (year - todayYear) * 12 + month - todayMonth;
+        return event.overdue || (monthDistance >= 0 && monthDistance <= 1);
+      }
+      const eventToday = dateKeyInTimezone(now, event.timezone || timezone);
+      const endDate = event.end_at || event.start_at;
+      const daysUntilStart = dashboardDayDistance(event.start_at, eventToday);
+      const spansToday = event.start_at <= eventToday && endDate >= eventToday;
+      const startsWithinWeek = daysUntilStart >= 0 && daysUntilStart <= 7;
+      return event.overdue || event.status === "ongoing"
+        || spansToday || startsWithinWeek;
+    })
+    .sort((left, right) => {
+      const leftPriority = left.status === "ongoing" ? 0 : left.overdue ? 2 : 1;
+      const rightPriority = right.status === "ongoing" ? 0 : right.overdue ? 2 : 1;
+      if (leftPriority !== rightPriority) return leftPriority - rightPriority;
+      const leftDate = String(left.start_at || "9999");
+      const rightDate = String(right.start_at || "9999");
+      return leftPriority === 2
+        ? rightDate.localeCompare(leftDate)
+        : leftDate.localeCompare(rightDate);
+    })
+    .slice(0, 4)
+    .map((event) => {
+      const precision = event.time_precision === "month" ? "（仅精确到月份）" : "";
+      const date = event.time_precision === "unknown"
+        ? "日期未确定"
+        : event.start_at + (event.end_at && event.end_at !== event.start_at ? " 至 " + event.end_at : "") + precision;
+      const state = event.overdue ? "日期已过 · 状态尚未更新"
+        : event.status === "ongoing" ? "进行中"
+          : "已登记";
+      return { title: event.title, meta: date + " · " + (event.timezone || timezone), state };
+    });
+}
+
+function dashboardIntentionEntries(intentions, now, timezone) {
+  const today = dateKeyInTimezone(now, timezone);
+  return intentions
+    .filter((intention) => {
+      if (!intention.due_at) return false;
+      const due = new Date(intention.due_at);
+      if (Number.isNaN(due.getTime())) return false;
+      return dashboardDayDistance(dateKeyInTimezone(due, timezone), today) <= 7;
+    })
+    .sort((left, right) => {
+      const leftDate = dateKeyInTimezone(new Date(left.due_at), timezone);
+      const rightDate = dateKeyInTimezone(new Date(right.due_at), timezone);
+      const leftDistance = dashboardDayDistance(leftDate, today);
+      const rightDistance = dashboardDayDistance(rightDate, today);
+      if (leftDistance >= 0 && rightDistance < 0) return -1;
+      if (leftDistance < 0 && rightDistance >= 0) return 1;
+      return leftDistance < 0 ? rightDistance - leftDistance : leftDistance - rightDistance;
+    })
+    .slice(0, 4)
+    .map((intention) => ({
+      title: intention.title,
+      meta: (intention.origin === "user" ? "我的待办 / 目标" : "LoverGhost 自主跟进")
+        + " · " + formatDashboardDueDate(intention.due_at, timezone),
+      state: ({ proposed: "待确认", ready: "待处理", running: "进行中", waiting: "等待中", blocked: "受阻", paused: "已暂停" })[intention.status] || intention.status,
+    }));
+}
+
+function appendDashboardTodayGroup(title, entries) {
+  if (!entries.length) return false;
+  const section = document.createElement("section");
+  section.className = "dashboard-today-group";
+  const heading = document.createElement("h5");
+  heading.textContent = title;
+  const list = document.createElement("ul");
+  for (const entry of entries) {
+    const item = document.createElement("li");
+    const top = document.createElement("div");
+    top.className = "dashboard-today-item-top";
+    const itemTitle = document.createElement("strong");
+    itemTitle.textContent = entry.title;
+    const state = document.createElement("span");
+    state.textContent = entry.state;
+    const meta = document.createElement("p");
+    meta.textContent = entry.meta;
+    top.append(itemTitle, state);
+    item.append(top, meta);
+    list.append(item);
+  }
+  section.append(heading, list);
+  dashboardTodayGroups.append(section);
+  return true;
+}
+
+function renderDashboardToday(events, intentions) {
+  const now = new Date();
+  const timezone = dashboardTimezone();
+  dashboardTodayGroups.replaceChildren();
+  const hasEvents = appendDashboardTodayGroup(
+    "日程",
+    dashboardWorldEventEntries(events, now, timezone),
+  );
+  const hasIntentions = appendDashboardTodayGroup(
+    "待办与持续意图",
+    dashboardIntentionEntries(intentions, now, timezone),
+  );
+  dashboardTodayEmpty.hidden = hasEvents || hasIntentions;
+  dashboardTodayStatus.textContent = "按设备时区 " + timezone + " · 刷新于 " + new Intl.DateTimeFormat("zh-CN", {
+    hour: "2-digit", minute: "2-digit",
+  }).format(now);
+}
+
+async function loadDashboardToday() {
+  refreshDashboardTodayButton.disabled = true;
+  dashboardTodayStatus.textContent = "正在读取近期安排……";
+  try {
+    const [events, intentions] = await Promise.all([
+      memoryRequest("/v1/world/events?limit=100"),
+      memoryRequest("/v1/intentions?limit=100"),
+    ]);
+    renderDashboardToday(events.events, intentions.intentions);
+  } catch {
+    dashboardTodayGroups.replaceChildren();
+    dashboardTodayEmpty.hidden = true;
+    dashboardTodayStatus.textContent = "读取失败；请刷新后重试。";
+  } finally {
+    refreshDashboardTodayButton.disabled = false;
+  }
+}
+
 function renderAdminAudit(entry) {
   const item = document.createElement("li");
   item.className = "admin-record";
@@ -1706,6 +1877,7 @@ async function loadAdmin() {
     ]);
     await loadAutonomyProfile();
     renderManagementDashboard(overview);
+    await loadDashboardToday();
     adminStatus.textContent = `服务${overview.status === "ready" ? "就绪" : "降级"} · schema v${overview.schema_version}${overview.restore_quarantined ? " · 恢复隔离中，自主调度保持关闭" : ""}`;
     adminStatus.classList.toggle("is-error", overview.status !== "ready" || overview.restore_quarantined);
     appendAdminFacts(adminWorkers, overview.workers);
@@ -2757,6 +2929,8 @@ refreshStateButton.addEventListener("click", () => void loadWorldState());
 refreshCognitionButton.addEventListener("click", () => void loadCognition());
 refreshGrowthButton.addEventListener("click", () => void loadGrowth());
 refreshAdminButton.addEventListener("click", () => void loadAdmin());
+refreshDashboardTodayButton.addEventListener("click", () => void loadDashboardToday());
+dashboardTodayManageButton.addEventListener("click", () => setWorkspace("state"));
 refreshAutonomyProfileButton.addEventListener("click", () => {
   void loadAutonomyProfile().catch((error) => {
     setAutonomyProfileStatus(error.message || "权限读取失败。", "error");
