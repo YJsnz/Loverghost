@@ -236,20 +236,47 @@ def load_settings(path: str | Path = DEFAULT_SETTINGS_PATH) -> Settings:
     if model_overrides:
         values = dict(values)
         values["model"] = {**model_values, **model_overrides}
-    wechat_enabled = os.environ.get("LIFEAGENT_WECHAT_ENABLED")
-    if wechat_enabled is not None:
+    autonomy_overrides: dict[str, object] = {}
+    autonomy_enabled = os.environ.get("LIFEAGENT_AUTONOMY_ENABLED")
+    if autonomy_enabled is not None:
         enabled_values = {"1": True, "true": True, "0": False, "false": False}
-        normalized = wechat_enabled.strip().lower()
+        normalized = autonomy_enabled.strip().lower()
         if normalized not in enabled_values:
-            raise ValueError("LIFEAGENT_WECHAT_ENABLED must be true or false")
+            raise ValueError("LIFEAGENT_AUTONOMY_ENABLED must be true or false")
+        autonomy_overrides["enabled"] = enabled_values[normalized]
+    allowed_categories = os.environ.get("LIFEAGENT_AUTONOMY_ALLOWED_CATEGORIES")
+    if allowed_categories is not None:
+        autonomy_overrides["allowed_categories"] = [
+            item.strip() for item in allowed_categories.split(",") if item.strip()
+        ]
+    if autonomy_overrides:
+        values = dict(values)
+        autonomy_values = values.get("autonomy")
+        if not isinstance(autonomy_values, dict):
+            raise ValueError("settings file must contain an autonomy mapping")
+        values["autonomy"] = {**autonomy_values, **autonomy_overrides}
+    wechat_enabled = os.environ.get("LIFEAGENT_WECHAT_ENABLED")
+    wechat_proactive_enabled = os.environ.get("LIFEAGENT_WECHAT_PROACTIVE_ENABLED")
+    channel_overrides: dict[str, object] = {}
+    for env_name, raw_value in (
+        ("LIFEAGENT_WECHAT_ENABLED", wechat_enabled),
+        ("LIFEAGENT_WECHAT_PROACTIVE_ENABLED", wechat_proactive_enabled),
+    ):
+        if raw_value is None:
+            continue
+        enabled_values = {"1": True, "true": True, "0": False, "false": False}
+        normalized = raw_value.strip().lower()
+        if normalized not in enabled_values:
+            raise ValueError(f"{env_name} must be true or false")
+        channel_overrides[
+            "wechat_enabled" if env_name == "LIFEAGENT_WECHAT_ENABLED" else "wechat_proactive_enabled"
+        ] = enabled_values[normalized]
+    if channel_overrides:
         values = dict(values)
         channel_values = values.get("channels")
         if not isinstance(channel_values, dict):
             raise ValueError("settings file must contain a channels mapping")
-        values["channels"] = {
-            **channel_values,
-            "wechat_enabled": enabled_values[normalized],
-        }
+        values["channels"] = {**channel_values, **channel_overrides}
     web_search_enabled = os.environ.get("LIFEAGENT_WEB_SEARCH_ENABLED")
     if web_search_enabled is not None:
         enabled_values = {"1": True, "true": True, "0": False, "false": False}

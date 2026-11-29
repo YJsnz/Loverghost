@@ -10,6 +10,8 @@ from app.cognition.sharing import prepare_research_shares
 from app.autonomy.motivation import refresh_motivated_intentions
 from app.cognition.loop import cognitive_tick
 from app.autonomy.preferences import get_autonomy_profile
+from app.autonomy.care_message import compose_pending_care_messages
+from app.providers.base import ModelProvider
 from app.clock import Clock
 from app.growth.learning import GrowthConflict, LearningTaskNotFound, start_learning_task
 from app.growth.consolidation import consolidate_due_days
@@ -37,6 +39,8 @@ class AutonomyWorker:
         wechat_adapter=None,
         wechat_proactive_enabled: bool = False,
         share_channel: str | None = None,
+        provider: ModelProvider | None = None,
+        model_ledger_db_path: str | Path | None = None,
         settings: Settings,
     ) -> None:
         if tick_seconds < 1:
@@ -57,6 +61,8 @@ class AutonomyWorker:
         self.wechat_adapter = wechat_adapter
         self.wechat_proactive_enabled = wechat_proactive_enabled
         self.share_channel = share_channel
+        self.provider = provider or getattr(research_worker, "provider", None)
+        self.model_ledger_db_path = str(model_ledger_db_path or db_path)
         self.settings = settings
         self._cognitive_choice = {"action": "wait", "reason_code": "not_run"}
         self._cognitive_choice_revision: int | None = None
@@ -225,6 +231,7 @@ class AutonomyWorker:
                     if self._cognitive_choice.get("action") in {"intention_reminder", "world_followup"}
                     else ""
                 ),
+                wechat_proactive_enabled=bool(runtime["wechat_proactive_enabled"]),
             )
             return delivered + due
         finally:
@@ -277,6 +284,25 @@ class AutonomyWorker:
                                 else None
                             ),
                             expected_profile_revision=int(runtime["policy_revision"]),
+                        )
+                finally:
+                    connection.close()
+                connection = open_database(self.db_path)
+                try:
+                    runtime = self._runtime_policy(connection)
+                    policy_revision = int(runtime["policy_revision"])
+                    if (
+                        self.wechat_adapter is not None
+                        and runtime["wechat_proactive_enabled"]
+                        and runtime["autonomy_enabled"]
+                    ):
+                        await compose_pending_care_messages(
+                            self.db_path,
+                            ledger_db_path=self.model_ledger_db_path,
+                            provider=self.provider,
+                            settings=self.settings,
+                            clock=self.clock,
+                            expected_profile_revision=policy_revision,
                         )
                 finally:
                     connection.close()

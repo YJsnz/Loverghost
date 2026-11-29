@@ -409,6 +409,7 @@ def process_due_intentions(
     notify_threshold: float = 0.45,
     expected_profile_revision: int | None = None,
     selected_intention_id: str | None = None,
+    wechat_proactive_enabled: bool = False,
     limit: int = 50,
 ) -> int:
     """Record due internal reminders atomically; never executes goals or sends messages."""
@@ -439,7 +440,7 @@ def process_due_intentions(
         if selected_intention_id is None:
             due = list(
                 connection.execute(
-                    "SELECT id,title,goal,revision,due_at,expires_at,origin FROM intentions "
+                    "SELECT id,title,goal,revision,due_at,expires_at,origin,scope_json FROM intentions "
                     "WHERE status='ready' AND next_run_at IS NOT NULL AND next_run_at<=? "
                     "AND (expires_at IS NULL OR expires_at>?) ORDER BY priority DESC,next_run_at,id LIMIT ?",
                     (now_text, now_text, limit),
@@ -448,7 +449,7 @@ def process_due_intentions(
         else:
             due = list(
                 connection.execute(
-                    "SELECT id,title,goal,revision,due_at,expires_at,origin FROM intentions "
+                    "SELECT id,title,goal,revision,due_at,expires_at,origin,scope_json FROM intentions "
                     "WHERE id=? AND status='ready' AND next_run_at IS NOT NULL AND next_run_at<=? "
                     "AND (expires_at IS NULL OR expires_at>?) LIMIT 1",
                     (selected_intention_id, now_text, now_text),
@@ -458,6 +459,14 @@ def process_due_intentions(
             action_id = str(uuid5(INTENTION_NAMESPACE, f"due:{row['id']}:{row['revision']}"))
             is_care_followup = row["origin"] == "motivation.care"
             category = "world_followup" if is_care_followup else "intention_reminder"
+            scope = json.loads(row["scope_json"])
+            world_event_id = scope.get("world_event_id") if is_care_followup else None
+            delivery_channel = (
+                "personal_wechat"
+                if is_care_followup and wechat_proactive_enabled and isinstance(world_event_id, str)
+                else "web"
+            )
+            target_ref = "owner" if delivery_channel == "personal_wechat" else "primary"
             required_categories = {category}
             if is_care_followup:
                 required_categories.add("intention_reminder")
@@ -469,7 +478,11 @@ def process_due_intentions(
                 for required in required_categories
             )
             daily_sent, minutes_since_last = _notification_usage(
-                connection, now=now, timezone_name=timezone_name, include_pending=True
+                connection,
+                now=now,
+                timezone_name=timezone_name,
+                include_pending=True,
+                channel=delivery_channel,
             )
             gate_reason = notification_gate(
                 now,
@@ -508,18 +521,25 @@ def process_due_intentions(
                 "base_score": 0.5,
                 "feedback_adjustment": feedback_adjustment,
                 "adjusted_score": score,
-                "outcome": "queued_for_local_web" if is_allowed else "prepared_for_user_review",
+                "outcome": (
+                    "queued_for_personal_wechat"
+                    if is_allowed and delivery_channel == "personal_wechat"
+                    else "queued_for_local_web"
+                    if is_allowed
+                    else "prepared_for_user_review"
+                ),
                 "goal_executed": False,
                 "message_sent": False,
             }
             connection.execute(
                 "INSERT OR IGNORE INTO actions(id,intention_id,kind,score,reason_code,evidence_json,"
-                "decision_json,status,expires_at,created_at) VALUES (?,?, 'notify',?,?,'[]',?,?,?,?)",
+                "decision_json,status,expires_at,created_at) VALUES (?,?, 'notify',?,?,?,?,?,?,?)",
                 (
                     action_id,
                     row["id"],
                     score,
                     decision["reason_code"],
+                    _canonical([world_event_id] if world_event_id else []),
                     _canonical(decision),
                     "pending" if is_allowed else "prepared",
                     row["expires_at"],
@@ -527,27 +547,36 @@ def process_due_intentions(
                 ),
             )
             if is_allowed:
+                outbox_id = str(uuid5(INTENTION_NAMESPACE, f"outbox:{action_id}"))
+                payload = {"category": category}
+                if delivery_channel == "web":
+                    payload["text"] = (
+                        f"近期安排：{row['title']}。需要我帮你准备或聊聊吗？"
+                        if is_care_followup
+                        else f"到期提醒：{row['title']}。请检查当前状态；系统没有执行该目标。"
+                    )
+                if world_event_id:
+                    payload["source_world_event_id"] = world_event_id
                 connection.execute(
                     "INSERT OR IGNORE INTO outbox(id,action_id,channel,target_ref,payload_json,status,"
-                    "expires_at,created_at,updated_at) VALUES (?,?, 'web','primary',?,'pending',?,?,?)",
+                    "expires_at,created_at,updated_at) VALUES (?,?,?,?,?,'pending',?,?,?)",
                     (
-                        str(uuid5(INTENTION_NAMESPACE, f"outbox:{action_id}")),
+                        outbox_id,
                         action_id,
-                        _canonical(
-                            {
-                                "category": category,
-                                "text": (
-                                    f"近期安排：{row['title']}。需要我帮你准备或聊聊吗？"
-                                    if is_care_followup
-                                    else f"到期提醒：{row['title']}。请检查当前状态；系统没有执行该目标。"
-                                ),
-                            }
-                        ),
+                        delivery_channel,
+                        target_ref,
+                        _canonical(payload),
                         row["expires_at"],
                         now_text,
                         now_text,
                     ),
                 )
+                if delivery_channel == "personal_wechat" and world_event_id:
+                    connection.execute(
+                        "INSERT OR IGNORE INTO proactive_message_drafts"
+                        "(outbox_id,status,created_at,updated_at) VALUES (?,'queued',?,?)",
+                        (outbox_id, now_text, now_text),
+                    )
             connection.execute(
                 "UPDATE intentions SET status='waiting',next_run_at=NULL,"
                 "revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='ready'",
@@ -878,7 +907,13 @@ async def deliver_pending_wechat_outbox(
             connection.rollback()
             return 0
         pending=list(connection.execute(
-            "SELECT o.id,o.action_id,a.intention_id,o.payload_json,o.expires_at FROM outbox o JOIN actions a ON a.id=o.action_id WHERE o.channel='personal_wechat' AND o.status='pending' AND (o.next_run_at IS NULL OR o.next_run_at<=?) ORDER BY o.created_at,o.id LIMIT ?",(now_text,limit)))
+            "SELECT o.id,o.action_id,o.target_ref,a.intention_id,o.payload_json,o.expires_at,"
+            "i.origin AS intention_origin,i.scope_json,i.status AS intention_status "
+            "FROM outbox o JOIN actions a ON a.id=o.action_id "
+            "LEFT JOIN intentions i ON i.id=a.intention_id "
+            "WHERE o.channel='personal_wechat' AND o.status='pending' "
+            "AND (o.next_run_at IS NULL OR o.next_run_at<=?) ORDER BY o.created_at,o.id LIMIT ?",
+            (now_text,limit)))
         claimed=[]
         for row in pending:
             payload=json.loads(row['payload_json'])
@@ -892,12 +927,55 @@ async def deliver_pending_wechat_outbox(
                 minutes_since_last=last,minimum_interval_minutes=minimum_interval_minutes,
                 budget_available_micro=budget_available_micro,estimated_cost_micro=0,
                 expires_at=datetime.fromisoformat(row['expires_at']) if row['expires_at'] else None))
+            if row['target_ref'] != 'owner':
+                reason='channel_target_rejected'
+            if not isinstance(payload.get('text'),str) or not payload['text'].strip():
+                reason='message_text_missing'
             if intention and intention['status']!='waiting': reason='intention_no_longer_eligible'
+            if category == 'world_followup':
+                draft=connection.execute(
+                    "SELECT status FROM proactive_message_drafts WHERE outbox_id=?",(row['id'],)
+                ).fetchone()
+                if draft is None or draft['status']!='generated' or row['intention_origin']!='motivation.care':
+                    reason='proactive_message_not_generated'
+                else:
+                    try:
+                        scope=json.loads(row['scope_json'])
+                        event_id=scope.get('world_event_id')
+                        event_revision=scope.get('world_revision')
+                        event=connection.execute(
+                            "SELECT status,time_precision,revision,evidence_json FROM world_events WHERE id=?",
+                            (event_id,),
+                        ).fetchone() if isinstance(event_id,str) else None
+                        if (event is None or type(event_revision) is not int
+                                or event['revision']!=event_revision
+                                or event['status'] not in {'planned','ongoing'}
+                                or event['time_precision']!='date'):
+                            reason='care_source_changed'
+                        else:
+                            evidence=json.loads(event['evidence_json'])
+                            for evidence_item in evidence:
+                                source_id=(evidence_item.get('source_event_id')
+                                           if isinstance(evidence_item,dict) else None)
+                                if isinstance(source_id,str):
+                                    source=connection.execute(
+                                        "SELECT error_code FROM events WHERE id=?",(source_id,)
+                                    ).fetchone()
+                                    if source is None or source['error_code']=='deleted':
+                                        reason='care_source_deleted'
+                                        break
+                    except (TypeError,ValueError,sqlite3.Error):
+                        reason='care_source_invalid'
             adjustment=feedback_score_adjustment(connection,category=category,time_segment=_time_segment(now,timezone_name)) if isinstance(category,str) else 0
             if reason=='allowed' and max(0.0,min(1.0,0.5+adjustment))<notify_threshold: reason='score_below_threshold'
             if reason!='allowed':
                 connection.execute("UPDATE outbox SET status='cancelled',updated_at=? WHERE id=? AND status='pending'",(now_text,row['id']))
                 connection.execute("UPDATE actions SET status='denied',reason_code=? WHERE id=?",(reason,row['action_id']))
+                connection.execute(
+                    "UPDATE proactive_message_drafts SET status='cancelled',error_code=?,updated_at=? "
+                    "WHERE outbox_id=? AND status IN ('queued','generating','generated')",
+                    (reason,now_text,row['id']),
+                )
                 continue
             message_id=str(uuid5(OUTBOX_MESSAGE_NAMESPACE,row['id']))
             connection.execute("INSERT OR IGNORE INTO messages(id,event_id,conversation_id,role,channel,content,created_at,delivery_status) VALUES (?,NULL,'owner','assistant','personal_wechat',?,?,'sending')",(message_id,payload['text'],now_text))

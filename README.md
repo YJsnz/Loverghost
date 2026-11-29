@@ -68,7 +68,7 @@ $env:LIFEAGENT_WECHAT_CREDENTIALS = '.\data\weixin-account.json'
 .\scripts\start-project.ps1
 ```
 
-默认通道回复使用 Mock 模型，返回内容不会冒充真实模型能力；显式配置 DeepSeek 后才会通过 DeepSeek API 处理请求。个人微信只在 owner 发来消息后按原会话回复，不支持主动推送。未扫码前不要开启 `LIFEAGENT_WECHAT_ENABLED`。腾讯 iLink 独立协议不是腾讯提供的 Python SDK，协议兼容性和实际账号能力须以本机扫码、收发及重连验收为准。
+默认通道回复使用 Mock 模型，返回内容不会冒充真实模型能力；显式配置 DeepSeek 后才会通过 DeepSeek API 处理请求。微信入站回复按 owner 原会话发送。另有一条默认关闭的近期日程关心通路：只在用户明确登记的有效日程到期、且服务端与个人 profile 同时授权时，才尝试生成并向 owner 私聊发送；没有适用日程时保持安静。R47 已有一条标注为合成测试的真实消息获微信 API `sent` 回执；手机端实际收达、账号长期可用和日常自然度仍未验收。未扫码前不要开启 `LIFEAGENT_WECHAT_ENABLED`。腾讯 iLink 独立协议不是腾讯提供的 Python SDK，协议兼容性和实际账号能力须以本机扫码、收发及重连验收为准。
 
 `init-admin` 会通过隐藏交互输入初始化管理员密码（至少 12 个字符），仅保存 scrypt 摘要，不接受命令行密码参数，并且不能覆盖已初始化的管理员。请先执行迁移再初始化。
 
@@ -136,7 +136,7 @@ python -m app.cli mock-soak --duration-hours 72 --interval-seconds 60
 
 自主总开关仍默认关闭。开启后，care 动机从未来两天内的明确日期生活事件生成持久跟进候选；月份和未知日期不猜测。只有同时授权 `world_followup` 和 `intention_reminder` 才自动进入 ready，其余保持 proposed，沿用意图管理页的确认/暂停/取消流程。日期当天当地 09:00 到期，22:00 失效，仍受静默时段、配额、预算和 stop 类别封禁约束。改期、取消、完成或来源消失会撤销旧候选和待发队列。沉默不视为负反馈，不自动完成用户目标。
 
-主动通知默认关闭。微信主动 outbox、策略门控和通道发送适配器已有本地实现；真实主动送达仍待单独授权验收。此版本不代表持续自主探索、学习或任意工具执行已完成。
+主动通知默认关闭。近期日程关心已经接入 DeepSeek 限定措辞、schema 校验、来源回核、专用费用账本、owner-only outbox 和 unknown 不重试；模型只能改写一条关心话术，不能创建事实或自行授权。一次隔离闭环测试已获 DeepSeek 结算与微信 API `sent` 回执；真实账单、手机端实际收达、多场景自然度和长期运行仍待验收。若要打开服务端上限，可设置 `LIFEAGENT_AUTONOMY_ENABLED=true`、`LIFEAGENT_AUTONOMY_ALLOWED_CATEGORIES=world_followup,intention_reminder`、`LIFEAGENT_WECHAT_ENABLED=true`、`LIFEAGENT_WECHAT_PROACTIVE_ENABLED=true`，随后还要在管理员“自主行为权限”中启用相同类别、总开关和微信主动发送授权。服务端配置和个人 profile 缺一不可，关闭任一项会阻止发送；模型调用使用后台预算份额，单条措辞预算估算封顶 ¥0.05。只把日程标题、日期和状态发送给 DeepSeek，不发送完整聊天或生活记录正文。需要先备份并将真实数据库迁移到 schema v21；本轮没有迁移本机用户数据库。这个窄闭环不表示持续自主探索、学习或任意工具执行已完成。
 
 
 ### 持续认知与学习候选
@@ -150,6 +150,12 @@ python -m app.cli mock-soak --duration-hours 72 --interval-seconds 60
 ```
 
 该命令不迁移、不推进任务，不发起模型调用；思绪仅显示任务标签和来源引用。详细分期与尚未完成项见 `docs/10_自主认知引擎.md`。
+
+### 基于已登记日程的主动关心（默认关闭）
+
+schema v21 增加主动消息草稿状态，用于区分排队、生成中、成功、失败与结果未知，避免进程重启后重复付费或重复发送。认知循环仍由本地规则决定是否有到期关心意图；DeepSeek 只将日程标题、日期和状态改写成一条简短、轻松且不施压的问题。模型内容必须通过严格 JSON、唯一问句、主题词锚定和无推测/愧疚话术检查，并再次核对日程版本、撤权状态、预算、静默时间、频率和 owner 目标。敏感日程、无效或已删除来源会停在失败/待审阅状态；DeepSeek 结果未知时不会重试；Mock 文本永不进入真实微信外发。该能力不读取聊天历史，也不从未回复推测情绪。
+
+服务端上限只由 `LIFEAGENT_AUTONOMY_ENABLED`、`LIFEAGENT_AUTONOMY_ALLOWED_CATEGORIES` 和两个微信环境变量打开；管理员个人 profile 还需明确授权 `world_followup`、`intention_reminder` 与微信主动发送。代码与环境默认全部关闭。配置后应先用 `scripts/start-project.ps1 -CheckOnly` 核对设置，再备份并迁移数据库；状态页显示已授权不代表真实微信已送达。一次外发实验需检查 `model_calls.purpose='autonomy_message'` 的账本和微信实际收件结果。
 
 
 ### 认知研究与主动分享（默认关闭）

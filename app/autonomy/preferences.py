@@ -48,8 +48,13 @@ class AutonomyProfile(_StrictModel):
     def validate_message_gate(self) -> "AutonomyProfile":
         if self.wechat_proactive_enabled and not self.autonomy_enabled:
             raise ValueError("WeChat proactive delivery requires the autonomy loop")
-        if self.wechat_proactive_enabled and "cognitive_share" not in self.allowed_categories:
-            raise ValueError("WeChat proactive delivery requires cognitive_share authorization")
+        if self.wechat_proactive_enabled and not (
+            "cognitive_share" in self.allowed_categories
+            or {"world_followup", "intention_reminder"}.issubset(self.allowed_categories)
+        ):
+            raise ValueError(
+                "WeChat proactive delivery requires research sharing or both care follow-up categories"
+            )
         return self
 
 
@@ -189,7 +194,12 @@ def _limits(settings: Settings, *, restore_quarantined: bool) -> AutonomyProfile
         wechat_proactive_available=(
             settings.channels.wechat_enabled
             and settings.channels.wechat_proactive_enabled
-            and "cognitive_share" in settings.autonomy.allowed_categories
+            and (
+                "cognitive_share" in settings.autonomy.allowed_categories
+                or {"world_followup", "intention_reminder"}.issubset(
+                    settings.autonomy.allowed_categories
+                )
+            )
         ),
     )
 
@@ -276,7 +286,10 @@ def _effective_profile(
             enabled
             and profile.wechat_proactive_enabled
             and limits.wechat_proactive_available
-            and "cognitive_share" in categories
+            and (
+                "cognitive_share" in categories
+                or {"world_followup", "intention_reminder"}.issubset(categories)
+            )
         ),
     )
 

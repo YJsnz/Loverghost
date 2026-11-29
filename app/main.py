@@ -17,6 +17,7 @@ from app.admin.api import register_admin_routes
 from app.autonomy.api import register_autonomy_routes
 from app.autonomy.worker import AutonomyWorker
 from app.autonomy.intentions import recover_wechat_outbox
+from app.autonomy.care_message import recover_interrupted_care_drafts
 from app.cognition.research import ResearchWorker
 from app.cognition.api import register_cognition_routes
 from app.cognition.web_search import create_web_search_provider
@@ -95,6 +96,7 @@ def create_app(
         wechat_adapter=channel_adapter,
         wechat_proactive_enabled=(app_settings.channels.wechat_enabled and app_settings.channels.wechat_proactive_enabled),
         share_channel=("personal_wechat" if app_settings.channels.wechat_enabled and app_settings.channels.wechat_proactive_enabled else None),
+        provider=worker.provider,
         settings=app_settings,
     )
 
@@ -105,6 +107,11 @@ def create_app(
         try:
             recover_unknown_deliveries(connection, channel="personal_wechat")
             recover_wechat_outbox(connection, now=app_clock.now())
+            has_care_drafts = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='proactive_message_drafts'"
+            ).fetchone()
+            if has_care_drafts:
+                recover_interrupted_care_drafts(database_path, clock=app_clock)
             quarantine = bool(
                 connection.execute(
                     "SELECT restore_quarantined FROM runtime_controls WHERE id=1"
