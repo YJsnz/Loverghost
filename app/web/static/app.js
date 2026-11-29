@@ -186,6 +186,7 @@ let pendingLifeRecord = null;
 let editingLifeRecord = null;
 const pendingIntentionTransitions = new Map();
 const pendingIntentionUpdates = new Map();
+const pendingWorldEventTransitions = new Map();
 const pendingLifeRecordDeletions = new Map();
 const pendingFeedback = new Map();
 const pendingGrowthRequests = new Map();
@@ -623,26 +624,41 @@ function showWorldCorrectionForm(card, worldEvent) {
   title.focus({ preventScroll: true });
 }
 
+async function changeWorldEventStatus(worldEvent, status, button, { refreshDashboard = false } = {}) {
+  const requestId = `${worldEvent.id}:${worldEvent.revision}:${status}`;
+  if (!pendingWorldEventTransitions.has(requestId)) {
+    pendingWorldEventTransitions.set(requestId, {
+      key: idempotencyKey(),
+      body: { revision: worldEvent.revision, status },
+    });
+  }
+  const request = pendingWorldEventTransitions.get(requestId);
+  button.disabled = true;
+  try {
+    await memoryRequest(`/v1/world/events/${encodeURIComponent(worldEvent.id)}`, {
+      method: "PATCH",
+      headers: { "Idempotency-Key": request.key },
+      body: JSON.stringify(request.body),
+    });
+    pendingWorldEventTransitions.delete(requestId);
+    setStateNotice(`安排状态已更新为“${worldEventStatus({status})}”。`);
+    await loadWorldState();
+    if (refreshDashboard) await loadDashboardToday();
+  } catch (error) {
+    const message = `${error.message || "安排状态更新失败"}；重试会复用同一请求键。`;
+    setStateNotice(message, "error");
+    if (refreshDashboard) dashboardTodayStatus.textContent = message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function addWorldStatusButton(container, worldEvent, label, status) {
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = label;
-  const requestKey = idempotencyKey();
-  button.addEventListener("click", async () => {
-    button.disabled = true;
-    try {
-      await memoryRequest(`/v1/world/events/${encodeURIComponent(worldEvent.id)}`, {
-        method: "PATCH",
-        headers: { "Idempotency-Key": requestKey },
-        body: JSON.stringify({ revision: worldEvent.revision, status }),
-      });
-      setStateNotice(`安排状态已更新为“${worldEventStatus({status})}”。`);
-      await loadWorldState();
-    } catch (error) {
-      setStateNotice(error.message || "安排状态更新失败；请刷新后重试。", "error");
-    } finally {
-      button.disabled = false;
-    }
+  button.addEventListener("click", () => {
+    void changeWorldEventStatus(worldEvent, status, button);
   });
   container.append(button);
 }
@@ -1685,7 +1701,13 @@ function dashboardWorldEventEntries(events, now, timezone) {
       const state = event.overdue ? "日期已过 · 状态尚未更新"
         : event.status === "ongoing" ? "进行中"
           : "已登记";
-      return { title: event.title, meta: date + " · " + (event.timezone || timezone), state };
+      return {
+        title: event.title,
+        meta: date + " · " + (event.timezone || timezone),
+        state,
+        event,
+        canConfirmComplete: ["planned", "ongoing"].includes(event.status),
+      };
     });
 }
 
@@ -1747,6 +1769,19 @@ function appendDashboardTodayGroup(title, entries) {
       complete.setAttribute("aria-label", `确认完成：${entry.title}`);
       complete.addEventListener("click", () => {
         void changeIntention(entry.intention, "complete", complete, { refreshDashboard: true });
+      });
+      actions.append(complete);
+      item.append(actions);
+    } else if (entry.canConfirmComplete && entry.event) {
+      const actions = document.createElement("div");
+      actions.className = "dashboard-today-actions";
+      const complete = document.createElement("button");
+      complete.type = "button";
+      complete.className = "dashboard-today-action";
+      complete.textContent = "确认日程已完成";
+      complete.setAttribute("aria-label", `确认日程已完成：${entry.title}`);
+      complete.addEventListener("click", () => {
+        void changeWorldEventStatus(entry.event, "completed", complete, { refreshDashboard: true });
       });
       actions.append(complete);
       item.append(actions);
