@@ -1697,13 +1697,15 @@ async function loadDashboardToday() {
 
 function openDashboardQuickAction(action) {
   const destinations = {
-    schedule: { detail: "#world-event-form", focus: "#world-title" },
-    intention: { detail: "#intention-form", focus: "#intention-title" },
-    record: { focus: "#life-record-content" },
+    schedule: { workspace: "state", detail: "#world-event-form", focus: "#world-title" },
+    intention: { workspace: "state", detail: "#intention-form", focus: "#intention-title" },
+    record: { workspace: "state", focus: "#life-record-content" },
+    review: { workspace: "state", focus: "#life-review-start" },
+    permissions: { workspace: "admin", focus: "#autonomy-enabled-input" },
   };
   const destination = destinations[action];
   if (!destination) return;
-  setWorkspace("state");
+  setWorkspace(destination.workspace);
   const focusTarget = document.querySelector(destination.focus);
   if (!focusTarget) return;
   if (destination.detail) {
