@@ -8,6 +8,15 @@ from fastapi.responses import JSONResponse
 
 from app.admin.schemas import AdminOverview, AuditList, AuditRecord
 from app.admin.service import ExportTooLarge, build_data_export, get_overview, list_audit
+from app.admin.server_policy import (
+    ServerPolicyConflict,
+    ServerPolicySnapshot,
+    ServerPolicyUpdate,
+    ServerPolicyViolation,
+    read_server_policy,
+    server_policy_capabilities,
+    update_server_policy,
+)
 from app.autonomy.preferences import (
     AutonomyProfileConflict,
     AutonomyProfileSnapshot,
@@ -24,6 +33,71 @@ MAX_EXPORT_BYTES = 25 * 1024 * 1024
 
 
 def register_admin_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> None:
+    @app.get(
+        "/v1/admin/server-policy",
+        response_model=ServerPolicySnapshot,
+        summary="读取手机可管理的服务器级权限上限",
+    )
+    def admin_server_policy(
+        request: Request, response: Response
+    ) -> ServerPolicySnapshot | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            channel = request.app.state.wechat_channel
+            result = read_server_policy(
+                connection,
+                settings=request.app.state.settings,
+                capabilities=server_policy_capabilities(
+                    wechat_credentials_path=getattr(channel, "credentials_path", None),
+                ),
+            )
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
+    @app.put(
+        "/v1/admin/server-policy",
+        response_model=ServerPolicySnapshot,
+        summary="更新服务器级权限上限",
+    )
+    async def update_admin_server_policy(
+        payload: ServerPolicyUpdate, request: Request, response: Response
+    ) -> ServerPolicySnapshot | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            if not request_csrf_is_valid(session, request):
+                return error_response(403, "csrf_invalid", "CSRF 令牌无效")
+            channel = request.app.state.wechat_channel
+            capabilities = server_policy_capabilities(
+                wechat_credentials_path=getattr(channel, "credentials_path", None),
+            )
+            result = update_server_policy(
+                connection,
+                update=payload,
+                settings=request.app.state.settings,
+                capabilities=capabilities,
+                now=clock.now(),
+            )
+        except ServerPolicyConflict:
+            return error_response(409, "server_policy_revision_conflict", "服务器权限已在其他页面更新，请刷新后重试。")
+        except ServerPolicyViolation as exc:
+            return error_response(exc.status_code, exc.code, str(exc))
+        finally:
+            connection.close()
+        try:
+            await request.app.state.apply_server_policy(result.policy)
+        except Exception:
+            return error_response(503, "server_policy_runtime_apply_failed", "权限已保存，但运行时应用失败；请刷新状态并重启服务器。")
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
     @app.get(
         "/v1/admin/autonomy-profile",
         response_model=AutonomyProfileSnapshot,
@@ -90,7 +164,11 @@ def register_admin_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> No
             autonomy_required = request.app.state.autonomy_worker.enabled
             worker_status = {
                 "chat": bool(chat_task is not None and not chat_task.done()),
-                "autonomy": bool(autonomy_task is not None and not autonomy_task.done()),
+                "autonomy": bool(
+                    autonomy_required
+                    and autonomy_task is not None
+                    and not autonomy_task.done()
+                ),
             }
             settings = request.app.state.settings
             channel_adapter = request.app.state.wechat_channel

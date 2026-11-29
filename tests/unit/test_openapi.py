@@ -32,6 +32,8 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/auth/logout", "post"),
         ("/readyz", "get"),
         ("/v1/admin/overview", "get"),
+        ("/v1/admin/server-policy", "get"),
+        ("/v1/admin/server-policy", "put"),
         ("/v1/admin/autonomy-profile", "get"),
         ("/v1/admin/autonomy-profile", "put"),
         ("/v1/admin/audit", "get"),

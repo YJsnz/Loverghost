@@ -143,6 +143,12 @@ def _ceiling_values(settings: Settings) -> dict[str, object]:
             "enabled": settings.web_read.enabled,
             "max_reads_daily": settings.web_read.max_reads_daily,
         },
+        "web_search": {
+            "enabled": settings.web_search.enabled,
+            "max_queries_daily": settings.web_search.max_queries_daily,
+            "max_queries_monthly": settings.web_search.max_queries_monthly,
+            "estimated_cost_micro_cny_per_query": settings.web_search.estimated_cost_micro_cny_per_query,
+        },
         "budget": {
             "daily_micro": settings.budget.daily_micro,
             "monthly_micro": settings.budget.monthly_micro,

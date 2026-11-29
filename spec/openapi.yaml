@@ -234,6 +234,70 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/admin/server-policy:
+    get:
+      summary: Read server-wide permission ceilings for the mobile administrator
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Persisted ceilings and server-side integration availability
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServerPolicySnapshot'}
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+    put:
+      summary: Update server-wide permission ceilings within code-defined hard limits
+      security:
+      - sessionCookie: []
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ServerPolicyUpdate'}
+      responses:
+        '200':
+          description: Server ceilings saved, audited and applied to the current runtime
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServerPolicySnapshot'}
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '403':
+          description: CSRF token mismatch
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '409':
+          description: Stale revision or unavailable server credential for an enabled integration
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '422':
+          description: Invalid policy fields or values outside the server hard limits
+        '503':
+          description: Policy persisted but could not be applied until the server is restarted
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
   /v1/admin/autonomy-profile:
     get:
       summary: Read effective autonomy preferences and server limits
@@ -1583,6 +1647,56 @@ components:
         model_calls: {type: object, additionalProperties: {type: integer, minimum: 0}}
         management: {$ref: '#/components/schemas/ManagementSnapshot'}
       required: [status, schema_version, restore_quarantined, workers, budgets, events, outbox, tool_runs, model_calls, management]
+    ServerPolicy:
+      type: object
+      additionalProperties: false
+      properties:
+        autonomy_enabled: {type: boolean, default: false}
+        allowed_categories:
+          type: array
+          maxItems: 6
+          uniqueItems: true
+          items: {type: string, enum: [cognitive_research, cognitive_share, learning_practice, world_followup, intention_reminder, memory_consolidation]}
+        max_nonessential_messages_daily: {type: integer, minimum: 0, maximum: 20}
+        minimum_interval_minutes: {type: integer, minimum: 0, maximum: 10080}
+        quiet_start: {type: string, pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$', default: '22:30'}
+        quiet_end: {type: string, pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$', default: '08:00'}
+        learning_enabled: {type: boolean, default: false}
+        max_learning_tasks_daily: {type: integer, minimum: 0, maximum: 20}
+        web_read_enabled: {type: boolean, default: false}
+        max_web_reads_daily: {type: integer, minimum: 0, maximum: 100}
+        web_search_enabled: {type: boolean, default: false}
+        max_search_queries_daily: {type: integer, minimum: 0, maximum: 1}
+        max_search_queries_monthly: {type: integer, minimum: 0, maximum: 20}
+        wechat_enabled: {type: boolean, default: false}
+        wechat_proactive_enabled: {type: boolean, default: false}
+        daily_model_budget_micro: {type: integer, minimum: 0, maximum: 15000000}
+        monthly_model_budget_micro: {type: integer, minimum: 0, maximum: 15000000}
+      required: [max_nonessential_messages_daily, minimum_interval_minutes, max_learning_tasks_daily, max_web_reads_daily, max_search_queries_daily, max_search_queries_monthly, daily_model_budget_micro, monthly_model_budget_micro]
+    ServerPolicyCapabilities:
+      type: object
+      additionalProperties: false
+      properties:
+        wechat_credentials_available: {type: boolean}
+        brave_search_key_available: {type: boolean}
+      required: [wechat_credentials_available, brave_search_key_available]
+    ServerPolicySnapshot:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: {type: integer, minimum: 0}
+        state: {type: string, enum: [default, configured]}
+        policy: {$ref: '#/components/schemas/ServerPolicy'}
+        capabilities: {$ref: '#/components/schemas/ServerPolicyCapabilities'}
+        cancelled_pending_count: {type: integer, minimum: 0, default: 0}
+      required: [revision, state, policy, capabilities]
+    ServerPolicyUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: {type: integer, minimum: 0}
+        policy: {$ref: '#/components/schemas/ServerPolicy'}
+      required: [revision, policy]
     AutonomyProfile:
       type: object
       additionalProperties: false

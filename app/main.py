@@ -14,6 +14,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.admin.api import register_admin_routes
+from app.admin.server_policy import (
+    ServerPolicy,
+    apply_server_policy,
+    read_server_policy,
+    server_policy_capabilities,
+)
 from app.autonomy.api import register_autonomy_routes
 from app.autonomy.worker import AutonomyWorker
 from app.autonomy.intentions import recover_wechat_outbox
@@ -99,12 +105,77 @@ def create_app(
         provider=worker.provider,
         settings=app_settings,
     )
+    runtime = {
+        "stop": None,
+        "autonomy_stop": None,
+        "wechat_started": False,
+    }
+
+    def sync_runtime_workers() -> None:
+        worker.daily_budget_micro = app_settings.budget.daily_micro
+        worker.monthly_budget_micro = app_settings.budget.monthly_micro
+        autonomy_worker.enabled = (
+            app_settings.autonomy.enabled and not app.state.restore_quarantined
+        )
+        autonomy_worker.budget_available_micro = app_settings.budget.daily_micro
+        autonomy_worker.notify_threshold = app_settings.autonomy.notify_threshold
+        autonomy_worker.wechat_proactive_enabled = (
+            app_settings.channels.wechat_enabled
+            and app_settings.channels.wechat_proactive_enabled
+        )
+        autonomy_worker.share_channel = (
+            "personal_wechat"
+            if autonomy_worker.wechat_proactive_enabled
+            else None
+        )
+        research_worker.search_provider = create_web_search_provider(app_settings)
+
+    async def apply_runtime_server_policy(policy: ServerPolicy) -> None:
+        previous_wechat_enabled = app_settings.channels.wechat_enabled
+        apply_server_policy(app_settings, policy)
+        sync_runtime_workers()
+        if runtime["stop"] is None:
+            return
+
+        if (
+            previous_wechat_enabled
+            and not app_settings.channels.wechat_enabled
+            and runtime["wechat_started"]
+        ):
+            await channel_adapter.close()
+            runtime["wechat_started"] = False
+
+        task = app.state.autonomy_worker_task
+        if autonomy_worker.enabled and (task is None or task.done()):
+            autonomy_stop = asyncio.Event()
+            runtime["autonomy_stop"] = autonomy_stop
+            task = asyncio.create_task(
+                autonomy_worker.serve(autonomy_stop), name="loverghost-autonomy-worker"
+            )
+            app.state.autonomy_worker_task = task
+        elif not autonomy_worker.enabled and task is not None:
+            autonomy_stop = runtime["autonomy_stop"]
+            if autonomy_stop is not None:
+                autonomy_stop.set()
+            await task
+            app.state.autonomy_worker_task = None
+            runtime["autonomy_stop"] = None
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         _app.state.started_monotonic = time.monotonic()
         connection = open_database(database_path)
         try:
+            policy_snapshot = read_server_policy(
+                connection,
+                settings=app_settings,
+                capabilities=server_policy_capabilities(
+                    wechat_credentials_path=getattr(
+                        channel_adapter, "credentials_path", None
+                    ),
+                ),
+            )
+            apply_server_policy(app_settings, policy_snapshot.policy)
             recover_unknown_deliveries(connection, channel="personal_wechat")
             recover_wechat_outbox(connection, now=app_clock.now())
             has_care_drafts = connection.execute(
@@ -121,21 +192,13 @@ def create_app(
             quarantine = False
         finally:
             connection.close()
+        _app.state.restore_quarantined = quarantine
+        sync_runtime_workers()
         autonomy_worker.enabled = app_settings.autonomy.enabled and not quarantine
         if not quarantine:
             research_worker.recover()
-        _app.state.restore_quarantined = quarantine
         stop = asyncio.Event()
-        worker_task = asyncio.create_task(worker.serve(stop), name="loverghost-chat-worker")
-        autonomy_task = None
-        _app.state.chat_worker_task = worker_task
-        if autonomy_worker.enabled:
-            autonomy_task = asyncio.create_task(
-                autonomy_worker.serve(stop), name="loverghost-autonomy-worker"
-            )
-        _app.state.autonomy_worker_task = autonomy_task
-        wechat_started = False
-
+        runtime["stop"] = stop
         async def handle_wechat_inbound(message: InboundMessage) -> None:
             connection = open_database(database_path)
             try:
@@ -213,24 +276,40 @@ def create_app(
                 finally:
                     connection.close()
 
+        worker_task = asyncio.create_task(worker.serve(stop), name="loverghost-chat-worker")
+        _app.state.chat_worker_task = worker_task
+        if autonomy_worker.enabled:
+            autonomy_stop = asyncio.Event()
+            runtime["autonomy_stop"] = autonomy_stop
+            _app.state.autonomy_worker_task = asyncio.create_task(
+                autonomy_worker.serve(autonomy_stop), name="loverghost-autonomy-worker"
+            )
+        else:
+            _app.state.autonomy_worker_task = None
         try:
             if app_settings.channels.wechat_enabled and not quarantine:
                 await channel_adapter.start(handle_wechat_inbound)
-                wechat_started = True
+                runtime["wechat_started"] = True
             yield
         finally:
             stop.set()
-            if wechat_started:
+            autonomy_stop = runtime["autonomy_stop"]
+            if autonomy_stop is not None:
+                autonomy_stop.set()
+            if runtime["wechat_started"]:
                 await channel_adapter.close()
             worker_task.cancel()
             with suppress(asyncio.CancelledError):
                 await worker_task
+            autonomy_task = _app.state.autonomy_worker_task
             if autonomy_task is not None:
-                autonomy_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await autonomy_task
             _app.state.chat_worker_task = None
             _app.state.autonomy_worker_task = None
+            runtime["stop"] = None
+            runtime["autonomy_stop"] = None
+            runtime["wechat_started"] = False
 
     app = FastAPI(
         title="LoverGhost",
@@ -244,6 +323,7 @@ def create_app(
     app.state.chat_worker = worker
     app.state.autonomy_worker = autonomy_worker
     app.state.wechat_channel = channel_adapter
+    app.state.apply_server_policy = apply_runtime_server_policy
     app.state.chat_worker_task = None
     app.state.autonomy_worker_task = None
     app.state.restore_quarantined = False
