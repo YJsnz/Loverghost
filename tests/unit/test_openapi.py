@@ -76,6 +76,7 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/learning/tasks/{task_id}/attempts", "post"),
         ("/v1/skills", "get"),
         ("/v1/skills", "post"),
+        ("/v1/skills/{skill_id}/{version}/preview", "post"),
         ("/v1/skills/{skill_id}/{version}/evaluate", "post"),
         ("/v1/skills/{skill_id}/{version}/approve", "post"),
         ("/v1/skills/{skill_id}/{version}/activate", "post"),
@@ -107,6 +108,8 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "PublicSourceRecord" in contract["components"]["schemas"]
     assert "LearningTaskRecord" in contract["components"]["schemas"]
     assert "SkillRecord" in contract["components"]["schemas"]
+    assert "SkillPreviewRequest" in contract["components"]["schemas"]
+    assert "SkillPreviewResponse" in contract["components"]["schemas"]
     assert "AdminOverview" in contract["components"]["schemas"]
     assert "AutonomyProfile" in contract["components"]["schemas"]
     assert "AutonomyProfileLimits" in contract["components"]["schemas"]
@@ -154,6 +157,7 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/learning/tasks/{task_id}/resume", "post"),
         ("/v1/learning/tasks/{task_id}/attempts", "post"),
         ("/v1/skills", "post"),
+        ("/v1/skills/{skill_id}/{version}/preview", "post"),
         ("/v1/skills/{skill_id}/{version}/evaluate", "post"),
         ("/v1/skills/{skill_id}/{version}/approve", "post"),
         ("/v1/skills/{skill_id}/{version}/activate", "post"),

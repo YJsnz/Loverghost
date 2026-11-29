@@ -129,5 +129,18 @@ class SkillEvaluation(StrictSchema):
     execution_enabled: Literal[False]
 
 
+class SkillPreviewRequest(StrictSchema):
+    text: str = Field(max_length=12000)
+
+
+class SkillPreviewResponse(StrictSchema):
+    skill_id: str
+    version: int
+    preview: str = Field(max_length=3000)
+    input_chars: int = Field(ge=0, le=12000)
+    output_chars: int = Field(ge=0, le=3000)
+    execution_enabled: Literal[False]
+
+
 class SkillRollbackRequest(StrictSchema):
     version: int = Field(ge=1)

@@ -218,6 +218,40 @@ def _run_safe_excerpt_dsl(text: str, max_chars: int) -> str:
     return re.sub(r"\s+", " ", text).strip()[:max_chars]
 
 
+def preview_skill(
+    connection: sqlite3.Connection,
+    *,
+    skill_id: str,
+    version: int,
+    text: str,
+    now: datetime,
+) -> dict[str, Any]:
+    row = _load_skill(connection, skill_id, version)
+    if row["status"] not in {"approved", "active"}:
+        raise GrowthConflict("skill must be approved for a manual preview")
+    approval = connection.execute(
+        "SELECT action_hash,scope_json,status,expires_at FROM approvals WHERE id=?",
+        (row["approval_id"],),
+    ).fetchone() if row["approval_id"] else None
+    if approval is None or not _approval_is_valid(approval, row, now):
+        raise GrowthConflict("skill approval hash or expiry is invalid")
+    manifest = json.loads(row["manifest_json"])
+    if set(manifest) != {"dsl", "max_chars"} or manifest["dsl"] != "safe_text_excerpt.v1":
+        raise GrowthConflict("unsupported skill DSL")
+    max_chars = manifest["max_chars"]
+    if type(max_chars) is not int or not 1 <= max_chars <= 3000:
+        raise GrowthConflict("invalid bounded DSL parameters")
+    preview = _run_safe_excerpt_dsl(text, max_chars)
+    return {
+        "skill_id": skill_id,
+        "version": version,
+        "preview": preview,
+        "input_chars": len(text),
+        "output_chars": len(preview),
+        "execution_enabled": False,
+    }
+
+
 def approve_skill(
     connection: sqlite3.Connection,
     *,

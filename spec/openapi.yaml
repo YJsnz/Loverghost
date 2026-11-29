@@ -1367,6 +1367,30 @@ paths:
         '401': {description: Unauthorized}
         '403': {description: CSRF failed}
         '409': {description: Idempotency conflict}
+  /v1/skills/{skill_id}/{version}/preview:
+    post:
+      summary: Preview input with a manually approved bounded text skill without saving it
+      parameters:
+      - {name: skill_id, in: path, required: true, schema: {type: string, minLength: 1, maxLength: 80}}
+      - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SkillPreviewRequest'}
+      responses:
+        '200':
+          description: Bounded preview returned; input and result are not persisted and runtime remains disabled
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkillPreviewResponse'}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF failed}
+        '404': {description: Skill version not found}
+        '409': {description: Skill is not approved or approval is invalid}
+        '400': {description: Request body exceeds the server limit}
+        '422': {description: Input exceeds the maximum length}
   /v1/skills/{skill_id}/{version}/evaluate:
     post:
       summary: Evaluate a candidate against ten fixed cases
@@ -2128,6 +2152,23 @@ components:
         security_passed: {type: integer, minimum: 0}
         execution_enabled: {type: boolean, const: false}
       required: [skill_id, version, status, cases, passed, success_rate, security_passed, execution_enabled]
+    SkillPreviewRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        text: {type: string, maxLength: 12000}
+      required: [text]
+    SkillPreviewResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        skill_id: {type: string}
+        version: {type: integer, minimum: 1}
+        preview: {type: string, maxLength: 3000}
+        input_chars: {type: integer, minimum: 0, maximum: 12000}
+        output_chars: {type: integer, minimum: 0, maximum: 3000}
+        execution_enabled: {type: boolean, const: false}
+      required: [skill_id, version, preview, input_chars, output_chars, execution_enabled]
     SkillRollbackRequest:
       type: object
       additionalProperties: false

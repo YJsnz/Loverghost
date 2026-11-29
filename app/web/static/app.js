@@ -1344,6 +1344,50 @@ function skillActionButton(container, label, handler) {
   container.append(button);
 }
 
+function renderSkillPreviewForm(skill, root) {
+  const form = document.createElement("form");
+  form.className = "growth-form skill-preview-form";
+  const inputId = `skill-preview-${skill.skill_id}-${skill.version}`;
+  const label = document.createElement("label");
+  label.htmlFor = inputId;
+  label.textContent = "手动试用文本（输入和结果不会保存）";
+  const input = document.createElement("textarea");
+  input.id = inputId;
+  input.name = "text";
+  input.maxLength = 12000;
+  input.rows = 3;
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "primary-button";
+  submit.textContent = "预览文本";
+  const output = document.createElement("pre");
+  output.className = "growth-excerpt skill-preview-result";
+  output.setAttribute("aria-live", "polite");
+  output.hidden = true;
+  form.append(label, input, submit, output);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    output.hidden = true;
+    try {
+      const preview = await memoryRequest(`${root}/preview`, {
+        method: "POST",
+        body: JSON.stringify({ text: input.value }),
+      });
+      output.textContent = preview.preview;
+      output.hidden = false;
+      setGrowthNotice(
+        `手动预览完成：处理 ${preview.input_chars} 个字符，结果未保存，生产运行仍关闭。`,
+      );
+    } catch (error) {
+      setGrowthNotice(error.message || "无法预览该技能。", "error");
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  return form;
+}
+
 function renderSkill(skill) {
   const item = document.createElement("li");
   item.className = "growth-record";
@@ -1369,6 +1413,9 @@ function renderSkill(skill) {
   const actions = document.createElement("div");
   actions.className = "growth-actions";
   const root = `/v1/skills/${encodeURIComponent(skill.skill_id)}/${skill.version}`;
+  if (skill.status === "approved" || skill.status === "active") {
+    item.append(renderSkillPreviewForm(skill, root));
+  }
   if (skill.status === "candidate") {
     skillActionButton(actions, "运行固定评估", async () => {
       const result = await growthPost(`${root}/evaluate`, undefined, "evaluate");

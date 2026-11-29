@@ -1,4 +1,4 @@
-const CACHE_NAME = "loverghost-shell-v13";
+const CACHE_NAME = "loverghost-shell-v14";
 const SHELL_ASSETS = [
   "/",
   "/manifest.webmanifest",

@@ -60,7 +60,7 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
 
     service_worker = client.get("/sw.js")
     assert service_worker.status_code == 200
-    assert 'const CACHE_NAME = "loverghost-shell-v13"' in service_worker.text
+    assert 'const CACHE_NAME = "loverghost-shell-v14"' in service_worker.text
     assert service_worker.headers["service-worker-allowed"] == "/"
     assert "url.pathname.startsWith(\"/v1/\")" in service_worker.text
     assert '"/v1/admin/overview"' not in service_worker.text
@@ -119,6 +119,8 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert 'review.overview.metrics' in script.text
     assert 'review.overview.status_timeline' in script.text
     assert 'className = "life-review-timeline"' in script.text
+    assert 'function renderSkillPreviewForm(skill, root)' in script.text
+    assert 'memoryRequest(`${root}/preview`' in script.text
     assert 'status_change' in script.text
     assert "状态变化或观察" in script.text
     assert 'lifeReviewSourceLabel(sourceType)' in script.text

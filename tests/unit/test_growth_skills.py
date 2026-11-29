@@ -112,6 +112,85 @@ def test_candidate_passes_fixed_tests_but_production_execution_is_denied(tmp_pat
         connection.close()
 
 
+def test_approved_skill_manual_preview_is_bounded_and_not_persisted(tmp_path) -> None:
+    database = tmp_path / "skill-preview.db"
+    with _client(database) as client:
+        assert client.post(
+            "/v1/skills/preview_excerpt/1/preview", json={"text": "secret"}
+        ).status_code == 401
+        csrf = client.post("/v1/auth/login", json={"password": PASSWORD}).json()["csrf_token"]
+        skill = _create(client, csrf, "preview-create", skill_id="preview_excerpt", max_chars=80)
+
+        candidate_preview = client.post(
+            "/v1/skills/preview_excerpt/1/preview",
+            json={"text": "only approved skills preview"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert candidate_preview.status_code == 409
+        assert candidate_preview.json()["error"]["code"] == "skill_preview_conflict"
+        assert client.post(
+            "/v1/skills/preview_excerpt/1/preview",
+            json={"text": "only approved skills preview"},
+            headers={"X-CSRF-Token": "invalid"},
+        ).status_code == 403
+
+        _evaluate(client, csrf, skill, "preview-evaluate")
+        approved = client.post(
+            "/v1/skills/preview_excerpt/1/approve",
+            headers=_headers(csrf, "preview-approve"),
+        )
+        assert approved.status_code == 200
+        malicious_text = "<img src=x onerror=alert(1)>  Hello\tworld"
+        oversized = client.post(
+            "/v1/skills/preview_excerpt/1/preview",
+            json={"text": "x" * 12001},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert oversized.status_code == 400
+
+        connection = open_database(database)
+        try:
+            before_audit = connection.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
+            before_requests = connection.execute(
+                "SELECT COUNT(*) FROM growth_mutation_requests"
+            ).fetchone()[0]
+        finally:
+            connection.close()
+
+        response = client.post(
+            "/v1/skills/preview_excerpt/1/preview",
+            json={"text": malicious_text},
+            headers={"X-CSRF-Token": csrf},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == {
+            "skill_id": "preview_excerpt",
+            "version": 1,
+            "preview": "<img src=x onerror=alert(1)> Hello world",
+            "input_chars": len(malicious_text),
+            "output_chars": len("<img src=x onerror=alert(1)> Hello world"),
+            "execution_enabled": False,
+        }
+
+        connection = open_database(database)
+        try:
+            assert connection.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == before_audit
+            assert connection.execute(
+                "SELECT COUNT(*) FROM growth_mutation_requests"
+            ).fetchone()[0] == before_requests
+            assert connection.execute("SELECT COUNT(*) FROM tool_runs").fetchone()[0] == 0
+            assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
+            persisted_text = connection.execute(
+                "SELECT COUNT(*) FROM growth_mutation_requests WHERE result_json LIKE ?",
+                (f"%{malicious_text}%",),
+            ).fetchone()[0]
+            assert persisted_text == 0
+        finally:
+            connection.close()
+
+
 def test_approval_binds_hash_scope_and_expiry_and_allows_version_rollback(tmp_path) -> None:
     database = tmp_path / "lifeagent.db"
     with _client(database) as client:
@@ -235,3 +314,45 @@ def test_activation_rejects_tampered_or_expired_approval(tmp_path, tamper: str) 
         )
         assert activation.status_code == 409
         assert client.get("/v1/skills").json()["skills"][0]["status"] == "approved"
+
+
+@pytest.mark.parametrize("tamper", ["scope", "hash", "expired"])
+def test_manual_preview_rejects_tampered_or_expired_approval(tmp_path, tamper: str) -> None:
+    database = tmp_path / f"skill-preview-{tamper}.db"
+    with _client(database) as client:
+        csrf = client.post("/v1/auth/login", json={"password": PASSWORD}).json()["csrf_token"]
+        skill = _create(client, csrf, f"preview-create-{tamper}", skill_id=f"preview_{tamper}")
+        _evaluate(client, csrf, skill, f"preview-eval-{tamper}")
+        approved = client.post(
+            f"/v1/skills/{skill['skill_id']}/1/approve",
+            headers=_headers(csrf, f"preview-approve-{tamper}"),
+        )
+        assert approved.status_code == 200
+
+        connection = open_database(database)
+        try:
+            if tamper == "scope":
+                connection.execute(
+                    "UPDATE approvals SET scope_json=? WHERE id=?",
+                    ('{"execution_enabled":true}', approved.json()["approval_id"]),
+                )
+            elif tamper == "hash":
+                connection.execute(
+                    "UPDATE approvals SET action_hash=? WHERE id=?",
+                    ("0" * 64, approved.json()["approval_id"]),
+                )
+            else:
+                connection.execute(
+                    "UPDATE approvals SET expires_at=? WHERE id=?",
+                    ("2026-06-03T11:59:59+00:00", approved.json()["approval_id"]),
+                )
+        finally:
+            connection.close()
+
+        response = client.post(
+            f"/v1/skills/{skill['skill_id']}/1/preview",
+            json={"text": "should not preview"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "skill_preview_conflict"

@@ -214,3 +214,33 @@ def test_mobile_life_review_shows_source_linked_local_status_timeline(
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
         assert page_errors == []
         assert resource_failures == []
+
+
+@pytest.mark.browser_e2e
+def test_mobile_growth_panel_can_preview_only_manually_approved_skill(
+    mobile_server: str,
+) -> None:
+    with mobile_page(mobile_server) as (page, page_errors, resource_failures):
+        page.locator("#growth-tab").click()
+        page.locator("#skill-id").fill("mobile_preview")
+        page.locator("#skill-name").fill("合成文本摘录")
+        page.locator("#skill-max-chars").fill("120")
+        page.locator("#skill-create-form button[type='submit']").click()
+
+        skill = page.locator("#skill-list .growth-record").filter(has_text="合成文本摘录")
+        expect(skill).to_contain_text("待评估")
+        skill.get_by_role("button", name="运行固定评估").click()
+        expect(skill).to_contain_text("待人工审核")
+        skill.get_by_role("button", name="人工批准此版本").click()
+        expect(skill.locator(".skill-preview-form")).to_be_visible()
+
+        source = "<img src=x onerror=alert(1)> Hello <b>world</b>"
+        skill.locator(".skill-preview-form textarea").fill(source)
+        skill.get_by_role("button", name="预览文本").click()
+        output = skill.locator(".skill-preview-result")
+        expect(output).to_have_text("<img src=x onerror=alert(1)> Hello <b>world</b>")
+        expect(output.locator("img, b")).to_have_count(0)
+        expect(skill).to_contain_text("输入和结果不会保存")
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+        assert page_errors == []
+        assert resource_failures == []

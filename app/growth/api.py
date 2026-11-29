@@ -17,6 +17,8 @@ from app.growth.schemas import (
     SkillCreateRequest,
     SkillEvaluation,
     SkillList,
+    SkillPreviewRequest,
+    SkillPreviewResponse,
     SkillRecord,
     SkillRollbackRequest,
     ToolRunList,
@@ -40,6 +42,7 @@ from app.growth.skills import (
     deny_skill_execution,
     evaluate_skill,
     list_skills,
+    preview_skill,
     rollback_skill,
 )
 from app.growth.sources import (
@@ -422,6 +425,41 @@ def register_growth_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> N
             connection.close()
         response.headers["Cache-Control"] = "no-store"
         return SkillList(skills=skills)
+
+    @app.post(
+        "/v1/skills/{skill_id}/{version}/preview",
+        response_model=SkillPreviewResponse,
+        summary="对已批准技能进行不保存的受限文本预览",
+    )
+    def preview_skill_candidate(
+        payload: SkillPreviewRequest,
+        request: Request,
+        response: Response,
+        skill_id: str = PathParameter(..., min_length=1, max_length=80),
+        version: int = PathParameter(..., ge=1),
+    ) -> SkillPreviewResponse | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            if not request_csrf_is_valid(session, request):
+                return error_response(403, "csrf_invalid", "CSRF 令牌无效")
+            result = preview_skill(
+                connection,
+                skill_id=skill_id,
+                version=version,
+                text=payload.text,
+                now=clock.now(),
+            )
+        except SkillNotFound:
+            return error_response(404, "skill_not_found", "没有找到该技能版本")
+        except GrowthConflict:
+            return error_response(409, "skill_preview_conflict", "技能未获批准或批准已失效")
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return SkillPreviewResponse(**result)
 
     @app.post("/v1/skills", status_code=201, response_model=SkillRecord, summary="创建受限 DSL 技能候选")
     def create_skill_candidate(
