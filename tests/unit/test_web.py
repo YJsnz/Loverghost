@@ -60,7 +60,7 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
 
     service_worker = client.get("/sw.js")
     assert service_worker.status_code == 200
-    assert 'const CACHE_NAME = "loverghost-shell-v11"' in service_worker.text
+    assert 'const CACHE_NAME = "loverghost-shell-v12"' in service_worker.text
     assert service_worker.headers["service-worker-allowed"] == "/"
     assert "url.pathname.startsWith(\"/v1/\")" in service_worker.text
     assert '"/v1/admin/overview"' not in service_worker.text
@@ -101,6 +101,10 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert 'changeIntention(entry.intention, "complete", complete, { refreshDashboard: true })' in script.text
     assert 'complete.textContent = "确认日程已完成"' in script.text
     assert 'changeWorldEventStatus(entry.event, "completed", complete, { refreshDashboard: true })' in script.text
+    assert 'void openDashboardEditor("world_event", entry.event.id, edit.textContent)' in script.text
+    assert 'void openDashboardEditor("intention", entry.intention.id, edit.textContent)' in script.text
+    assert 'async function openDashboardEditor(sourceType, sourceId, actionLabel)' in script.text
+    assert 'memoryRequest("/v1/intentions?limit=100")' in script.text
     assert "function localDateTimeToUtc(value)" in script.text
     assert 'form.get(precision === "month" ? "start_month" : "start_date")' in script.text
     assert "function openDashboardQuickAction(action)" in script.text

@@ -271,11 +271,12 @@ function setWorkspace(tab) {
   cognitionTab.setAttribute("aria-selected", String(showCognition));
   growthTab.setAttribute("aria-selected", String(showGrowth));
   adminTab.setAttribute("aria-selected", String(showAdmin));
-  if (showMemories) void loadMemories();
-  if (showState) void loadWorldState();
-  if (showCognition) void loadCognition();
-  if (showGrowth) void loadGrowth();
-  if (showAdmin) void loadAdmin();
+  if (showMemories) return loadMemories();
+  if (showState) return loadWorldState();
+  if (showCognition) return loadCognition();
+  if (showGrowth) return loadGrowth();
+  if (showAdmin) return loadAdmin();
+  return Promise.resolve();
 }
 
 function setMemoryNotice(message, kind = "normal") {
@@ -893,7 +894,7 @@ async function loadWorldState() {
     const [state, events, intentions, lifeRecords] = await Promise.all([
       memoryRequest("/v1/state"),
       memoryRequest("/v1/world/events?limit=100"),
-      memoryRequest("/v1/intentions?limit=50"),
+      memoryRequest("/v1/intentions?limit=100"),
       memoryRequest("/v1/life-records?limit=50"),
     ]);
     stateIdentity.textContent = `${state.identity_id} · ${state.persona_version} · 修订 ${state.revision}`;
@@ -1706,6 +1707,7 @@ function dashboardWorldEventEntries(events, now, timezone) {
         meta: date + " · " + (event.timezone || timezone),
         state,
         event,
+        canEdit: ["planned", "ongoing", "unknown"].includes(event.status),
         canConfirmComplete: ["planned", "ongoing"].includes(event.status),
       };
     });
@@ -1736,6 +1738,7 @@ function dashboardIntentionEntries(intentions, now, timezone) {
         + " · " + formatDashboardDueDate(intention.due_at, timezone),
       state: ({ proposed: "待确认", ready: "待处理", running: "进行中", waiting: "等待中", blocked: "受阻", paused: "已暂停" })[intention.status] || intention.status,
       intention,
+      canEdit: intention.origin === "user" && ["proposed", "ready", "paused"].includes(intention.status),
       canConfirmComplete: ["ready", "running", "waiting", "blocked", "paused"].includes(intention.status),
     }));
 }
@@ -1759,9 +1762,31 @@ function appendDashboardTodayGroup(title, entries) {
     meta.textContent = entry.meta;
     top.append(itemTitle, state);
     item.append(top, meta);
+    const actions = document.createElement("div");
+    actions.className = "dashboard-today-actions";
+    if (entry.canEdit && entry.event) {
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "dashboard-today-action";
+      edit.textContent = "编辑 / 改期";
+      edit.setAttribute("aria-label", `编辑或改期：${entry.title}`);
+      edit.addEventListener("click", () => {
+        void openDashboardEditor("world_event", entry.event.id, edit.textContent);
+      });
+      actions.append(edit);
+    }
+    if (entry.canEdit && entry.intention) {
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "dashboard-today-action";
+      edit.textContent = "编辑待办";
+      edit.setAttribute("aria-label", `编辑待办：${entry.title}`);
+      edit.addEventListener("click", () => {
+        void openDashboardEditor("intention", entry.intention.id, edit.textContent);
+      });
+      actions.append(edit);
+    }
     if (entry.canConfirmComplete && entry.intention) {
-      const actions = document.createElement("div");
-      actions.className = "dashboard-today-actions";
       const complete = document.createElement("button");
       complete.type = "button";
       complete.className = "dashboard-today-action";
@@ -1771,10 +1796,8 @@ function appendDashboardTodayGroup(title, entries) {
         void changeIntention(entry.intention, "complete", complete, { refreshDashboard: true });
       });
       actions.append(complete);
-      item.append(actions);
-    } else if (entry.canConfirmComplete && entry.event) {
-      const actions = document.createElement("div");
-      actions.className = "dashboard-today-actions";
+    }
+    if (entry.canConfirmComplete && entry.event) {
       const complete = document.createElement("button");
       complete.type = "button";
       complete.className = "dashboard-today-action";
@@ -1784,8 +1807,8 @@ function appendDashboardTodayGroup(title, entries) {
         void changeWorldEventStatus(entry.event, "completed", complete, { refreshDashboard: true });
       });
       actions.append(complete);
-      item.append(actions);
     }
+    if (actions.childElementCount) item.append(actions);
     list.append(item);
   }
   section.append(heading, list);
@@ -1850,6 +1873,28 @@ function openDashboardQuickAction(action) {
     focusTarget.scrollIntoView({ block: "center", behavior: "smooth" });
     focusTarget.focus({ preventScroll: true });
   });
+}
+
+async function openDashboardEditor(sourceType, sourceId, actionLabel) {
+  await setWorkspace("state");
+  const card = Array.from(document.querySelectorAll("[data-life-review-source-type]"))
+    .find((candidate) => candidate.dataset.lifeReviewSourceType === sourceType
+      && candidate.dataset.lifeReviewSourceId === sourceId);
+  if (!card) {
+    setStateNotice("没有找到这项安排，请刷新后重试。", "error");
+    return;
+  }
+  const disclosure = card.closest("details");
+  if (disclosure) disclosure.open = true;
+  const editButton = Array.from(card.querySelectorAll("button"))
+    .find((button) => button.textContent.trim() === actionLabel);
+  card.scrollIntoView({ block: "center", behavior: "smooth" });
+  if (!editButton) {
+    setStateNotice("此事项当前状态不支持编辑。", "error");
+    return;
+  }
+  editButton.focus();
+  editButton.click();
 }
 
 function renderAdminAudit(entry) {
