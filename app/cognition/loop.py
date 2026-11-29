@@ -281,11 +281,14 @@ def cognitive_tick(
                 ),
                 'thought_id': thought['id'],
             }
+            progress_note = thought['note'] if thought.get('source_research_id') else (
+                '已检查本地关联；需要新证据或人工确认后继续。'
+                if selected == 'associate'
+                else '本轮选择继续整理当前问题，等待新证据或人工确认。'
+            )
             connection.execute("UPDATE thought_pool SET status='prepared',note=?,updated_at=? WHERE id=?",
                                (
-                                   '已检查本地关联；需要新证据或人工确认后继续。'
-                                   if selected == 'associate'
-                                   else '本轮选择继续整理当前问题，等待新证据或人工确认。',
+                                   progress_note,
                                    utc_text(now), thought['id'],
                                ))
             drives.energy=max(0.0,drives.energy-0.05)

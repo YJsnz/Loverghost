@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from app.cognition.loop import cognitive_tick
-from app.cognition.thought_pool import list_thoughts
+from app.cognition.thought_pool import list_thoughts, materialize_research_questions
 from app.autonomy.intentions import process_due_intentions
 from app.storage.db import migrate, open_database
 
@@ -116,6 +116,91 @@ def _queue_research(connection, *, thought_id, research_id='approved-research'):
             NOW.isoformat(),
         ),
     )
+
+
+def _complete_research_with_evidence(connection, *, research_id='approved-research', thought_id):
+    tool_run_id = 'synthetic-tool-run'
+    source_id = 'synthetic-public-source'
+    connection.execute(
+        "INSERT INTO tool_runs(id,tool_name,tool_version,args_hash,status,result_ref,evidence_json,started_at,finished_at) "
+        "VALUES (?,'public_https_read','1','synthetic-hash','succeeded',?, ?, ?, ?)",
+        (tool_run_id,f'public_source:{source_id}',json.dumps([
+            {'kind':'public_source','id':source_id,'sha256':'a'*64}
+        ]),NOW.isoformat(),NOW.isoformat()),
+    )
+    connection.execute(
+        "INSERT INTO public_sources(id,source_url,title,excerpt,content_sha256,tool_run_id,fetched_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (source_id,'https://example.org/article','合成资料','不含私人数据','a'*64,tool_run_id,NOW.isoformat()),
+    )
+    _queue_research(connection,thought_id=thought_id,research_id=research_id)
+    connection.execute(
+        "UPDATE cognitive_research SET status='completed',source_id=?,result_json=? WHERE id=?",
+        (source_id,json.dumps({
+            'summary':'有来源支持的合成结论',
+            'evidence_ids':[tool_run_id],
+            'open_questions':['这种机制如何在资源受限时工作？','怎样验证跨日持续性？'],
+            'next_action':'wait',
+        },ensure_ascii=False),research_id),
+    )
+    return source_id
+
+
+def test_research_open_questions_persist_and_enter_cognitive_competition(tmp_path):
+    path=tmp_path/'research-followups.db'
+    c=open_database(path); migrate(c); seed(c)
+    cognitive_tick(c,now=NOW,enabled=True)
+    parent_id=c.execute('SELECT id FROM thought_pool LIMIT 1').fetchone()[0]
+    _complete_research_with_evidence(c,thought_id=parent_id)
+
+    assert materialize_research_questions(c,research_id='approved-research',now=NOW)==2
+    assert materialize_research_questions(c,research_id='approved-research',now=NOW)==0
+    child=c.execute("SELECT id,note,status,source_research_id,evidence_ids_json,next_activation_at FROM thought_pool "
+                    "WHERE source_research_id='approved-research' ORDER BY id LIMIT 1").fetchone()
+    assert child['note'] in {'这种机制如何在资源受限时工作？','怎样验证跨日持续性？'}
+    assert child['status']=='open'
+    assert child['source_research_id']=='approved-research'
+    assert json.loads(child['evidence_ids_json'])==['synthetic-tool-run']
+    assert datetime.fromisoformat(child['next_activation_at'])==NOW+timedelta(minutes=15)
+    assert c.execute("SELECT count(*) FROM cognitive_research WHERE status='queued'").fetchone()[0]==0
+    child_id=child['id']
+    c.close()
+
+    c=open_database(path)
+    assert any(item['id']==child_id for item in list_thoughts(c,now=NOW+timedelta(minutes=16)))
+    c.execute("UPDATE thought_pool SET status='prepared' WHERE id=?",(parent_id,))
+    c.execute("UPDATE thought_pool SET status='prepared' WHERE source_research_id='approved-research' AND id!=?",(child_id,))
+    choice=cognitive_tick(c,now=NOW+timedelta(minutes=16),enabled=True)
+    assert choice=={'action':'reflect','reason_code':'awaiting_new_evidence','thought_id':child_id}
+    continued=next(item for item in list_thoughts(c,now=NOW+timedelta(minutes=16)) if item['id']==child_id)
+    assert continued['note'] in {'这种机制如何在资源受限时工作？','怎样验证跨日持续性？'}
+    assert continued['source_research_id']=='approved-research'
+    assert continued['evidence_ids']==['synthetic-tool-run']
+    c.close()
+
+
+def test_research_followup_is_withdrawn_when_public_source_is_deleted(tmp_path):
+    c=open_database(tmp_path/'research-followup-delete.db'); migrate(c); seed(c)
+    cognitive_tick(c,now=NOW,enabled=True)
+    parent_id=c.execute('SELECT id FROM thought_pool LIMIT 1').fetchone()[0]
+    _complete_research_with_evidence(c,thought_id=parent_id)
+    assert materialize_research_questions(c,research_id='approved-research',now=NOW)==2
+    c.execute("DELETE FROM public_sources WHERE id='synthetic-public-source'")
+    assert c.execute("SELECT count(*) FROM thought_pool WHERE source_research_id='approved-research'").fetchone()[0]==0
+    assert all(item.get('source_research_id') is None for item in list_thoughts(c,now=NOW))
+    c.close()
+
+
+def test_research_followup_rejects_unverified_evidence_ids(tmp_path):
+    c=open_database(tmp_path/'research-followup-invalid.db'); migrate(c); seed(c)
+    cognitive_tick(c,now=NOW,enabled=True)
+    parent_id=c.execute('SELECT id FROM thought_pool LIMIT 1').fetchone()[0]
+    _complete_research_with_evidence(c,thought_id=parent_id)
+    c.execute("UPDATE cognitive_research SET result_json=json_set(result_json,'$.evidence_ids[0]','forged-id') "
+              "WHERE id='approved-research'")
+    assert materialize_research_questions(c,research_id='approved-research',now=NOW)==0
+    assert c.execute("SELECT count(*) FROM thought_pool WHERE source_research_id IS NOT NULL").fetchone()[0]==0
+    c.close()
 
 
 def test_approved_research_competes_with_reflection_using_current_drives(tmp_path):

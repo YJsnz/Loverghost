@@ -16,6 +16,7 @@ from app.settings import load_settings
 from app.storage.db import migrate, open_database
 from app.cognition.loop import cognitive_tick
 from app.cognition.research import ResearchWorker, approve_research
+from app.providers.deepseek import DeepSeekCallError
 from app.cognition.web_search import SearchHit, WebSearchError
 from app.cognition.sharing import prepare_research_shares
 from app.providers.base import ModelResult
@@ -27,9 +28,11 @@ NOW=datetime(2026,5,1,10,tzinfo=timezone.utc)
 class Provider:
     def __init__(self):
         self.calls=0
+        self.requests=[]
 
     async def generate(self,request):
         self.calls+=1
+        self.requests.append(request)
         data=json.loads(request.messages[-1].content)
         return ModelResult(text=json.dumps({'summary':'合成资料结论','evidence_ids':[data['evidence_id']],
             'open_questions':['合成后续问题'],'next_action':'share'}),provider='mock',model='mock-v1',status='ok')
@@ -37,7 +40,7 @@ class Provider:
 
 class CostedProvider(Provider):
     def __init__(self):
-        self.calls=0
+        super().__init__()
 
     def estimate_cost_micro(self,_input_tokens,_output_tokens):
         return 1
@@ -87,10 +90,12 @@ def test_discovery_search_is_budgeted_then_read_by_existing_evidence_pipeline(tm
     connection.execute("UPDATE cognitive_research SET source_mode='discover',urls_json='[]' WHERE id=?",(identity,))
     connection.close()
     search=FakeSearchProvider()
-    worker=ResearchWorker(path,FakeClock(NOW),settings,CostedProvider(),search_provider=search)
+    provider=CostedProvider()
+    worker=ResearchWorker(path,FakeClock(NOW),settings,provider,search_provider=search)
 
     assert asyncio.run(worker.run_once(research_id=identity))=='completed'
     assert search.calls==[('研究合成问题',3)]
+    assert provider.requests[0].response_format=='json_object'
     connection=open_database(path)
     row=connection.execute(
         "SELECT source_mode,urls_json,status FROM cognitive_research WHERE id=?",(identity,)
@@ -106,6 +111,17 @@ def test_discovery_search_is_budgeted_then_read_by_existing_evidence_pipeline(tm
     }
     assert '研究合成问题' not in search_call['usage_json']
     assert connection.execute("SELECT count(*) FROM tool_runs WHERE status='succeeded'").fetchone()[0]==1
+    followups=connection.execute(
+        "SELECT t.note,t.source_research_id,t.evidence_ids_json,u.status,u.id AS tool_run_id "
+        "FROM thought_pool t JOIN cognitive_research r ON r.id=t.source_research_id "
+        "JOIN public_sources s ON s.id=r.source_id JOIN tool_runs u ON u.id=s.tool_run_id "
+        "WHERE r.id=?",(identity,)
+    ).fetchall()
+    assert len(followups)==1
+    assert followups[0]['note']=='合成后续问题'
+    assert followups[0]['source_research_id']==identity
+    assert json.loads(followups[0]['evidence_ids_json'])==[followups[0]['tool_run_id']]
+    assert followups[0]['status']=='succeeded'
     connection.close()
 
 
@@ -449,6 +465,25 @@ def test_invalid_model_evidence_does_not_create_conclusion_or_share(tmp_path,mon
     c=open_database(path)
     assert c.execute('SELECT result_json FROM cognitive_research').fetchone()[0] is None
     assert c.execute('SELECT count(*) FROM outbox').fetchone()[0]==0
+    c.close()
+
+
+def test_uncertain_model_result_keeps_provider_code_and_is_never_retried(tmp_path,monkeypatch):
+    class Uncertain(CostedProvider):
+        async def generate(self,request):
+            self.calls+=1
+            raise DeepSeekCallError('provider_timeout',uncertain=True)
+
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    provider=Uncertain()
+    worker=ResearchWorker(path,FakeClock(NOW),settings,provider)
+    assert asyncio.run(worker.run_once(research_id=identity))=='unknown'
+    assert asyncio.run(worker.run_once(research_id=identity))=='wait'
+    c=open_database(path)
+    row=c.execute('SELECT status,error_code FROM cognitive_research WHERE id=?',(identity,)).fetchone()
+    assert tuple(row)==('unknown','provider_timeout')
+    assert provider.calls==1
+    assert c.execute("SELECT status FROM model_calls WHERE purpose='cognition'").fetchone()[0]=='uncertain'
     c.close()
 
 
