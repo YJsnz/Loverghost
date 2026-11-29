@@ -227,6 +227,72 @@ def start_learning_task(
         raise
 
 
+def transition_learning_task(
+    connection: sqlite3.Connection,
+    *,
+    task_id: str,
+    action: str,
+    idempotency_key: str,
+    enabled: bool,
+    max_attempts: int,
+    now: datetime,
+) -> dict[str, Any]:
+    if action not in {"pause", "resume"}:
+        raise ValueError("invalid learning task transition")
+    if action == "resume" and not enabled:
+        raise ValueError("learning is disabled")
+    payload = {"task_id": task_id, "action": action}
+    operation = f"learning.{action}"
+    now_text = _utc_text(now)
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        replay = replay_request(
+            connection, operation=operation, idempotency_key=idempotency_key, payload=payload
+        )
+        if replay is not None:
+            connection.commit()
+            return replay
+        task = _load_task(connection, task_id)
+        if action == "pause" and task["status"] in {"proposed", "active"}:
+            status, paused_reason = "paused", "user_paused"
+        elif (
+            action == "resume"
+            and task["status"] == "paused"
+            and task["paused_reason"] == "user_paused"
+            and (task["started_at"] is None or task["attempts"] < max_attempts)
+        ):
+            status = "active" if task["started_at"] is not None else "proposed"
+            paused_reason = None
+        else:
+            raise GrowthConflict("learning task cannot make this transition")
+        connection.execute(
+            "UPDATE learning_tasks SET status=?,paused_reason=?,updated_at=? WHERE id=?",
+            (status, paused_reason, now_text, task_id),
+        )
+        result = _row_record(_load_task(connection, task_id))
+        save_request(
+            connection,
+            operation=operation,
+            idempotency_key=idempotency_key,
+            payload=payload,
+            result=result,
+            now_text=now_text,
+        )
+        connection.execute(
+            "INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                str(uuid4()), "admin", f"learning_task.{action}", "learning_task", task_id,
+                str(uuid4()), status, now_text,
+            ),
+        )
+        connection.commit()
+        return result
+    except Exception:
+        connection.rollback()
+        raise
+
+
 def record_learning_attempt(
     connection: sqlite3.Connection,
     *,

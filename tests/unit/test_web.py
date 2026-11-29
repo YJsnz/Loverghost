@@ -57,7 +57,7 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
 
     service_worker = client.get("/sw.js")
     assert service_worker.status_code == 200
-    assert 'const CACHE_NAME = "loverghost-shell-v6"' in service_worker.text
+    assert 'const CACHE_NAME = "loverghost-shell-v7"' in service_worker.text
     assert service_worker.headers["service-worker-allowed"] == "/"
     assert "url.pathname.startsWith(\"/v1/\")" in service_worker.text
     assert '"/v1/admin/overview"' not in service_worker.text
@@ -83,6 +83,8 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert '"/v1/life-review"' in script.text
     assert "function setLifeReviewCurrentMonth()" in script.text
     assert 'task.paused_reason === "source_evidence_deleted"' in script.text
+    assert 'learningTransitionButton(task, "pause", "暂停课程", learningEnabled)' in script.text
+    assert 'learningTransitionButton(task, "resume", "恢复课程", learningEnabled)' in script.text
     assert 'timeZone: timezone' in script.text
     assert "function shiftLifeReviewDate(value, days)" in script.text
     assert "lifeReviewMonthButton.addEventListener(\"click\", setLifeReviewCurrentMonth)" in script.text

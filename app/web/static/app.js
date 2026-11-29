@@ -666,6 +666,35 @@ function renderVerifiedActivity(activity) {
   stateActivities.append(item);
 }
 
+function learningTransitionButton(task, action, label, learningEnabled) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "intention-action";
+  button.textContent = label;
+  button.disabled = action === "resume" && !learningEnabled;
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const result = await growthPost(
+        `/v1/learning/tasks/${encodeURIComponent(task.id)}/${action}`,
+        undefined,
+        action,
+      );
+      setGrowthNotice(action === "pause"
+        ? "课程已暂停，不会进入自主候选。"
+        : result.status === "proposed"
+          ? "课程已恢复为待选状态；仍需通过权限和预算检查。"
+          : "课程已恢复为进行中，可继续登记练习结果。");
+      await loadGrowth();
+    } catch (error) {
+      setGrowthNotice(error.message || "课程状态更新失败。", "error");
+    } finally {
+      button.disabled = action === "resume" && !learningEnabled;
+    }
+  });
+  return button;
+}
+
 function renderIntention(intention) {
   const item = document.createElement("li");
   item.className = "intention-record";
@@ -1185,6 +1214,7 @@ function renderLearningTask(task, toolRuns, learningEnabled) {
       }
     });
     actions.append(start);
+    actions.append(learningTransitionButton(task, "pause", "暂停课程", learningEnabled));
   }
   if (task.status === "active") {
     const select = document.createElement("select");
@@ -1203,8 +1233,8 @@ function renderLearningTask(task, toolRuns, learningEnabled) {
     record.type = "button";
     record.className = "intention-action";
     record.textContent = "记录练习结果";
-    record.disabled = !select.value && select.options.length < 2;
-    select.addEventListener("change", () => { record.disabled = !select.value; });
+    record.disabled = !learningEnabled || (!select.value && select.options.length < 2);
+    select.addEventListener("change", () => { record.disabled = !learningEnabled || !select.value; });
     record.addEventListener("click", async () => {
       if (!select.value) return;
       record.disabled = true;
@@ -1222,7 +1252,10 @@ function renderLearningTask(task, toolRuns, learningEnabled) {
         record.disabled = false;
       }
     });
-    actions.append(select, record);
+    actions.append(select, record, learningTransitionButton(task, "pause", "暂停课程", learningEnabled));
+  }
+  if (task.status === "paused" && task.paused_reason === "user_paused") {
+    actions.append(learningTransitionButton(task, "resume", "恢复课程", learningEnabled));
   }
   if (actions.childElementCount) item.append(actions);
   learningList.append(item);

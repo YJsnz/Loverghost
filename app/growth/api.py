@@ -29,6 +29,7 @@ from app.growth.learning import (
     record_learning_attempt,
     select_learning_task,
     start_learning_task,
+    transition_learning_task,
 )
 from app.growth.idempotency import GrowthConflict
 from app.growth.skills import (
@@ -295,6 +296,74 @@ def register_growth_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> N
             return error_response(404, "learning_task_not_found", "没有找到这个课程任务")
         except GrowthConflict:
             return error_response(409, "learning_task_conflict", "课程任务状态、每日上限或预算不允许启动")
+        except ValueError:
+            return error_response(403, "learning_disabled", "学习执行尚未启用")
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return LearningTaskRecord(**result)
+
+    @app.post("/v1/learning/tasks/{task_id}/pause", response_model=LearningTaskRecord, summary="暂停课程任务")
+    def pause_task(
+        request: Request,
+        response: Response,
+        task_id: str = PathParameter(..., min_length=1, max_length=120),
+        idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=128),
+    ) -> LearningTaskRecord | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            if not request_csrf_is_valid(session, request):
+                return error_response(403, "csrf_invalid", "CSRF 令牌无效")
+            settings = request.app.state.settings
+            result = transition_learning_task(
+                connection,
+                task_id=task_id,
+                action="pause",
+                idempotency_key=idempotency_key,
+                enabled=settings.learning.enabled,
+                max_attempts=settings.learning.max_attempts_per_task,
+                now=clock.now(),
+            )
+        except LearningTaskNotFound:
+            return error_response(404, "learning_task_not_found", "没有找到这个课程任务")
+        except GrowthConflict:
+            return error_response(409, "learning_task_conflict", "课程任务当前状态不能暂停")
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return LearningTaskRecord(**result)
+
+    @app.post("/v1/learning/tasks/{task_id}/resume", response_model=LearningTaskRecord, summary="恢复手动暂停的课程任务")
+    def resume_task(
+        request: Request,
+        response: Response,
+        task_id: str = PathParameter(..., min_length=1, max_length=120),
+        idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=128),
+    ) -> LearningTaskRecord | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            if not request_csrf_is_valid(session, request):
+                return error_response(403, "csrf_invalid", "CSRF 令牌无效")
+            settings = request.app.state.settings
+            result = transition_learning_task(
+                connection,
+                task_id=task_id,
+                action="resume",
+                idempotency_key=idempotency_key,
+                enabled=settings.learning.enabled,
+                max_attempts=settings.learning.max_attempts_per_task,
+                now=clock.now(),
+            )
+        except LearningTaskNotFound:
+            return error_response(404, "learning_task_not_found", "没有找到这个课程任务")
+        except GrowthConflict:
+            return error_response(409, "learning_task_conflict", "只有手动暂停且未封顶的课程才能恢复")
         except ValueError:
             return error_response(403, "learning_disabled", "学习执行尚未启用")
         finally:

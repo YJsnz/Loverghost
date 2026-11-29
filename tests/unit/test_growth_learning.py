@@ -83,6 +83,18 @@ def test_learning_stays_disabled_until_explicit_configuration_and_start(tmp_path
         )
         assert started.status_code == 403
         assert client.get("/v1/learning/tasks").json()["tasks"][0]["status"] == "proposed"
+        paused = client.post(
+            f"/v1/learning/tasks/{task['id']}/pause",
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "pause-disabled-task"},
+        )
+        assert paused.status_code == 200
+        assert paused.json()["paused_reason"] == "user_paused"
+        resume = client.post(
+            f"/v1/learning/tasks/{task['id']}/resume",
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "resume-disabled-task"},
+        )
+        assert resume.status_code == 403
+        assert client.get("/v1/learning/tasks").json()["tasks"][0]["status"] == "paused"
 
 
 def test_curriculum_selection_uses_progress_value_gap_budget_and_daily_limit(tmp_path) -> None:
@@ -113,6 +125,54 @@ def test_curriculum_selection_uses_progress_value_gap_budget_and_daily_limit(tmp
         assert replay.json() == started.json()
         assert started.json()["selected_score"] > 0
         assert client.get("/v1/learning/next").json()["task"] is None
+
+
+def test_learning_task_pause_resume_preserves_proposed_or_active_stage(tmp_path) -> None:
+    database = tmp_path / "learning-pause-resume.db"
+    _database(database)
+    with _client(database, enabled=True) as client:
+        csrf = client.post("/v1/auth/login", json={"password": PASSWORD}).json()["csrf_token"]
+        task = _make_task(client, csrf, "task-pause-resume", _task_payload("阶段可恢复课程"))
+
+        paused_proposed = client.post(
+            f"/v1/learning/tasks/{task['id']}/pause",
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "pause-proposed"},
+        )
+        replay_pause = client.post(
+            f"/v1/learning/tasks/{task['id']}/pause",
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "pause-proposed"},
+        )
+        assert paused_proposed.status_code == 200
+        assert paused_proposed.json()["status"] == "paused"
+        assert replay_pause.json() == paused_proposed.json()
+        assert client.get("/v1/learning/next").json()["task"] is None
+
+        resumed_proposed = client.post(
+            f"/v1/learning/tasks/{task['id']}/resume",
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "resume-proposed"},
+        )
+        assert resumed_proposed.status_code == 200
+        assert resumed_proposed.json()["status"] == "proposed"
+        assert resumed_proposed.json()["paused_reason"] is None
+        assert client.get("/v1/learning/next").json()["task"]["id"] == task["id"]
+
+        started = client.post(
+            f"/v1/learning/tasks/{task['id']}/start",
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "start-pause-resume"},
+        )
+        assert started.status_code == 200
+        paused_active = client.post(
+            f"/v1/learning/tasks/{task['id']}/pause",
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "pause-active"},
+        )
+        resumed_active = client.post(
+            f"/v1/learning/tasks/{task['id']}/resume",
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "resume-active"},
+        )
+        assert paused_active.status_code == 200
+        assert paused_active.json()["status"] == "paused"
+        assert resumed_active.status_code == 200
+        assert resumed_active.json()["status"] == "active"
 
 
 def test_three_failed_tool_evidenced_attempts_pause_learning_task(tmp_path) -> None:
@@ -149,6 +209,11 @@ def test_three_failed_tool_evidenced_attempts_pause_learning_task(tmp_path) -> N
         assert paused["attempts"] == 3
         assert paused["paused_reason"] == "three_failed_attempts"
         assert client.get("/v1/learning/next").json()["task"] is None
+        cannot_resume = client.post(
+            f"/v1/learning/tasks/{task['id']}/resume",
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "resume-failed-task"},
+        )
+        assert cannot_resume.status_code == 409
 
     connection = open_database(database)
     try:
@@ -282,6 +347,11 @@ def test_deleting_source_withdraws_completed_learning_evidence(tmp_path, monkeyp
         current = client.get("/v1/learning/tasks").json()["tasks"][0]
         assert current["status"] == "paused"
         assert current["paused_reason"] == "source_evidence_deleted"
+        cannot_resume = client.post(
+            f"/v1/learning/tasks/{task['id']}/resume",
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "resume-deleted-evidence"},
+        )
+        assert cannot_resume.status_code == 409
 
     connection = open_database(database)
     try:
