@@ -432,7 +432,7 @@ def process_due_intentions(
         if selected_intention_id is None:
             due = list(
                 connection.execute(
-                    "SELECT id,title,goal,revision,due_at,expires_at FROM intentions "
+                    "SELECT id,title,goal,revision,due_at,expires_at,origin FROM intentions "
                     "WHERE status='ready' AND next_run_at IS NOT NULL AND next_run_at<=? "
                     "AND (expires_at IS NULL OR expires_at>?) ORDER BY priority DESC,next_run_at,id LIMIT ?",
                     (now_text, now_text, limit),
@@ -441,7 +441,7 @@ def process_due_intentions(
         else:
             due = list(
                 connection.execute(
-                    "SELECT id,title,goal,revision,due_at,expires_at FROM intentions "
+                    "SELECT id,title,goal,revision,due_at,expires_at,origin FROM intentions "
                     "WHERE id=? AND status='ready' AND next_run_at IS NOT NULL AND next_run_at<=? "
                     "AND (expires_at IS NULL OR expires_at>?) LIMIT 1",
                     (selected_intention_id, now_text, now_text),
@@ -449,10 +449,18 @@ def process_due_intentions(
             )
         for row in due:
             action_id = str(uuid5(INTENTION_NAMESPACE, f"due:{row['id']}:{row['revision']}"))
-            category = "intention_reminder"
-            category_stopped = connection.execute(
-                "SELECT 1 FROM autonomy_category_blocks WHERE category=?", (category,)
-            ).fetchone() is not None
+            is_care_followup = row["origin"] == "motivation.care"
+            category = "world_followup" if is_care_followup else "intention_reminder"
+            required_categories = {category}
+            if is_care_followup:
+                required_categories.add("intention_reminder")
+            category_stopped = any(
+                connection.execute(
+                    "SELECT 1 FROM autonomy_category_blocks WHERE category=?", (required,)
+                ).fetchone()
+                is not None
+                for required in required_categories
+            )
             daily_sent, minutes_since_last = _notification_usage(
                 connection, now=now, timezone_name=timezone_name, include_pending=True
             )
@@ -460,7 +468,7 @@ def process_due_intentions(
                 now,
                 NotificationContext(
                     autonomy_enabled=autonomy_enabled,
-                    category_allowed=category in allowed_categories,
+                    category_allowed=required_categories.issubset(allowed_categories),
                     category_stopped=category_stopped,
                     quiet_start=quiet_start,
                     quiet_end=quiet_end,
@@ -521,7 +529,11 @@ def process_due_intentions(
                         _canonical(
                             {
                                 "category": category,
-                                "text": f"到期提醒：{row['title']}。请检查当前状态；系统没有执行该目标。",
+                                "text": (
+                                    f"近期安排：{row['title']}。需要我帮你准备或聊聊吗？"
+                                    if is_care_followup
+                                    else f"到期提醒：{row['title']}。请检查当前状态；系统没有执行该目标。"
+                                ),
                             }
                         ),
                         row["expires_at"],

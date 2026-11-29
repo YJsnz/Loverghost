@@ -23,6 +23,7 @@ def cognitive_tick(
     learning_allowed: bool = False,
     learning_max_tasks_daily: int = 0,
     learning_budget_micro: int = 0,
+    world_followup_allowed: bool = False,
     timezone_name: str = "Asia/Shanghai",
 ) -> dict:
     """Choose one authorized local cognitive, learning, research, share, or reminder action."""
@@ -102,13 +103,21 @@ def cognitive_tick(
                 share_job = dict(row)
                 break
 
-        due_intention = connection.execute(
-            "SELECT id,priority,next_run_at FROM intentions WHERE status='ready' "
+        due_intentions = list(connection.execute(
+            "SELECT id,priority,next_run_at,origin FROM intentions WHERE status='ready' "
             "AND next_run_at IS NOT NULL AND next_run_at<=? "
             "AND (expires_at IS NULL OR expires_at>?) "
-            "ORDER BY priority DESC,next_run_at,id LIMIT 1",
+            "ORDER BY priority DESC,next_run_at,id LIMIT 100",
             (utc_text(now), utc_text(now)),
-        ).fetchone()
+        ))
+        due_intention = next(
+            (row for row in due_intentions if row['origin'] != 'motivation.care'), None
+        )
+        due_world_followup = (
+            next((row for row in due_intentions if row['origin'] == 'motivation.care'), None)
+            if world_followup_allowed
+            else None
+        )
 
         learning_task = None
         if learning_allowed and learning_max_tasks_daily > 0 and drives.energy >= 0.1:
@@ -159,6 +168,16 @@ def cognitive_tick(
                 + 0.12 * min(1.0, overdue_hours / 24)
                 + 0.10 * drives.goal + 0.05 * drives.energy
             )
+        if due_world_followup is not None and drives.energy >= 0.1:
+            overdue_hours = max(
+                0.0,
+                (now - datetime.fromisoformat(due_world_followup['next_run_at'])).total_seconds() / 3600,
+            )
+            candidate_scores['world_followup'] = (
+                0.48 + 0.07 * min(5, max(0, int(due_world_followup['priority'])))
+                + 0.10 * min(1.0, overdue_hours / 24)
+                + 0.12 * drives.social + 0.08 * drives.goal + 0.05 * drives.energy
+            )
         if learning_task is not None:
             candidate_scores['learning_practice'] = (
                 0.38 + 0.28 * drives.learning + 0.16 * drives.goal
@@ -208,14 +227,29 @@ def cognitive_tick(
                 f"loverghost:cognitive-decision:intention-reminder:{due_intention['id']}",
             ))
             connection.execute(
-                "INSERT OR IGNORE INTO cognitive_decisions(id,thought_id,action,reason_code,created_at) "
-                "VALUES (?,NULL,'intention_reminder','scheduled_followup_selected',?)",
-                (decision_id, utc_text(now)),
+                "INSERT OR IGNORE INTO cognitive_decisions(id,thought_id,intention_id,action,reason_code,created_at) "
+                "VALUES (?,NULL,?,'intention_reminder','scheduled_followup_selected',?)",
+                (decision_id, due_intention['id'], utc_text(now)),
             )
             result = {
                 'action': 'intention_reminder',
                 'reason_code': 'scheduled_followup_selected',
                 'intention_id': due_intention['id'],
+            }
+        elif selected == 'world_followup' and due_world_followup is not None:
+            decision_id = str(uuid5(
+                NAMESPACE_URL,
+                f"loverghost:cognitive-decision:world-followup:{due_world_followup['id']}",
+            ))
+            connection.execute(
+                "INSERT OR IGNORE INTO cognitive_decisions(id,thought_id,intention_id,action,reason_code,created_at) "
+                "VALUES (?,NULL,?,'world_followup','evidence_backed_life_followup_selected',?)",
+                (decision_id, due_world_followup['id'], utc_text(now)),
+            )
+            result = {
+                'action': 'world_followup',
+                'reason_code': 'evidence_backed_life_followup_selected',
+                'intention_id': due_world_followup['id'],
             }
         elif selected == 'learning_practice' and learning_task is not None:
             decision_id = str(uuid5(

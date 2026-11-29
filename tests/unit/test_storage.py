@@ -134,10 +134,21 @@ def test_learning_competition_migration_preserves_decisions_and_links_task(tmp_p
             "VALUES ('learning-choice',NULL,?,'learning_practice','selected',?)",
             (task["id"], now.isoformat()),
         )
+        connection.execute(
+            "INSERT INTO intentions(id,title,origin,goal,scope_json,priority,status,evidence_json,created_at,updated_at) "
+            "VALUES ('care-source','近期安排','motivation.care','关心安排','{}',2,'proposed','[]',?,?)",
+            (now.isoformat(), now.isoformat()),
+        )
+        connection.execute(
+            "INSERT INTO cognitive_decisions(id,thought_id,intention_id,action,reason_code,created_at) "
+            "VALUES ('followup-choice',NULL,'care-source','world_followup','selected',?)",
+            (now.isoformat(),),
+        )
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         connection.execute("DELETE FROM learning_tasks WHERE id=?", (task["id"],))
+        connection.execute("DELETE FROM intentions WHERE id='care-source'")
         assert connection.execute(
-            "SELECT COUNT(*) FROM cognitive_decisions WHERE id='learning-choice'"
+            "SELECT COUNT(*) FROM cognitive_decisions WHERE id IN ('learning-choice','followup-choice')"
         ).fetchone()[0] == 0
     finally:
         connection.close()

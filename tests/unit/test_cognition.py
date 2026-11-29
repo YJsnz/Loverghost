@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 
 from app.cognition.loop import cognitive_tick
@@ -288,6 +289,66 @@ def test_due_reminders_compete_by_priority_and_only_selected_intention_is_proces
     assert c.execute(
         "SELECT action FROM cognitive_decisions WHERE action='intention_reminder'"
     ).fetchone()[0] == 'intention_reminder'
+    c.close()
+
+
+def test_care_followup_is_a_separate_permission_gated_candidate(tmp_path):
+    c = open_database(tmp_path / "world-followup-competition.db")
+    migrate(c)
+    seed(c)
+    c.execute(
+        "INSERT INTO world_events(id,title,status,start_at,time_precision,timezone,evidence_json,confidence,updated_at) "
+        "VALUES ('care-event','合成考试','planned','2026-05-01','date','UTC','[]',1,?)",
+        (NOW.isoformat(),),
+    )
+    c.execute(
+        "INSERT INTO intentions(id,title,origin,goal,scope_json,priority,status,due_at,next_run_at,expires_at,"
+        "evidence_json,created_at,updated_at) VALUES (?,?, 'motivation.care',?,?,2,'ready',?,?,?,'[]',?,?)",
+        (
+            "care-intention",
+            "关心近期安排",
+            "询问已登记安排是否需要准备",
+            '{"world_event_id":"care-event","world_revision":1}',
+            NOW.isoformat(),
+            NOW.isoformat(),
+            (NOW + timedelta(hours=8)).isoformat(),
+            NOW.isoformat(),
+            NOW.isoformat(),
+        ),
+    )
+
+    denied = cognitive_tick(c, now=NOW, enabled=True, world_followup_allowed=False)
+    assert denied["action"] != "world_followup"
+    assert c.execute(
+        "SELECT COUNT(*) FROM cognitive_decisions WHERE action='world_followup'"
+    ).fetchone()[0] == 0
+
+    c.execute("UPDATE thought_pool SET status='prepared'")
+    selected = cognitive_tick(
+        c,
+        now=NOW + timedelta(minutes=1),
+        enabled=True,
+        world_followup_allowed=True,
+    )
+    assert selected == {
+        "action": "world_followup",
+        "reason_code": "evidence_backed_life_followup_selected",
+        "intention_id": "care-intention",
+    }
+    assert c.execute(
+        "SELECT intention_id FROM cognitive_decisions WHERE action='world_followup'"
+    ).fetchone()[0] == "care-intention"
+    assert process_due_intentions(
+        c,
+        now=NOW + timedelta(minutes=1),
+        autonomy_enabled=True,
+        allowed_categories=("world_followup", "intention_reminder"),
+        selected_intention_id=selected["intention_id"],
+    ) == 1
+    assert json.loads(c.execute(
+        "SELECT payload_json FROM outbox WHERE status='pending'"
+    ).fetchone()[0])["category"] == "world_followup"
+    assert c.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
     c.close()
 
 

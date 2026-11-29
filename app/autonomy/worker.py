@@ -108,6 +108,12 @@ class AutonomyWorker:
                 and int(runtime["max_research_tasks_daily"]) > 0
                 and "cognitive_research" in runtime["allowed_categories"]
             )
+            world_followup_allowed = (
+                bool(runtime["autonomy_enabled"])
+                and {"world_followup", "intention_reminder"}.issubset(
+                    runtime["allowed_categories"]
+                )
+            )
             self._cognitive_choice_revision = int(runtime["policy_revision"])
             refresh_motivated_intentions(
                 connection,
@@ -130,6 +136,7 @@ class AutonomyWorker:
                 ),
                 learning_max_tasks_daily=int(runtime["max_learning_tasks_daily"]),
                 learning_budget_micro=self.settings.budget.daily_micro,
+                world_followup_allowed=world_followup_allowed,
                 timezone_name=self.timezone_name,
             )
             if self._cognitive_choice.get("action") == "learning_practice":
@@ -204,7 +211,7 @@ class AutonomyWorker:
                 expected_profile_revision=int(runtime["policy_revision"]),
                 selected_intention_id=(
                     self._cognitive_choice.get("intention_id")
-                    if self._cognitive_choice.get("action") == "intention_reminder"
+                    if self._cognitive_choice.get("action") in {"intention_reminder", "world_followup"}
                     else ""
                 ),
             )
