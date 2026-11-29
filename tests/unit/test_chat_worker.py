@@ -53,6 +53,29 @@ class CapturingProvider:
         )
 
 
+class StructuredToneProvider:
+    provider = "mock"
+    model_id = "mock-v1"
+    price_version = "mock-v1"
+
+    def __init__(self, tone: str) -> None:
+        self.tone = tone
+        self.request = None
+
+    async def generate(self, request):
+        self.request = request
+        return ModelResult(
+            text=json.dumps(
+                {"reply": "我们接着上次的事情聊。", "affect": {"tone": self.tone}},
+                ensure_ascii=False,
+            ),
+            provider=self.provider,
+            model=self.model_id,
+            status="ok",
+            usage={},
+        )
+
+
 class CostedCapturingProvider(CapturingProvider):
     provider = "mock"
     model_id = "mock-v1"
@@ -132,6 +155,31 @@ def test_mock_worker_completes_event_and_persists_zero_cost_call(tmp_path) -> No
         ).fetchone()[0] == 2
     finally:
         connection.close()
+
+
+def test_structured_tone_is_persisted_and_guides_the_next_reply(tmp_path) -> None:
+    from app.emotion.continuity import get_affective_state
+
+    database = tmp_path / "affective-chat.db"
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    first_event = _enqueue(database, now, key="tone-first")
+    first_provider = StructuredToneProvider("warm")
+    assert asyncio.run(ChatWorker(database, FakeClock(now), first_provider).run_once())
+    assert first_provider.request.response_format == "json_object"
+
+    connection = open_database(database)
+    try:
+        state = get_affective_state(connection, now=now)
+        assert state.last_tone == "warm"
+        assert state.last_event_id == first_event.event_id
+    finally:
+        connection.close()
+
+    second_event = _enqueue(database, now, key="tone-second", text="我们继续")
+    second_provider = CapturingProvider()
+    assert asyncio.run(ChatWorker(database, FakeClock(now), second_provider).run_once())
+    assert "语气连续性参考：语气温和亲切" in second_provider.request.messages[0].content
+    assert second_event.event_id != first_event.event_id
 
 
 def test_chat_worker_obeys_personal_daily_and_monthly_budget_caps(tmp_path) -> None:
@@ -259,7 +307,16 @@ def test_deepseek_worker_reserves_ceiling_and_settles_usage_without_live_network
         "id": "synthetic-deepseek-id",
         "choices": [
             {
-                "message": {"role": "assistant", "content": "合成的 DeepSeek 回复。"},
+                "message": {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "reply": "合成的 DeepSeek 回复。",
+                            "affect": {"tone": "warm"},
+                        },
+                        ensure_ascii=False,
+                    ),
+                },
                 "finish_reason": "stop",
             }
         ],
@@ -300,6 +357,7 @@ def test_deepseek_worker_reserves_ceiling_and_settles_usage_without_live_network
     assert len(sent) == 1
     assert sent[0][0] == CHAT_COMPLETIONS_URL
     assert sent[0][1]["reasoning_effort"] == "low"
+    assert sent[0][1]["response_format"] == {"type": "json_object"}
     system_prompt = sent[0][1]["messages"][0]["content"]
     assert "本轮聊天由 DeepSeek API 处理" in system_prompt
     assert "当前仅使用本地 Mock 模型。" not in system_prompt
@@ -323,6 +381,64 @@ def test_deepseek_worker_reserves_ceiling_and_settles_usage_without_live_network
             (event.event_id,),
         ).fetchone()
         assert reply["content"] == "合成的 DeepSeek 回复。"
+    finally:
+        connection.close()
+
+
+def test_invalid_deepseek_tone_schema_is_charged_but_never_delivered(tmp_path) -> None:
+    database = tmp_path / "invalid-tone.db"
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    event = _enqueue(database, now, key="invalid-tone-schema")
+    response = {
+        "id": "synthetic-invalid-tone",
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": json.dumps({
+                    "reply": "不应显示",
+                    "affect": {"tone": "angry"},
+                }, ensure_ascii=False),
+            },
+            "finish_reason": "stop",
+        }],
+        "usage": {
+            "prompt_tokens": 30,
+            "completion_tokens": 20,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 30,
+        },
+    }
+
+    def transport(_request, _timeout):
+        return json.dumps(response, ensure_ascii=False).encode("utf-8")
+
+    provider = DeepSeekProvider(
+        api_key="synthetic-api-key",
+        model_id="deepseek-flash",
+        reasoning_effort="low",
+        timeout_seconds=10,
+        max_input_tokens=6_000,
+        input_price_micro_cny_per_million_tokens=2_200_000,
+        output_price_micro_cny_per_million_tokens=9_000_000,
+        transport=transport,
+    )
+    worker = ChatWorker(database, FakeClock(now), provider=provider)
+    assert asyncio.run(worker.run_once())
+
+    connection = open_database(database)
+    try:
+        assert get_event_status(connection, event.event_id)["error_code"] == "invalid_structured_chat_output"
+        assert connection.execute(
+            "SELECT COUNT(*) FROM messages WHERE event_id=? AND role='assistant'",
+            (event.event_id,),
+        ).fetchone()[0] == 0
+        call = connection.execute(
+            "SELECT status,actual_micro FROM model_calls WHERE event_id=?",
+            (event.event_id,),
+        ).fetchone()
+        assert call["status"] == "settled"
+        assert call["actual_micro"] > 0
+        assert connection.execute("SELECT COUNT(*) FROM affective_state").fetchone()[0] == 0
     finally:
         connection.close()
 

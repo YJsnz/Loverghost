@@ -22,6 +22,7 @@ class ModelRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1)
     max_output_tokens: int = Field(gt=0, le=8_192)
     deadline: datetime
+    response_format: Literal["text", "json_object"] = "text"
     schema_version: Literal[1] = 1
 
     @field_validator("deadline")

@@ -23,6 +23,7 @@ from app.budget.service import (
 )
 from app.cognition.thought_pool import list_thoughts
 from app.autonomy.preferences import get_autonomy_profile
+from app.emotion.continuity import ToneUpdate, get_affective_state, record_tone_update, tone_guidance
 from app.clock import Clock
 from app.life_records import retrieve_conversation_life_records
 from app.memory.extraction import propose_from_chat
@@ -53,6 +54,13 @@ class ChatReply(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
     text: str = Field(min_length=1, max_length=16_000)
+
+
+class StructuredChatOutput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    reply: str = Field(min_length=1, max_length=16_000)
+    affect: ToneUpdate
 
 
 @dataclass(frozen=True)
@@ -207,6 +215,7 @@ class ChatWorker:
         job: ClaimedEvent,
         payload: ChatEventPayload,
         reply: ChatReply,
+        tone_update: ToneUpdate | None = None,
     ) -> bool:
         finished_at = self.clock.now()
         timestamp = _utc_text(finished_at)
@@ -260,6 +269,13 @@ class ChatWorker:
                 timezone_name=self.user_timezone,
                 now=finished_at,
             )
+            if tone_update is not None:
+                record_tone_update(
+                    connection,
+                    event_id=job.event_id,
+                    update=tone_update,
+                    now=finished_at,
+                )
             connection.commit()
             return True
         except Exception:
@@ -329,6 +345,7 @@ class ChatWorker:
                 world_context = retrieve_world_context(connection, now=started_at)
                 cognitive_tasks = list_thoughts(connection, now=started_at)[:4]
                 self_state = get_self_state(connection, now=started_at)
+                affective_state = get_affective_state(connection, now=started_at)
                 history = recent_conversation(connection, conversation_id=payload.conversation_id,
                                               event_id=job.event_id, now=started_at,
                                               retention_days=self.history_retention_days)
@@ -336,14 +353,18 @@ class ChatWorker:
                 connection.close()
             self_state["runtime_model_provider"] = self.provider_name
             self_state["runtime_model_id"] = self.provider_model
-            messages = [
-                ChatMessage(
-                    role="system",
-                    content=self_system_instruction(
-                        self_state, persona=self.settings.identity.persona
-                    ),
-                )
+            system_parts = [
+                self_system_instruction(self_state, persona=self.settings.identity.persona),
+                tone_guidance(affective_state),
+                (
+                    "请只输出符合要求的 JSON 对象，格式为："
+                    '{"reply":"给用户的自然中文回复","affect":{"tone":"neutral"}}。'
+                    "affect.tone 只能取 neutral、warm、calm、serious、playful、boundary。"
+                    "它只记录本轮回复适合延续的表达语气，不判断或描述用户的真实情绪；"
+                    "不要在 JSON 之外输出文字，不要输出解释、思维过程或其他字段。"
+                ),
             ]
+            messages = [ChatMessage(role="system", content="\n\n".join(part for part in system_parts if part))]
             context_data = {
                 "memories": memory_context,
                 "user_life_records": user_life_records,
@@ -366,6 +387,7 @@ class ChatWorker:
                 messages=[*messages, *history, ChatMessage(role="user", content=payload.text)],
                 max_output_tokens=self.max_output_tokens,
                 deadline=started_at + timedelta(seconds=self.timeout_seconds),
+                response_format="json_object",
             )
             model_call_id = str(uuid5(MODEL_CALL_NAMESPACE, f"{job.event_id}:{job.attempts}"))
             estimate_cost = getattr(self.provider, "estimate_cost_micro", None)
@@ -420,7 +442,26 @@ class ChatWorker:
                 reservation = None
                 self._dead(job, "provider_not_enabled")
                 return True
-            reply = ChatReply(text=result.text)
+            reply = None
+            tone_update = None
+            invalid_structured_output = False
+            try:
+                decoded = json.loads(result.text)
+            except json.JSONDecodeError:
+                decoded = None
+            if isinstance(decoded, dict) and "reply" in decoded and "affect" in decoded:
+                try:
+                    structured = StructuredChatOutput.model_validate(decoded)
+                    reply = ChatReply(text=structured.reply)
+                    tone_update = structured.affect
+                except ValidationError:
+                    invalid_structured_output = result.provider == "deepseek"
+            elif result.provider == "deepseek":
+                invalid_structured_output = True
+            else:
+                # Lightweight custom Mock providers used by local integrations may still
+                # return plain text; they do not update affect state.
+                reply = ChatReply(text=result.text)
             cost_for_usage = getattr(self.provider, "cost_for_usage_micro", None)
             actual_micro = cost_for_usage(result.usage) if callable(cost_for_usage) else 0
             mode = "mock" if self.provider_name == "mock" else "external"
@@ -442,7 +483,10 @@ class ChatWorker:
             if over_budget:
                 self._dead(job, "budget_overrun")
                 return True
-            self._complete(job, payload, reply)
+            if invalid_structured_output or reply is None:
+                self._dead(job, "invalid_structured_chat_output")
+                return True
+            self._complete(job, payload, reply, tone_update)
         except BudgetExceeded:
             self._dead(job, "budget_exhausted")
         except asyncio.CancelledError:

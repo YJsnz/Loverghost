@@ -15,8 +15,15 @@ class MockProvider:
             return ModelResult(text=json.dumps({"summary":"Mock 研究流程演练，不代表真实理解结论。",
                 "evidence_ids":[data["evidence_id"]],"open_questions":[],"next_action":"wait"},ensure_ascii=False),
                 provider="mock",model="mock-v1",status="ok")
+        text = f"[Mock 回复] 已收到：{last_user_message.content}"
+        if request.response_format == "json_object":
+            text = json.dumps(
+                {"reply": text, "affect": {"tone": "neutral"}},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
         return ModelResult(
-            text=f"[Mock 回复] 已收到：{last_user_message.content}",
+            text=text,
             provider="mock",
             model="mock-v1",
             status="ok",

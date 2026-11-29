@@ -111,6 +111,8 @@ class DeepSeekProvider:
             "reasoning_effort": self.reasoning_effort,
             "stream": False,
         }
+        if request.response_format == "json_object":
+            body["response_format"] = {"type": "json_object"}
         return Request(
             CHAT_COMPLETIONS_URL,
             data=json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
