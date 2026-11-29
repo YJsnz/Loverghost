@@ -53,7 +53,7 @@ uv run playwright install chromium
 uv run pytest tests/e2e/test_mobile_workbench.py -m browser_e2e
 ```
 
-当前浏览器回归覆盖 390×844 移动端仿真视口下的生活记录新建/更正、默认聊天授权关闭、修订号更新，以及日程新建后从总览确认完成；这不替代真实手机触控、服务器网络或微信验收。
+当前浏览器回归覆盖 390×844 移动端仿真视口下的生活记录新建/更正、默认聊天授权关闭、修订号更新，日程新建后从总览确认完成，以及按所选时区生成每日状态历史时间线并跳转来源；这不替代真实手机触控、服务器网络或微信验收。
 
 `scripts/start-project.ps1` 会自动切换到仓库根目录、检查项目 Python 3.12 环境并显示有效模型路由；`-CheckOnly` 只核对配置，不启动服务、不迁移数据库、不调用模型 API。从 `scripts` 子目录运行配置脚本后，也可直接运行 `.\start-project.ps1` 启动。配置和密钥从当前 PowerShell 进程环境读取；旧终端缺少的 `LIFEAGENT_*` / `DEEPSEEK_*` 值会从当前 Windows 用户环境导入进程，不会显示密钥。
 

@@ -178,3 +178,39 @@ def test_mobile_quick_action_schedule_can_be_confirmed_from_dashboard(
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
         assert page_errors == []
         assert resource_failures == []
+
+
+@pytest.mark.browser_e2e
+def test_mobile_life_review_shows_source_linked_local_status_timeline(
+    mobile_server: str,
+) -> None:
+    with mobile_page(mobile_server) as (page, page_errors, resource_failures):
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+        title = "自动化合成回顾日程"
+
+        page.locator('[data-dashboard-action="schedule"]').click()
+        page.locator("#world-title").fill(title)
+        page.locator("#world-precision").select_option("date")
+        page.locator("#world-start").fill(today)
+        page.locator("#world-timezone").fill("Asia/Shanghai")
+        page.locator("#world-event-form button[type='submit']").click()
+        expect(page.locator("#world-event-list")).to_contain_text(title)
+
+        page.locator("#admin-tab").click()
+        page.get_by_role("button", name=f"确认日程已完成：{title}").click()
+        expect(page.locator("#dashboard-today-groups")).not_to_contain_text(title)
+
+        page.locator("#state-tab").click()
+        page.locator("#life-review-start").fill(today)
+        page.locator("#life-review-end").fill(today)
+        page.locator('input[name="source"][value="status_history"]').check()
+        page.locator("#life-review-submit").click()
+
+        timeline = page.locator(".life-review-timeline")
+        expect(timeline).to_contain_text(today)
+        expect(timeline).to_contain_text("新建 1 项")
+        expect(timeline).to_contain_text("状态变更 1 项")
+        expect(timeline).to_contain_text("查看来源：生活安排")
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+        assert page_errors == []
+        assert resource_failures == []

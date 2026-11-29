@@ -304,6 +304,65 @@ def test_life_review_can_show_status_history_with_truthful_baseline_language(tmp
         assert "从 计划中 变为 已完成" in report["facts"][1]["summary"]
         assert all(fact["source_id"] == event["id"] for fact in report["facts"])
         assert all(fact["evidence_ids"] for fact in report["facts"])
+        assert report["overview"]["status_timeline"] == [
+            {
+                "date": "2026-05-01",
+                "baseline_observations": 0,
+                "created": 1,
+                "changed": 1,
+                "sources": [{"source_type": "world_event", "source_id": event["id"]}],
+            }
+        ]
+    finally:
+        connection.close()
+
+
+def test_life_review_status_timeline_groups_by_selected_local_date(tmp_path) -> None:
+    database = tmp_path / "life-review-status-timeline.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        event = _create_event(
+            connection,
+            title="跨时区日程",
+            start_at="2026-05-01",
+            key="life-review-timeline-event",
+        )
+        update_world_event_status(
+            connection,
+            event_id=event["id"],
+            status="completed",
+            revision=1,
+            idempotency_key="life-review-timeline-complete",
+            now=NOW + timedelta(hours=5),
+        )
+
+        report = build_life_review(
+            connection,
+            request=_request(
+                sources=("status_history",),
+                start_date="2026-05-01",
+                end_date="2026-05-02",
+            ),
+            now=NOW + timedelta(days=2),
+        )
+
+        assert report["overview"]["status_timeline"] == [
+            {
+                "date": "2026-05-01",
+                "baseline_observations": 0,
+                "created": 1,
+                "changed": 0,
+                "sources": [{"source_type": "world_event", "source_id": event["id"]}],
+            },
+            {
+                "date": "2026-05-02",
+                "baseline_observations": 0,
+                "created": 0,
+                "changed": 1,
+                "sources": [{"source_type": "world_event", "source_id": event["id"]}],
+            },
+        ]
     finally:
         connection.close()
 
@@ -458,6 +517,7 @@ def test_life_review_api_requires_session_csrf_and_rejects_future_period(tmp_pat
         assert response.json()["overview"] == {
             "sources": ["world_events"],
             "metrics": [],
+            "status_timeline": [],
         }
         future = client.post(
             "/v1/life-review",

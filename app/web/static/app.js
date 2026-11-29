@@ -2528,6 +2528,36 @@ function renderLifeReview(review) {
         }
         summary.textContent = `本次范围记录 ${historyFacts.length} 次状态变化或观察，涉及 ${uniqueSources.size} 项日程/事项。`;
         section.append(summary);
+        const timeline = review.overview.status_timeline || [];
+        if (timeline.length) {
+          const timelineHeading = document.createElement("p");
+          timelineHeading.className = "life-review-method";
+          timelineHeading.textContent = `按 ${review.timezone} 归档的每日状态记录`;
+          section.append(timelineHeading);
+          const days = document.createElement("ol");
+          days.className = "life-review-timeline";
+          for (const day of timeline) {
+            const item = document.createElement("li");
+            const counts = [];
+            if (day.baseline_observations) counts.push(`初次观察 ${day.baseline_observations} 项（更早状态未知）`);
+            if (day.created) counts.push(`新建 ${day.created} 项`);
+            if (day.changed) counts.push(`状态变更 ${day.changed} 项`);
+            const detail = document.createElement("p");
+            detail.textContent = `${day.date}：${counts.join(" · ")}`;
+            item.append(detail);
+            for (const source of day.sources.slice(0, 8)) {
+              appendLifeReviewSource(item, source.source_type, source.source_id);
+            }
+            if (day.sources.length > 8) {
+              const more = document.createElement("p");
+              more.className = "life-review-method";
+              more.textContent = `另有 ${day.sources.length - 8} 项来源，见下方事实列表。`;
+              item.append(more);
+            }
+            days.append(item);
+          }
+          section.append(days);
+        }
         for (const fact of Array.from(uniqueSources.values()).slice(0, 8)) {
           appendLifeReviewSource(section, fact.source_type, fact.source_id);
         }

@@ -80,9 +80,23 @@ class LifeReviewOverviewMetric(StrictModel):
     source_ids: list[str] = Field(min_length=1, max_length=300)
 
 
+class LifeReviewTimelineSource(StrictModel):
+    source_type: Literal["world_event", "intention"]
+    source_id: str = Field(min_length=1, max_length=120)
+
+
+class LifeReviewStatusTimelineDay(StrictModel):
+    date: str = Field(min_length=10, max_length=10)
+    baseline_observations: int = Field(ge=0, le=300)
+    created: int = Field(ge=0, le=300)
+    changed: int = Field(ge=0, le=300)
+    sources: list[LifeReviewTimelineSource] = Field(min_length=1, max_length=300)
+
+
 class LifeReviewOverview(StrictModel):
     sources: list[LifeReviewSource] = Field(min_length=1, max_length=5)
     metrics: list[LifeReviewOverviewMetric] = Field(max_length=20)
+    status_timeline: list[LifeReviewStatusTimelineDay] = Field(default_factory=list, max_length=31)
 
 
 class LifeReviewResponse(StrictModel):

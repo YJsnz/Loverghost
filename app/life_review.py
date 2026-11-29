@@ -117,6 +117,7 @@ def build_life_review(
     same_day_events: dict[str, list[str]] = {}
     schedule_status_sources: dict[str, list[str]] = {}
     intention_status_sources: dict[str, list[str]] = {}
+    status_timeline: dict[str, dict[str, Any]] = {}
     verified_activity_ids: list[str] = []
     life_record_ids: list[str] = []
 
@@ -301,6 +302,24 @@ def build_life_review(
             status_labels = _EVENT_STATUS if subject_type == "world_event" else _INTENTION_STATUS
             current_label = status_labels.get(row["status"], row["status"])
             recorded_at = _local_timestamp(row["recorded_at"], timezone)
+            recorded_date = _local_date(row["recorded_at"], timezone)
+            if recorded_date is not None:
+                day = status_timeline.setdefault(
+                    recorded_date.isoformat(),
+                    {
+                        "baseline_observations": 0,
+                        "created": 0,
+                        "changed": 0,
+                        "sources": set(),
+                    },
+                )
+                count_key = (
+                    "baseline_observations"
+                    if row["record_kind"] == "baseline"
+                    else row["record_kind"]
+                )
+                day[count_key] += 1
+                day["sources"].add((subject_type, row["subject_id"]))
             if row["record_kind"] == "baseline":
                 summary = (
                     f"首次观察到{subject_label}「{title}」的状态为"
@@ -415,6 +434,19 @@ def build_life_review(
                 "source_ids": life_record_ids,
             }
         )
+    status_timeline_rows = [
+        {
+            "date": day,
+            "baseline_observations": details["baseline_observations"],
+            "created": details["created"],
+            "changed": details["changed"],
+            "sources": [
+                {"source_type": source_type, "source_id": source_id}
+                for source_type, source_id in sorted(details["sources"])
+            ],
+        }
+        for day, details in sorted(status_timeline.items())
+    ]
     if overdue_events:
         suggestions.append(
             {
@@ -447,7 +479,11 @@ def build_life_review(
         "timezone": request.timezone,
         "generated_at": utc_text(now),
         "method": "deterministic_rules",
-        "overview": {"sources": request.sources, "metrics": overview_metrics},
+        "overview": {
+            "sources": request.sources,
+            "metrics": overview_metrics,
+            "status_timeline": status_timeline_rows,
+        },
         "facts": facts,
         "suggestions": suggestions,
         "limitations": [

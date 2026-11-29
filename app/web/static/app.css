@@ -251,6 +251,9 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 .life-review-overview-metric p, .life-review-overview-empty, .life-review-overview-group > p { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.6; overflow-wrap: anywhere; }
 .life-review-overview-metric + .life-review-overview-metric { margin-top: 7px; border-top: 1px solid var(--line); padding-top: 6px; }
 .life-review-method { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
+.life-review-timeline { display: grid; gap: 5px; margin: 7px 0; padding: 0; list-style: none; }
+.life-review-timeline li { min-width: 0; border-top: 1px solid var(--line); padding-top: 5px; }
+.life-review-timeline li > p:first-child { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.6; overflow-wrap: anywhere; }
 .life-review-facts, .life-review-suggestions { display: grid; gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
 .life-review-fact, .life-review-suggestion { border: 1px solid var(--line); border-radius: 3px; padding: 10px 11px; background: var(--surface); }
 .life-review-fact p, .life-review-suggestion p { margin: 0; color: var(--ink); font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
