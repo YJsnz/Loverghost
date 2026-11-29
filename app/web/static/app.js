@@ -1713,6 +1713,8 @@ function dashboardIntentionEntries(intentions, now, timezone) {
       meta: (intention.origin === "user" ? "我的待办 / 目标" : "LoverGhost 自主跟进")
         + " · " + formatDashboardDueDate(intention.due_at, timezone),
       state: ({ proposed: "待确认", ready: "待处理", running: "进行中", waiting: "等待中", blocked: "受阻", paused: "已暂停" })[intention.status] || intention.status,
+      intention,
+      canConfirmComplete: ["ready", "running", "waiting", "blocked", "paused"].includes(intention.status),
     }));
 }
 
@@ -1735,6 +1737,20 @@ function appendDashboardTodayGroup(title, entries) {
     meta.textContent = entry.meta;
     top.append(itemTitle, state);
     item.append(top, meta);
+    if (entry.canConfirmComplete && entry.intention) {
+      const actions = document.createElement("div");
+      actions.className = "dashboard-today-actions";
+      const complete = document.createElement("button");
+      complete.type = "button";
+      complete.className = "dashboard-today-action";
+      complete.textContent = "我已完成";
+      complete.setAttribute("aria-label", `确认完成：${entry.title}`);
+      complete.addEventListener("click", () => {
+        void changeIntention(entry.intention, "complete", complete, { refreshDashboard: true });
+      });
+      actions.append(complete);
+      item.append(actions);
+    }
     list.append(item);
   }
   section.append(heading, list);
@@ -2048,7 +2064,7 @@ async function exportAdminData() {
   }
 }
 
-async function changeIntention(intention, action, button) {
+async function changeIntention(intention, action, button, { refreshDashboard = false } = {}) {
   if (action === "cancel" && !window.confirm("取消后该意图不能恢复，确定继续吗？")) return;
   const requestId = `${intention.id}:${action}`;
   if (!pendingIntentionTransitions.has(requestId)) {
@@ -2069,8 +2085,11 @@ async function changeIntention(intention, action, button) {
     const labels = { start: "已启用", pause: "已暂停", resume: "已恢复", complete: "已记录你的完成确认", cancel: "已取消" };
     setStateNotice(`持久意图${labels[action]}。`);
     await loadWorldState();
+    if (refreshDashboard) await loadDashboardToday();
   } catch (error) {
-    setStateNotice(`${error.message || "意图状态更新失败"}；重试会复用同一请求键。`, "error");
+    const message = `${error.message || "意图状态更新失败"}；重试会复用同一请求键。`;
+    setStateNotice(message, "error");
+    if (refreshDashboard) dashboardTodayStatus.textContent = message;
   } finally {
     button.disabled = false;
   }
