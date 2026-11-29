@@ -170,3 +170,65 @@ def test_learning_attempt_requires_real_completed_tool_run_reference(tmp_path) -
         )
         assert result.status_code == 409
         assert client.get("/v1/learning/tasks").json()["tasks"][0]["attempts"] == 0
+
+
+def test_learning_success_requires_result_reference_and_evidence(tmp_path) -> None:
+    database = tmp_path / "learning-result-evidence.db"
+    _database(database)
+    with _client(database, enabled=True) as client:
+        csrf = client.post("/v1/auth/login", json={"password": PASSWORD}).json()["csrf_token"]
+        task = _make_task(client, csrf, "task-evidence-gate", _task_payload("验证有证据的学习结果"))
+        started = client.post(
+            f"/v1/learning/tasks/{task['id']}/start",
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "start-evidence-gate"},
+        )
+        assert started.status_code == 200
+        connection = open_database(database)
+        try:
+            for run_id, result_ref, evidence in (
+                ("success-without-result", None, '[{"kind":"public_source","id":"source-1"}]'),
+                ("success-without-evidence", "practice:result-1", "[]"),
+            ):
+                connection.execute(
+                    "INSERT INTO tool_runs(id,tool_name,tool_version,args_hash,status,result_ref,evidence_json,started_at,finished_at) "
+                    "VALUES (?, 'synthetic_practice','1',?,'succeeded',?,?,?,?)",
+                    (run_id, run_id, result_ref, evidence, NOW.isoformat(), NOW.isoformat()),
+                )
+        finally:
+            connection.close()
+
+        for run_id in ("success-without-result", "success-without-evidence"):
+            rejected = client.post(
+                f"/v1/learning/tasks/{task['id']}/attempts",
+                json={"tool_run_id": run_id},
+                headers={"X-CSRF-Token": csrf, "Idempotency-Key": f"attempt-{run_id}"},
+            )
+            assert rejected.status_code == 409
+        current = client.get("/v1/learning/tasks").json()["tasks"][0]
+        assert current["attempts"] == 0
+        assert current["status"] == "active"
+
+        connection = open_database(database)
+        try:
+            connection.execute(
+                "INSERT INTO tool_runs(id,tool_name,tool_version,args_hash,status,result_ref,evidence_json,started_at,finished_at) "
+                "VALUES (?, 'synthetic_practice','1',?,'succeeded',?,?,?,?)",
+                (
+                    "verified-learning-result",
+                    "verified-learning-result",
+                    "practice:result-verified",
+                    '[{"kind":"practice_result","id":"result-evidence-1"}]',
+                    NOW.isoformat(),
+                    NOW.isoformat(),
+                ),
+            )
+        finally:
+            connection.close()
+        accepted = client.post(
+            f"/v1/learning/tasks/{task['id']}/attempts",
+            json={"tool_run_id": "verified-learning-result"},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "attempt-verified-learning-result"},
+        )
+        assert accepted.status_code == 200
+        assert accepted.json()["status"] == "completed"
+        assert accepted.json()["attempts"] == 1

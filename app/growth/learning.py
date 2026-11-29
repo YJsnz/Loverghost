@@ -252,12 +252,28 @@ def record_learning_attempt(
         if task["attempts"] >= max_attempts:
             raise GrowthConflict("learning task attempt limit reached")
         tool_run = connection.execute(
-            "SELECT id,status,evidence_json FROM tool_runs WHERE id=?", (tool_run_id,)
+            "SELECT id,status,result_ref,evidence_json FROM tool_runs WHERE id=?", (tool_run_id,)
         ).fetchone()
         if tool_run is None or tool_run["status"] not in {"succeeded", "failed"}:
             raise GrowthConflict("attempt must cite a completed tool run")
         attempt_no = task["attempts"] + 1
         outcome = tool_run["status"]
+        if outcome == "succeeded":
+            result_ref = tool_run["result_ref"]
+            try:
+                run_evidence = json.loads(tool_run["evidence_json"])
+            except (TypeError, json.JSONDecodeError):
+                run_evidence = None
+            has_evidence = isinstance(run_evidence, list) and any(
+                isinstance(item, dict)
+                and isinstance(item.get("kind"), str)
+                and bool(item["kind"].strip())
+                and isinstance(item.get("id"), str)
+                and bool(item["id"].strip())
+                for item in run_evidence
+            )
+            if not isinstance(result_ref, str) or not result_ref.strip() or not has_evidence:
+                raise GrowthConflict("successful learning attempt requires a result reference and evidence")
         connection.execute(
             "INSERT INTO learning_task_attempts(id,task_id,attempt_no,tool_run_id,outcome,created_at) "
             "VALUES (?,?,?,?,?,?)",
