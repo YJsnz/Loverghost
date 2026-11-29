@@ -82,6 +82,8 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert "LoverGhost 自主跟进" in script.text
     assert '"/v1/life-review"' in script.text
     assert "function setLifeReviewCurrentMonth()" in script.text
+    assert 'timeZone: timezone' in script.text
+    assert "function shiftLifeReviewDate(value, days)" in script.text
     assert "lifeReviewMonthButton.addEventListener(\"click\", setLifeReviewCurrentMonth)" in script.text
     assert '"/v1/life-records?limit=50"' in script.text
     assert '"/v1/life-records"' in script.text

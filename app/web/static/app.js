@@ -2032,22 +2032,53 @@ function calendarDateValue(value) {
 }
 
 function setLifeReviewRange(days) {
-  const end = new Date();
-  const start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - days + 1);
-  setLifeReviewDates(start, end);
+  const timezone = lifeReviewTimezone.value.trim()
+    || Intl.DateTimeFormat().resolvedOptions().timeZone
+    || "Asia/Shanghai";
+  const end = lifeReviewDateInTimezone(new Date(), timezone);
+  if (!end) return;
+  const start = shiftLifeReviewDate(end, 1 - days);
+  setLifeReviewDates(start, end, timezone);
 }
 
 function setLifeReviewCurrentMonth() {
-  const end = new Date();
-  const start = new Date(end.getFullYear(), end.getMonth(), 1);
-  setLifeReviewDates(start, end);
+  const timezone = lifeReviewTimezone.value.trim()
+    || Intl.DateTimeFormat().resolvedOptions().timeZone
+    || "Asia/Shanghai";
+  const end = lifeReviewDateInTimezone(new Date(), timezone);
+  if (!end) return;
+  const [year, month] = end.split("-");
+  setLifeReviewDates(`${year}-${month}-01`, end, timezone);
 }
 
-function setLifeReviewDates(start, end) {
-  lifeReviewStart.value = calendarDateValue(start);
-  lifeReviewEnd.value = calendarDateValue(end);
+function lifeReviewDateInTimezone(value, timezone) {
+  try {
+    const fields = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone,
+      calendar: "gregory",
+      numberingSystem: "latn",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(value).map((part) => [part.type, part.value]));
+    return `${fields.year}-${fields.month}-${fields.day}`;
+  } catch {
+    clearLifeReviewResults("统计时区无效，请输入有效的 IANA 时区。 ");
+    return null;
+  }
+}
+
+function shiftLifeReviewDate(value, days) {
+  const [year, month, day] = value.split("-").map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1, day + days));
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}-${String(shifted.getUTCDate()).padStart(2, "0")}`;
+}
+
+function setLifeReviewDates(start, end, timezone) {
+  lifeReviewStart.value = start;
+  lifeReviewEnd.value = end;
   if (!lifeReviewTimezone.value) {
-    lifeReviewTimezone.value = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
+    lifeReviewTimezone.value = timezone;
   }
   clearLifeReviewResults();
 }
