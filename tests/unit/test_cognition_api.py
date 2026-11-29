@@ -53,11 +53,13 @@ def test_cognition_api_requires_session_and_returns_private_uncached_state(tmp_p
         "research_enabled": False,
         "share_policy_enabled": False,
         "wechat_share_enabled": False,
+        "consolidation_enabled": False,
         "model_provider": "mock",
         "model_id": "mock-v1",
     }
     assert len(result["thoughts"]) == 1
     assert result["research"] == []
+    assert result["latest_consolidation"] is None
 
 
 def test_cognition_ui_workflow_queues_and_cancels_only_operator_approved_urls(tmp_path) -> None:

@@ -282,6 +282,18 @@ def delete_public_source(
                     task["id"], row["tool_run_id"], "paused_source_deleted", now_text,
                 ),
             )
+        affected_experiences = connection.execute(
+            "SELECT 1 FROM experiences WHERE json_extract(outcome_json,'$.tool_run_id')=? LIMIT 1",
+            (row["tool_run_id"],),
+        ).fetchone()
+        connection.execute(
+            "DELETE FROM experiences WHERE json_extract(outcome_json,'$.tool_run_id')=?",
+            (row["tool_run_id"],),
+        )
+        if dependent_tasks or affected_experiences:
+            from app.growth.consolidation import invalidate_consolidations
+
+            invalidate_consolidations(connection, tool_run_id=row["tool_run_id"])
         connection.execute(
             "INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,created_at) "
             "VALUES (?,?,?,?,?,?,?,?)",

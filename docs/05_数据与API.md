@@ -57,6 +57,8 @@
 
 `POST /v1/learning/tasks` 建立待选课程；`GET /v1/learning/next` 按进步/价值/缺口/预算排序；R37 的 `learning_practice` 候选可参与本地行为竞争。自动启动必须同时满足服务器 `learning.enabled`/`max_tasks_daily`、autonomy 总开关和个人 profile 类别授权；任务需处于 proposed，且符合可用预算与当日上限。启动事务内会复核个人策略 revision；选中任务只转为 active 并记录精确学习任务 ID，不会自动调用模型或工具。`POST /v1/learning/tasks/{id}/pause` 可暂停待选或进行中的任务；`/resume` 仅恢复用户主动暂停且未达到尝试上限的任务，待选任务回到 proposed，已启动任务回到 active。学习关闭时仍可暂停，不能恢复。三次失败和证据删除导致的暂停不可恢复。生活跟进候选使用 `world_followup` 决策并关联确切 intention ID；有效事件日期与两个类别授权均满足才进入 ready，策略撤权会暂停新选择，后续授权只恢复仍有效来源。`POST /v1/learning/tasks/{id}/attempts` 只能引用已完成工具运行，三次失败暂停；经验默认不用于训练。`POST /v1/skills` 只接受受限摘录 DSL；固定 10 条样例评估后可请求人工批准，批准绑定哈希、范围和到期时间。版本支持状态激活及回滚；任何生产执行请求均被拒绝，技能运行和任意代码执行保持关闭。
 
+`GET /v1/cognition` 附带最近的 `latest_consolidation`（没有记录时为 `null`）和 `capabilities.consolidation_enabled`。自动本地巩固要求个人 profile 与服务端 `autonomy.allowed_categories` 同时允许 `memory_consolidation`；达到 `learning.consolidation_local_time` 后按系统时区整理前一自然日学习经历。worker 中断多日时按顺序补齐，每轮最多七天。每条记录必须关联真实 experience、learning attempt 和已结束 tool run，成功结果还需结果引用及结构化证据 ID。只保存汇总和来源 ID，不保存结果正文；每日最多处理 1000 条，超限时记录明确状态且不保存部分内容。撤回来源会删除相关 experience，并使受影响日期及其后的同区时汇总失效以便重建。
+
 ## 11. 用户日常记录（R34 本地流程已实现）
 
 schema v16 新增 `life_records`（日期、记录时区、可选标题、正文和 revision）与 `life_record_requests`（幂等键摘要、请求摘要和记录 ID，不复制正文）；schema v17 增加 `conversation_use_enabled`，既有记录迁移后默认关闭。接口为 `GET/POST /v1/life-records`、`GET/PUT/DELETE /v1/life-records/{record_id}`；写入要求管理员 session、CSRF、`Idempotency-Key`，更新和删除校验 revision。`GET` 使用 no-store；审计只记操作和对象 ID。R36 已将用途授权接入手机和聊天：worker 每次请求只检索最多 3 条相关授权记录（最多 2,400 字符），明确询问个人记忆时可取最近授权记录；每条提供来源 ID，撤销后下一个请求不再检索。使用 DeepSeek 时入选正文会发送给该 provider。

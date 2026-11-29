@@ -101,6 +101,11 @@ def test_autonomy_categories_and_local_time_configuration_are_strict() -> None:
     with pytest.raises(ValidationError):
         Settings.model_validate(values)
 
+    values = load_settings().model_dump()
+    values["learning"]["consolidation_local_time"] = "02:30Z"
+    with pytest.raises(ValidationError):
+        Settings.model_validate(values)
+
 
 def test_public_web_read_limits_are_bounded_and_disabled_by_default() -> None:
     values = load_settings().model_dump()

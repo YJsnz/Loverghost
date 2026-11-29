@@ -122,6 +122,19 @@ class LearningConfig(StrictConfig):
     max_attempts_per_task: int = Field(ge=1)
     consolidation_local_time: str
 
+    @field_validator("consolidation_local_time")
+    @classmethod
+    def validate_consolidation_time(cls, value: str) -> str:
+        from datetime import time
+
+        try:
+            parsed = time.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("consolidation_local_time must use HH:MM") from exc
+        if parsed.second or parsed.microsecond or parsed.tzinfo is not None:
+            raise ValueError("consolidation_local_time must use local HH:MM without a timezone")
+        return parsed.isoformat(timespec="minutes")
+
 
 class WebReadConfig(StrictConfig):
     enabled: bool

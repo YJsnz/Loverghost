@@ -8,6 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.auth.guards import error_response, request_csrf_is_valid, require_session
 from app.cognition.research import approve_research
 from app.cognition.thought_pool import list_thoughts
+from app.autonomy.preferences import get_autonomy_profile
+from app.growth.consolidation import latest_consolidation
 from app.memory.store import utc_text
 from app.storage.db import open_database
 
@@ -35,6 +37,12 @@ def register_cognition_routes(app:FastAPI,db_path:str|Path,clock)->None:
                 record['result']=json.loads(raw_result) if raw_result else None
                 research.append(record)
             settings=request.app.state.settings
+            consolidation=latest_consolidation(connection)
+            runtime_profile=get_autonomy_profile(
+                connection,settings=settings,runtime_enabled=settings.autonomy.enabled
+            )
+            consolidation_enabled=(runtime_profile.effective.autonomy_enabled
+                                   and 'memory_consolidation' in runtime_profile.effective.allowed_categories)
             research_enabled=(settings.autonomy.enabled and settings.learning.enabled and settings.web_read.enabled
                              and 'cognitive_research' in settings.autonomy.allowed_categories)
             share_enabled=('cognitive_share' in settings.autonomy.allowed_categories)
@@ -44,8 +52,10 @@ def register_cognition_routes(app:FastAPI,db_path:str|Path,clock)->None:
         finally: connection.close()
         response.headers['Cache-Control']='no-store'
         return {'thoughts':thoughts,'drives':dict(drives) if drives else None,'research':research,
+                'latest_consolidation':consolidation,
                 'capabilities':{'research_enabled':research_enabled,'share_policy_enabled':share_enabled,
                                 'wechat_share_enabled':wechat_share_enabled,
+                                'consolidation_enabled':consolidation_enabled,
                                 'model_provider':model_provider,'model_id':model_id}}
 
     @app.post('/v1/cognition/research',status_code=201,summary='确认问题与资料网址并排入自主研究')

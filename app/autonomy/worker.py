@@ -12,6 +12,7 @@ from app.cognition.loop import cognitive_tick
 from app.autonomy.preferences import get_autonomy_profile
 from app.clock import Clock
 from app.growth.learning import GrowthConflict, LearningTaskNotFound, start_learning_task
+from app.growth.consolidation import consolidate_due_days
 from app.settings import Settings
 from app.storage.db import open_database
 
@@ -138,6 +139,16 @@ class AutonomyWorker:
                 learning_budget_micro=self.settings.budget.daily_micro,
                 world_followup_allowed=world_followup_allowed,
                 timezone_name=self.timezone_name,
+            )
+            consolidate_due_days(
+                connection,
+                now=self.clock.now(),
+                timezone_name=self.timezone_name,
+                local_time=self.settings.learning.consolidation_local_time,
+                enabled=(
+                    bool(runtime["autonomy_enabled"])
+                    and "memory_consolidation" in runtime["allowed_categories"]
+                ),
             )
             if self._cognitive_choice.get("action") == "learning_practice":
                 current_policy = get_autonomy_profile(

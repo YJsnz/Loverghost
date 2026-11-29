@@ -31,6 +31,7 @@ const cognitionDrives = document.querySelector("#cognition-drives");
 const cognitionDrivesEmpty = document.querySelector("#cognition-drives-empty");
 const cognitionThoughts = document.querySelector("#cognition-thoughts");
 const cognitionThoughtsEmpty = document.querySelector("#cognition-thoughts-empty");
+const cognitionConsolidation = document.querySelector("#cognition-consolidation");
 const cognitionGates = document.querySelector("#cognition-gates");
 const researchForm = document.querySelector("#research-form");
 const researchThoughtSelect = document.querySelector("#research-thought");
@@ -997,6 +998,24 @@ function renderCognitionResearch(job) {
   cognitionResearch.append(item);
 }
 
+function renderConsolidation(summary, enabled) {
+  if (!summary) {
+    cognitionConsolidation.textContent = enabled
+      ? "暂无巩固记录。到达配置的本地时间后，会整理前一日有来源的学习练习记录。"
+      : "本地经历巩固当前未授权；开启自主循环并同时允许 memory_consolidation 后才会运行。";
+    return;
+  }
+  const outcome = summary.status === "empty"
+    ? "该日没有通过来源校验的学习经历"
+    : summary.status === "limit_exceeded"
+      ? `超过单日整理上限 ${summary.daily_experience_limit} 条，未保存部分结果`
+      : `${summary.experience_count} 条经历 · 成功 ${summary.succeeded_count} · 失败 ${summary.failed_count}`;
+  const evidenceCount = (summary.records || []).reduce(
+    (count, record) => count + (Array.isArray(record.evidence) ? record.evidence.length : 0), 0,
+  );
+  cognitionConsolidation.textContent = `${summary.local_date}（${summary.timezone}）：${outcome} · ${evidenceCount} 条证据引用。来源被撤回时会使巩固记录失效。`;
+}
+
 async function loadCognition() {
   refreshCognitionButton.disabled = true;
   try {
@@ -1013,6 +1032,7 @@ async function loadCognition() {
       : "主动分享类别尚未授权；结论不会自动生成外发消息。";
     cognitionGates.textContent = `${researchGate} ${shareGate}`;
     renderCognitionDrives(data.drives);
+    renderConsolidation(data.latest_consolidation, capabilities.consolidation_enabled === true);
     cognitionThoughts.replaceChildren();
     for (const thought of data.thoughts) renderCognitionThought(thought);
     cognitionThoughtsEmpty.hidden = data.thoughts.length > 0;
