@@ -179,6 +179,28 @@ def test_deepseek_provider_retries_rate_limit_and_rejects_incomplete_or_unmetere
         assert error.value.uncertain is True
 
 
+def test_deepseek_provider_marks_empty_completed_response_retryable() -> None:
+    payload = {
+        "choices": [
+            {
+                "message": {"role": "assistant", "content": "  "},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {"prompt_tokens": 20, "completion_tokens": 0},
+    }
+
+    def transport(_request, _timeout):
+        return json.dumps(payload).encode("utf-8")
+
+    with pytest.raises(DeepSeekCallError) as error:
+        asyncio.run(_deepseek_provider(transport).generate(_model_request()))
+
+    assert error.value.code == "provider_empty_response"
+    assert error.value.uncertain is True
+    assert error.value.retryable is True
+
+
 def test_deepseek_provider_blocks_oversized_context_before_network() -> None:
     called = False
 

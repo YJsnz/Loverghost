@@ -15,7 +15,7 @@ from app.autonomy.preferences import (
 )
 from app.clock import FakeClock
 from app.providers.base import ChatMessage, ModelResult
-from app.providers.deepseek import CHAT_COMPLETIONS_URL, DeepSeekProvider
+from app.providers.deepseek import CHAT_COMPLETIONS_URL, DeepSeekCallError, DeepSeekProvider
 from app.settings import load_settings
 from app.state.self_model import get_self_state
 from app.storage.db import migrate, open_database
@@ -104,6 +104,35 @@ class CountingDeepSeekProvider:
             model=self.model_id,
             status="ok",
             usage={"prompt_tokens": 1, "completion_tokens": 1},
+        )
+
+
+class EmptyOnceDeepSeekProvider:
+    provider = "deepseek"
+    model_id = "deepseek-flash"
+    price_version = "deepseek-test-v1"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def estimate_cost_micro(self, _input_tokens, _output_tokens):
+        return 1_000
+
+    def cost_for_usage_micro(self, _usage):
+        return 120
+
+    async def generate(self, _request):
+        self.calls += 1
+        if self.calls == 1:
+            raise DeepSeekCallError(
+                "provider_empty_response", uncertain=True, retryable=True
+            )
+        return ModelResult(
+            text='{"reply":"已恢复正常回复。","affect":{"tone":"warm"}}',
+            provider=self.provider,
+            model=self.model_id,
+            status="ok",
+            usage={"prompt_tokens": 20, "completion_tokens": 8},
         )
 
 
@@ -585,6 +614,59 @@ def test_deepseek_worker_does_not_retry_uncertain_paid_call(tmp_path) -> None:
         assert connection.execute(
             "SELECT attempts FROM events WHERE id=?", (event.event_id,)
         ).fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_deepseek_empty_reply_retries_with_budget_reservation_then_completes(tmp_path) -> None:
+    database = tmp_path / "deepseek-empty-retry.db"
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    event = _enqueue(database, now, key="deepseek-empty-retry")
+    clock = FakeClock(now)
+    provider = EmptyOnceDeepSeekProvider()
+    worker = ChatWorker(database, clock, provider=provider, max_retries=2)
+
+    assert asyncio.run(worker.run_once()) is True
+    connection = open_database(database)
+    try:
+        assert get_event_status(connection, event.event_id) == {
+            "event_id": event.event_id,
+            "status": "pending",
+            "error_code": "provider_empty_response",
+        }
+        call = connection.execute(
+            "SELECT status,reserved_micro FROM model_calls WHERE event_id=?",
+            (event.event_id,),
+        ).fetchone()
+        assert (call["status"], call["reserved_micro"]) == ("uncertain", 1_000)
+        assert provider.calls == 1
+    finally:
+        connection.close()
+
+    assert asyncio.run(worker.run_once()) is False
+    clock.advance(seconds=1)
+    assert asyncio.run(worker.run_once()) is True
+
+    connection = open_database(database)
+    try:
+        assert get_event_status(connection, event.event_id) == {
+            "event_id": event.event_id,
+            "status": "done",
+            "error_code": None,
+        }
+        calls = {
+            (row["status"], row["reserved_micro"], row["actual_micro"])
+            for row in connection.execute(
+                "SELECT status,reserved_micro,actual_micro FROM model_calls "
+                "WHERE event_id=?",
+                (event.event_id,),
+            )
+        }
+        assert calls == {
+            ("uncertain", 1_000, None),
+            ("settled", 1_000, 120),
+        }
+        assert provider.calls == 2
     finally:
         connection.close()
 

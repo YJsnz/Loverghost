@@ -172,11 +172,13 @@ class DeepSeekProvider:
         message = choice.get("message")
         if not isinstance(message, dict):
             raise DeepSeekCallError("provider_invalid_response", uncertain=True)
-        content = message.get("content")
-        if not isinstance(content, str) or not content.strip():
-            raise DeepSeekCallError("provider_empty_response", uncertain=True)
         if choice.get("finish_reason") != "stop":
             raise DeepSeekCallError("provider_incomplete_response", uncertain=True)
+        content = message.get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise DeepSeekCallError(
+                "provider_empty_response", uncertain=True, retryable=True
+            )
         usage = response.get("usage")
         if not isinstance(usage, dict):
             raise DeepSeekCallError("provider_usage_missing", uncertain=True)
