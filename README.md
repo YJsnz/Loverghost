@@ -37,11 +37,13 @@ uv python install 3.12.16
 uv sync --locked --extra test --no-install-project
 .\.venv\Scripts\python -m app.cli migrate
 .\.venv\Scripts\python -m app.cli init-admin
-.\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
-\.venv\Scripts\python -m pytest
+.\scripts\start-project.ps1
+.\.venv\Scripts\python -m pytest
 ```
 
 启动后在浏览器打开 `http://127.0.0.1:8000`，使用初始化的管理员密码登录；本机页面只用于管理/开发调试，Mock 回复不代表已绑定个人微信。完整产品验收须通过个人微信真实通道 T19。
+
+`scripts/start-project.ps1` 会自动切换到仓库根目录、检查项目 Python 3.12 环境并显示有效模型路由；`-CheckOnly` 只核对配置，不启动服务、不迁移数据库、不调用模型 API。从 `scripts` 子目录运行配置脚本后，也可直接运行 `.\start-project.ps1` 启动。配置和密钥从当前 PowerShell 进程环境读取；旧终端缺少的 `LIFEAGENT_*` / `DEEPSEEK_*` 值会从当前 Windows 用户环境导入进程，不会显示密钥。
 
 ### 连接个人微信 AI Bot
 
@@ -51,10 +53,10 @@ uv sync --locked --extra test --no-install-project
 .\.venv\Scripts\python.exe -m app.cli weixin-login
 $env:LIFEAGENT_WECHAT_ENABLED = 'true'
 $env:LIFEAGENT_WECHAT_CREDENTIALS = '.\data\weixin-account.json'
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+.\scripts\start-project.ps1
 ```
 
-真实通道回复目前使用 Mock 模型，返回内容不会冒充真实模型能力；只在 owner 发来消息后按原会话回复，不支持主动推送。未扫码前不要开启 `LIFEAGENT_WECHAT_ENABLED`。腾讯 iLink 独立协议不是腾讯提供的 Python SDK，协议兼容性和实际账号能力须以本机扫码、收发及重连验收为准。
+默认通道回复使用 Mock 模型，返回内容不会冒充真实模型能力；显式配置 DeepSeek 后才会通过 DeepSeek API 处理请求。个人微信只在 owner 发来消息后按原会话回复，不支持主动推送。未扫码前不要开启 `LIFEAGENT_WECHAT_ENABLED`。腾讯 iLink 独立协议不是腾讯提供的 Python SDK，协议兼容性和实际账号能力须以本机扫码、收发及重连验收为准。
 
 `init-admin` 会通过隐藏交互输入初始化管理员密码（至少 12 个字符），仅保存 scrypt 摘要，不接受命令行密码参数，并且不能覆盖已初始化的管理员。请先执行迁移再初始化。
 
@@ -94,10 +96,13 @@ $env:LIFEAGENT_WECHAT_CREDENTIALS = '.\data\weixin-account.json'
 
 ```powershell
 .\scripts\configure-deepseek.ps1
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+.\scripts\start-project.ps1 -CheckOnly
+.\scripts\start-project.ps1
 ```
 
-脚本只保存环境变量，不验证密钥、不调用 API。输入 key 即启用真实模型；模型请求会发送本轮聊天和选中的记忆/生活状态到 DeepSeek，并可能产生费用。预算仍受配置的日/月上限门控。输入/输出单价上限为 3,000,000 / 12,000,000 微元人民币每百万 token，按 10 元/美元预留余量；DeepSeek 官方当前峰值未命中输入价为 $0.30、输出价为 $1.20/百万 token，价格可能调整，启用前应复核[官方价格页](https://api-docs.deepseek.com/quick_start/pricing/)。
+配置脚本只保存环境变量、不验证密钥、不调用 API。启动脚本会显示实际选中的 provider/model；只有真正提交聊天后才会调用模型。DeepSeek 模型请求会发送本轮聊天和选中的记忆/生活状态到 DeepSeek，并可能产生费用。预算仍受配置的日/月上限门控。输入/输出单价上限为 3,000,000 / 12,000,000 微元人民币每百万 token，按 10 元/美元预留余量；DeepSeek 官方当前峰值未命中输入价为 $0.30、输出价为 $1.20/百万 token，价格可能调整，启用前应复核[官方价格页](https://api-docs.deepseek.com/quick_start/pricing/)。
+
+配置后可先用 `.\scripts\start-project.ps1 -CheckOnly` 核对路由；看到 `deepseek / deepseek-flash` 后再正常启动。若只看到 `mock`，服务尚未启动或配置不在当前 Windows 用户/PowerShell 环境中；不要用旧进程的页面判断新配置。
 
 ## M6 本地验收
 
