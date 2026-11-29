@@ -55,6 +55,30 @@ uv run pytest tests/e2e/test_mobile_workbench.py -m browser_e2e
 
 当前浏览器回归覆盖 390×844 移动端仿真视口下的生活记录新建/更正、默认聊天授权关闭、修订号更新，日程新建后从总览确认完成，按所选时区生成每日状态历史时间线并跳转来源，以及创建/评估/人工批准受限技能后安全预览文本；这不替代真实手机触控、服务器网络或微信验收。
 
+### Android 管理端 APK（本地联调）
+
+`mobile/android/` 是现有响应式管理 PWA 的原生 WebView 外壳；手机通过管理员登录使用现有日程、生活、认知、审计和自主权限页面。自主权限页能调整服务器开放类别内的全部个人策略参数，服务器仍校验上限。APK 不保存 DeepSeek/iLink 密钥，也不申请通讯录、短信或文件权限。服务地址只保存在手机应用偏好中；HTTP 只允许私有局域网地址，首次连接会提示未加密传输风险。公网连接应配置可信 HTTPS。
+
+调试 APK 由 `scripts/build-android-apk.ps1` 构建，并运行 Android URL 校验单元测试。工程固定使用 Gradle 8.13（Wrapper 校验 SHA-256）、Android Gradle Plugin 8.13.2、JDK 17、SDK 36 和 Build Tools 35.0.0。首次构建需由操作者阅读并接受 Android SDK 许可证，再安装组件：
+
+```powershell
+$env:JAVA_HOME = (Resolve-Path .local\android-toolchain\jdk-17).Path
+$env:ANDROID_HOME = (Resolve-Path .local\android-sdk).Path
+& .\.local\android-sdk\cmdline-tools\latest\bin\sdkmanager.bat --licenses
+& .\.local\android-sdk\cmdline-tools\latest\bin\sdkmanager.bat 'platforms;android-36' 'build-tools;35.0.0' 'platform-tools'
+.\scripts\build-android-apk.ps1
+```
+
+不要把接受许可证的行为交给自动构建脚本。输出位于 `mobile\android\app\build\outputs\apk\debug\app-debug.apk`，使用调试签名，仅供本机测试。
+
+本机调试时，在电脑和手机连接同一个可信 Wi-Fi 后运行：
+
+```powershell
+.\scripts\start-project.ps1 -Lan
+```
+
+把终端显示的电脑私网地址（例如 `http://192.168.1.20:8000`）填入 APK 的“连接设置”。`-Lan` 会监听局域网，但不会自动更改 Windows 防火墙；请只在可信开发网络使用。默认启动仍只监听 `127.0.0.1`。手机管理操作仍受服务端管理员认证和权限边界保护；这不等于授予 APK Android 系统级权限。实际手机登录和权限保存需再做设备联调。
+
 `scripts/start-project.ps1` 会自动切换到仓库根目录、检查项目 Python 3.12 环境并显示有效模型路由；`-CheckOnly` 只核对配置，不启动服务、不迁移数据库、不调用模型 API。从 `scripts` 子目录运行配置脚本后，也可直接运行 `.\start-project.ps1` 启动。配置和密钥从当前 PowerShell 进程环境读取；旧终端缺少的 `LIFEAGENT_*` / `DEEPSEEK_*` 值会从当前 Windows 用户环境导入进程，不会显示密钥。
 
 ### 连接个人微信 AI Bot

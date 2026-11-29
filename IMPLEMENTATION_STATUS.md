@@ -3,6 +3,18 @@
 评估日期：2026-11-29
 范围：仓库文档、接口/事件/数据库契约、验收样例及当前本机环境。阶段状态只依据本机代码和可复现测试更新；外部能力单独标为 `BLOCKED_EXTERNAL`。本文件顶部是当前结论，下面带日期的实现记录保留历史过程；历史描述与最新状态冲突时以顶部为准。
 
+## MOBILE-APK-01 Android 管理端与本机联调（进行中）
+
+- **目标：** 将现有管理员 PWA 打包为可安装 Android APK；手机通过用户配置的本机/局域网地址访问电脑上的 LoverGhost，使用同一管理员认证与 API，能操作现有生活管理和完整个人自主权限表单。
+- **实施边界：** 不在 APK 中保存 DeepSeek/iLink 密钥；通过管理员登录和现有 CSRF、revision、审计接口写入。个人设置可选择服务器已经开放的所有行为类别和上限内参数；服务器硬上限仍在服务端校验。APK 不能赋予管理员以外的身份，也不绕过预算、来源、微信外发与撤权策略。首版仅申请 Android INTERNET 网络权限。
+- **本机联调方式：** 默认启动脚本仍只监听 loopback；新增显式 LAN 联调选项时绑定局域网，打印可用私网地址，不自动改 Windows 防火墙。局域网 HTTP 仅用于可信 Wi-Fi 调试，不用于公网部署。联调数据库使用临时目录，避免自动迁移个人数据。
+- **验收与路径：** APK debug 构建、服务器 URL 校验/同源 WebView 限制、认证和权限表单与本机 API 联通；目标代码 `mobile/android/`、`scripts/start-project.ps1`、`app/web/`、`tests/unit/` 与 `tests/e2e/`。记录 SDK/Gradle 版本、构建输出及外部阻塞；设备安装和 390×844 页面操作需在真实手机上复核。
+- **环境与当前实现：** 已在 `.local/` 下载并校验 JDK 17、Android 命令行工具和 Gradle 8.13；Wrapper 固定分发包 SHA-256，AGP 固定为 8.13.2。Android WebView 外壳、仅 INTERNET 权限、URL/同源校验、局域网启动选项和一键构建检查脚本已加入。SDK 尚未安装 `platforms;android-36` / `build-tools;35.0.0`，许可证也未由操作者接受，因此 APK 尚未生成。
+- **可控范围：** 手机界面复用现有 PWA 管理区，包含审计/状态/数据导出及个人自主行为总开关、开放类别、主动消息频率、研究次数、静默时段、日/月预算和个人微信主动发送许可。写入仍受管理员认证、CSRF、策略 revision、审计及服务器硬上限控制。APK 不修改主机环境变量、不读取模型或微信密钥、不绕过服务端限制，也不申请 Android 系统级权限。
+- **本轮验证结果：** Python Web/admin 定向测试 **6 passed**；移动工作台浏览器 E2E **7 passed**（390×844 模拟视口、临时数据库/合成数据）；Gradle Wrapper 校验并启动 Gradle 8.13，`:app:tasks` **BUILD SUCCESSFUL**；Android URL 纯 Java 冒烟检查 **7 项通过**；PowerShell 语法、Manifest/XML、JavaScript 语法及 `git diff --check` 通过。`start-project.ps1 -CheckOnly` 显示当前路由 `deepseek / deepseek-flash / low`，未启动服务、未迁移数据库、未调用 API。Android JUnit 与 `assembleDebug` 尚未运行。
+- **当前阻塞：** `scripts/build-android-apk.ps1` 预检按预期停止：SDK 许可证尚未由操作者接受，且 Android 平台/Build Tools 尚未安装。没有 APK 产物；当前环境也未发现手机 ADB 设备。因此浏览器仿真和服务器 API 测试不能替代 APK 真机联调。
+- **待验收：** 需操作者接受 SDK 许可证并安装组件；随后运行 `scripts/build-android-apk.ps1`，记录实际构建与 Android 单元测试输出，再通过可信 Wi-Fi 将 APK 安装到手机，验证登录、权限读取/保存、日程/生活记录及数据库迁移边界。真实手机和防火墙联网尚未联调。
+
 ## OSS-TRIAL-01 开源认知模块适配试用（2026-11-29）
 
 - **当前状态：** 已完成候选调研、兼容性评估和本地试用；仅把通过验收的窄机制接入 LoverGhost，自主学习/外发仍由现有默认关闭的权限配置控制，不因“有开源实现”引入整个 Agent/runtime。
