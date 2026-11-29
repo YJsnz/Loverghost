@@ -2102,6 +2102,8 @@ function renderAutonomyProfile(snapshot) {
       ? "已保存策略不符合当前安全规则；当前采用关闭状态，请重新保存。"
       : limits.restore_quarantined
         ? "恢复隔离中，自主行为保持关闭。"
+        : !limits.autonomy_ceiling_enabled
+          ? "服务器总上限尚未开放自主行为，因此相关选项暂不可选；手机设置不能扩大服务器权限。"
         : effective.autonomy_enabled
           ? `已启用 · 有效类别 ${effective.allowed_categories.length} 项 · 微信主动发送${effective.wechat_proactive_enabled ? "已授权" : "关闭"}`
           : "自主行为当前关闭。";

@@ -272,6 +272,19 @@ def mobile_page(base_url: str):
 
 
 @pytest.mark.browser_e2e
+def test_mobile_autonomy_panel_explains_disabled_server_ceiling(mobile_server: str) -> None:
+    with mobile_page(mobile_server) as (page, page_errors, resource_failures):
+        expect(page.locator("#autonomy-enabled-input")).to_be_disabled()
+        assert page.locator("#autonomy-category-fieldset").evaluate("element => element.disabled")
+        expect(page.locator("#autonomy-policy-effective")).to_contain_text(
+            "服务器总上限尚未开放自主行为"
+        )
+        expect(page.locator("#save-autonomy-profile")).to_be_enabled()
+        assert page_errors == []
+        assert resource_failures == []
+
+
+@pytest.mark.browser_e2e
 def test_mobile_quick_action_creates_and_corrects_private_life_record(
     mobile_server: str,
 ) -> None:
