@@ -160,6 +160,7 @@ const dashboardTodayStatus = document.querySelector("#dashboard-today-status");
 const dashboardTodayEmpty = document.querySelector("#dashboard-today-empty");
 const refreshDashboardTodayButton = document.querySelector("#refresh-dashboard-today");
 const dashboardTodayManageButton = document.querySelector("#dashboard-today-manage");
+const dashboardQuickActionButtons = document.querySelectorAll("[data-dashboard-action]");
 
 const conversationId = "primary";
 let csrfToken = null;
@@ -1694,6 +1695,27 @@ async function loadDashboardToday() {
   }
 }
 
+function openDashboardQuickAction(action) {
+  const destinations = {
+    schedule: { detail: "#world-event-form", focus: "#world-title" },
+    intention: { detail: "#intention-form", focus: "#intention-title" },
+    record: { focus: "#life-record-content" },
+  };
+  const destination = destinations[action];
+  if (!destination) return;
+  setWorkspace("state");
+  const focusTarget = document.querySelector(destination.focus);
+  if (!focusTarget) return;
+  if (destination.detail) {
+    const disclosure = document.querySelector(destination.detail)?.closest("details");
+    if (disclosure) disclosure.open = true;
+  }
+  requestAnimationFrame(() => {
+    focusTarget.scrollIntoView({ block: "center", behavior: "smooth" });
+    focusTarget.focus({ preventScroll: true });
+  });
+}
+
 function renderAdminAudit(entry) {
   const item = document.createElement("li");
   item.className = "admin-record";
@@ -2931,6 +2953,9 @@ refreshGrowthButton.addEventListener("click", () => void loadGrowth());
 refreshAdminButton.addEventListener("click", () => void loadAdmin());
 refreshDashboardTodayButton.addEventListener("click", () => void loadDashboardToday());
 dashboardTodayManageButton.addEventListener("click", () => setWorkspace("state"));
+dashboardQuickActionButtons.forEach((button) => {
+  button.addEventListener("click", () => openDashboardQuickAction(button.dataset.dashboardAction));
+});
 refreshAutonomyProfileButton.addEventListener("click", () => {
   void loadAutonomyProfile().catch((error) => {
     setAutonomyProfileStatus(error.message || "权限读取失败。", "error");
