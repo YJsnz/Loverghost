@@ -2698,6 +2698,60 @@ function renderLifeReview(review) {
       }
       section.append(item);
     }
+    if (group.category === "user_record" && review.overview.daily_record_comparison) {
+      const comparison = review.overview.daily_record_comparison;
+      const comparisonHeading = document.createElement("h5");
+      comparisonHeading.textContent = "日常记录覆盖对比";
+      section.append(comparisonHeading);
+      const current = comparison.current_period;
+      const previous = comparison.previous_period;
+      const periodNote = document.createElement("p");
+      periodNote.className = "life-review-method";
+      periodNote.textContent = `按记录日期比较 ${comparison.period_days} 天：${current.start_date} 至 ${current.end_date} / ${previous.start_date} 至 ${previous.end_date}。`;
+      section.append(periodNote);
+      for (const [key, label] of [
+        ["record_count", "记录条数"],
+        ["record_day_count", "有记录的日期数"],
+      ]) {
+        const item = document.createElement("div");
+        item.className = "life-review-overview-metric";
+        const count = document.createElement("p");
+        const currentCount = current[key];
+        const previousCount = previous[key];
+        if (current.history_available && previous.history_available) {
+          const delta = currentCount - previousCount;
+          const deltaText = delta > 0 ? `+${delta}` : String(delta);
+          count.textContent = `${label}：本期 ${currentCount} / 上期 ${previousCount} / 变化 ${deltaText}`;
+        } else {
+          const unknown = "未知（记录历史尚未覆盖此范围）";
+          count.textContent = `${label}：本期 ${current.history_available ? currentCount : unknown} / 上期 ${previous.history_available ? previousCount : unknown} / 变化未知`;
+        }
+        item.append(count);
+        section.append(item);
+      }
+      for (const [periodLabel, period] of [["本期来源", current], ["上期来源", previous]]) {
+        if (!period.history_available || !period.source_ids.length) continue;
+        const sources = document.createElement("div");
+        sources.className = "life-review-period-sources";
+        const label = document.createElement("span");
+        label.textContent = `${periodLabel}：`;
+        sources.append(label);
+        for (const sourceId of period.source_ids.slice(0, 8)) {
+          appendLifeReviewSource(sources, "life_record", sourceId);
+        }
+        if (period.source_ids.length > 8) {
+          const more = document.createElement("span");
+          more.className = "life-review-method";
+          more.textContent = `另有 ${period.source_ids.length - 8} 条来源。`;
+          sources.append(more);
+        }
+        section.append(sources);
+      }
+      const comparisonLimit = document.createElement("p");
+      comparisonLimit.className = "life-review-method";
+      comparisonLimit.textContent = "仅统计你录入的记录条数和日期覆盖，不评价生活质量或情绪。";
+      section.append(comparisonLimit);
+    }
     lifeReviewOverview.append(section);
   }
   const intentionProgress = review.overview.intention_progress;

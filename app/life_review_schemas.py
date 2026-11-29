@@ -111,6 +111,21 @@ class LifeReviewIntentionPeriodComparison(StrictModel):
     previous_period: LifeReviewIntentionPeriod
 
 
+class LifeReviewDailyRecordPeriod(StrictModel):
+    start_date: str = Field(min_length=10, max_length=10)
+    end_date: str = Field(min_length=10, max_length=10)
+    history_available: bool
+    record_count: int | None = Field(default=None, ge=0, le=300)
+    record_day_count: int | None = Field(default=None, ge=0, le=31)
+    source_ids: list[str] = Field(default_factory=list, max_length=300)
+
+
+class LifeReviewDailyRecordComparison(StrictModel):
+    period_days: int = Field(ge=1, le=31)
+    current_period: LifeReviewDailyRecordPeriod
+    previous_period: LifeReviewDailyRecordPeriod
+
+
 class LifeReviewIntentionProgress(StrictModel):
     created_count: int = Field(ge=0, le=300)
     created_source_ids: list[str] = Field(max_length=300)
@@ -128,6 +143,7 @@ class LifeReviewOverview(StrictModel):
     metrics: list[LifeReviewOverviewMetric] = Field(max_length=20)
     status_timeline: list[LifeReviewStatusTimelineDay] = Field(default_factory=list, max_length=31)
     intention_progress: LifeReviewIntentionProgress | None
+    daily_record_comparison: LifeReviewDailyRecordComparison | None
 
 
 class LifeReviewResponse(StrictModel):

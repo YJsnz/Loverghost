@@ -1946,6 +1946,25 @@ components:
         current_period: {$ref: '#/components/schemas/LifeReviewIntentionPeriod'}
         previous_period: {$ref: '#/components/schemas/LifeReviewIntentionPeriod'}
       required: [period_days, current_period, previous_period]
+    LifeReviewDailyRecordPeriod:
+      type: object
+      additionalProperties: false
+      properties:
+        start_date: {type: string, minLength: 10, maxLength: 10, format: date}
+        end_date: {type: string, minLength: 10, maxLength: 10, format: date}
+        history_available: {type: boolean}
+        record_count: {type: [integer, 'null'], minimum: 0, maximum: 300}
+        record_day_count: {type: [integer, 'null'], minimum: 0, maximum: 31}
+        source_ids: {type: array, maxItems: 300, items: {type: string}}
+      required: [start_date, end_date, history_available]
+    LifeReviewDailyRecordComparison:
+      type: object
+      additionalProperties: false
+      properties:
+        period_days: {type: integer, minimum: 1, maximum: 31}
+        current_period: {$ref: '#/components/schemas/LifeReviewDailyRecordPeriod'}
+        previous_period: {$ref: '#/components/schemas/LifeReviewDailyRecordPeriod'}
+      required: [period_days, current_period, previous_period]
     LifeReviewIntentionProgress:
       type: object
       additionalProperties: false
@@ -1978,7 +1997,11 @@ components:
           oneOf:
           - {$ref: '#/components/schemas/LifeReviewIntentionProgress'}
           - {type: 'null'}
-      required: [sources, metrics, intention_progress]
+        daily_record_comparison:
+          oneOf:
+          - {$ref: '#/components/schemas/LifeReviewDailyRecordComparison'}
+          - {type: 'null'}
+      required: [sources, metrics, intention_progress, daily_record_comparison]
     LifeReviewResponse:
       type: object
       additionalProperties: false

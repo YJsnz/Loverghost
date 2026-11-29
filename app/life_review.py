@@ -93,9 +93,9 @@ def _event_display_date(event: dict[str, Any]) -> str:
     return label + ("（仅精确到月份）" if event["time_precision"] == "month" else "")
 
 
-def _status_history_coverage_start(connection: sqlite3.Connection) -> datetime | None:
+def _schema_coverage_start(connection: sqlite3.Connection, version: int) -> datetime | None:
     row = connection.execute(
-        "SELECT applied_at FROM schema_migrations WHERE version=15"
+        "SELECT applied_at FROM schema_migrations WHERE version=?", (version,)
     ).fetchone()
     if row is None:
         return None
@@ -106,6 +106,44 @@ def _status_history_coverage_start(connection: sqlite3.Connection) -> datetime |
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         return None
     return parsed.astimezone(datetime_timezone.utc)
+
+
+def _daily_record_period(
+    connection: sqlite3.Connection,
+    *,
+    start: date,
+    end: date,
+    timezone: ZoneInfo,
+    history_coverage_start: datetime | None,
+) -> dict[str, Any]:
+    start_at = datetime.combine(start, time.min, timezone)
+    if (
+        history_coverage_start is None
+        or start_at.astimezone(datetime_timezone.utc) < history_coverage_start
+    ):
+        return {
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "history_available": False,
+            "record_count": None,
+            "record_day_count": None,
+            "source_ids": [],
+        }
+    rows = connection.execute(
+        "SELECT id,entry_date FROM life_records "
+        "WHERE entry_date>=? AND entry_date<=? ORDER BY entry_date,id LIMIT 301",
+        (start.isoformat(), end.isoformat()),
+    ).fetchall()
+    if len(rows) > 300:
+        raise ValueError("对比范围内日常记录过多，请缩短日期范围")
+    return {
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
+        "history_available": True,
+        "record_count": len(rows),
+        "record_day_count": len({row["entry_date"] for row in rows}),
+        "source_ids": sorted(row["id"] for row in rows),
+    }
 
 
 def _intention_period_activity(
@@ -563,7 +601,7 @@ def build_life_review(
             period_days = (end - start).days + 1
             previous_end = start - timedelta(days=1)
             previous_start = previous_end - timedelta(days=period_days - 1)
-            history_coverage_start = _status_history_coverage_start(connection)
+            history_coverage_start = _schema_coverage_start(connection, 15)
             period_comparison = {
                 "period_days": period_days,
                 "current_period": _intention_period_activity(
@@ -597,6 +635,29 @@ def build_life_review(
             "currently_open_count": len(intention_open_ids),
             "currently_open_source_ids": sorted(intention_open_ids),
             "period_comparison": period_comparison,
+        }
+    daily_record_comparison = None
+    if "user_records" in request.sources:
+        period_days = (end - start).days + 1
+        previous_end = start - timedelta(days=1)
+        previous_start = previous_end - timedelta(days=period_days - 1)
+        record_coverage_start = _schema_coverage_start(connection, 16)
+        daily_record_comparison = {
+            "period_days": period_days,
+            "current_period": _daily_record_period(
+                connection,
+                start=start,
+                end=end,
+                timezone=timezone,
+                history_coverage_start=record_coverage_start,
+            ),
+            "previous_period": _daily_record_period(
+                connection,
+                start=previous_start,
+                end=previous_end,
+                timezone=timezone,
+                history_coverage_start=record_coverage_start,
+            ),
         }
     if overdue_events:
         suggestions.append(
@@ -635,6 +696,7 @@ def build_life_review(
             "metrics": overview_metrics,
             "status_timeline": status_timeline_rows,
             "intention_progress": intention_progress,
+            "daily_record_comparison": daily_record_comparison,
         },
         "facts": facts,
         "suggestions": suggestions,
@@ -644,6 +706,7 @@ def build_life_review(
             "日常记录按录入日期归档，不随本次回顾时区重新换算；回顾结果仅在本次响应返回，不会自动写入记忆。",
             "待办/目标进展只统计所选范围内建立或关联的事项；标记完成代表系统记录了用户确认状态，不独立核验现实结果。未选择状态历史时，本期变更与完成数保持未知。",
             "上期对比仅使用状态历史中的新建和变化记录，按本期同等天数计算；迁移观察点之前的任一周期显示未知，不推断为零。",
+            "日常记录对比只按用户录入的记录日期统计条数和有记录的日期；schema v16 前的周期显示未知，不据此评价生活质量或情绪。",
             "建议只依据列出的记录生成，用于核对和安排；不代表对你的情绪、心理或健康状况作出判断。",
             "报告仅在本次页面响应中生成，不另存副本；更正或删除来源后重新生成即可看到更新。",
         ],

@@ -633,6 +633,19 @@ def test_life_review_includes_only_selected_in_range_user_records_and_current_ed
             idempotency_key="life-review-user-record-outside",
             now=NOW,
         )
+        create_life_record(
+            connection,
+            entry_date="2026-04-26",
+            timezone_name="Asia/Shanghai",
+            title="上期同日记录",
+            content="同一记录日期允许有多条日常记录。",
+            idempotency_key="life-review-user-record-prior-duplicate-day",
+            now=NOW,
+        )
+        connection.execute(
+            "UPDATE schema_migrations SET applied_at=? WHERE version=16",
+            ("2026-04-01T00:00:00+00:00",),
+        )
         selected = build_life_review(
             connection,
             request=_request(sources=("user_records",)),
@@ -657,6 +670,31 @@ def test_life_review_includes_only_selected_in_range_user_records_and_current_ed
                 "source_ids": [record["id"]],
             }
         ]
+        comparison = selected["overview"]["daily_record_comparison"]
+        previous_ids = sorted(
+            row[0] for row in connection.execute(
+                "SELECT id FROM life_records WHERE entry_date='2026-04-26'"
+            ).fetchall()
+        )
+        assert comparison == {
+            "period_days": 5,
+            "current_period": {
+                "start_date": "2026-04-27",
+                "end_date": "2026-05-01",
+                "history_available": True,
+                "record_count": 1,
+                "record_day_count": 1,
+                "source_ids": [record["id"]],
+            },
+            "previous_period": {
+                "start_date": "2026-04-22",
+                "end_date": "2026-04-26",
+                "history_available": True,
+                "record_count": 2,
+                "record_day_count": 1,
+                "source_ids": previous_ids,
+            },
+        }
 
         excluded = build_life_review(
             connection,
@@ -665,6 +703,7 @@ def test_life_review_includes_only_selected_in_range_user_records_and_current_ed
         )
         assert excluded["facts"] == []
         assert "user_records" not in excluded["overview"]["sources"]
+        assert excluded["overview"]["daily_record_comparison"] is None
 
         updated = update_life_record(
             connection,
@@ -700,6 +739,7 @@ def test_life_review_includes_only_selected_in_range_user_records_and_current_ed
         )
         assert deleted["facts"] == []
         assert deleted["overview"]["metrics"] == []
+        assert deleted["overview"]["daily_record_comparison"]["current_period"]["record_count"] == 0
     finally:
         connection.close()
 
@@ -734,6 +774,34 @@ def test_life_review_api_reads_personal_records_only_when_selected(tmp_path) -> 
         assert "这条正文只用于用户主动选择的本次回顾。" in response.json()["facts"][0]["summary"]
 
 
+def test_life_review_daily_record_comparison_marks_pre_migration_windows_unknown(tmp_path) -> None:
+    database = tmp_path / "life-review-user-record-history-unknown.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        create_life_record(
+            connection,
+            entry_date="2026-04-30",
+            timezone_name="Asia/Shanghai",
+            title="合成迁移前日期记录",
+            content="这条记录不能证明迁移前的日期都有完整记录。",
+            idempotency_key="life-review-user-record-history-unknown",
+            now=NOW,
+        )
+        report = build_life_review(
+            connection,
+            request=_request(sources=("user_records",)),
+            now=NOW,
+        )
+        comparison = report["overview"]["daily_record_comparison"]
+        assert comparison["current_period"]["history_available"] is False
+        assert comparison["current_period"]["record_count"] is None
+        assert comparison["previous_period"]["history_available"] is False
+        assert comparison["previous_period"]["record_day_count"] is None
+    finally:
+        connection.close()
+
+
 def test_life_review_api_requires_session_csrf_and_rejects_future_period(tmp_path) -> None:
     database = tmp_path / "life-review-api.db"
     _database(database)
@@ -762,6 +830,7 @@ def test_life_review_api_requires_session_csrf_and_rejects_future_period(tmp_pat
             "metrics": [],
             "status_timeline": [],
             "intention_progress": None,
+            "daily_record_comparison": None,
         }
         future = client.post(
             "/v1/life-review",

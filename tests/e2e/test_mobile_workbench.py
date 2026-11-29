@@ -299,6 +299,28 @@ def test_mobile_quick_action_creates_and_corrects_private_life_record(
         record = page.locator(".life-record-card").filter(has_text="自动化合成记录")
         expect(record).to_contain_text("修订 2")
         expect(record).to_contain_text("自动化浏览器回归")
+
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+        page.locator("#life-review-start").fill(today)
+        page.locator("#life-review-end").fill(today)
+        page.locator('input[name="source"][value="user_records"]').check()
+        page.locator("#life-review-submit").click()
+        review = page.locator(".life-review-overview-group").filter(has_text="我的日常记录")
+        expect(review).to_contain_text("记录历史尚未覆盖此范围")
+
+        connection = open_database(mobile_server.database)
+        try:
+            connection.execute(
+                "UPDATE schema_migrations SET applied_at=? WHERE version=16",
+                ((datetime.now(timezone.utc) - timedelta(days=30)).isoformat(),),
+            )
+        finally:
+            connection.close()
+        page.locator("#life-review-submit").click()
+        expect(review).to_contain_text("记录条数：本期 1 / 上期 0 / 变化 +1")
+        expect(review).to_contain_text("有记录的日期数：本期 1 / 上期 0 / 变化 +1")
+        review.locator(".life-review-period-sources button.life-review-source").first.click()
+        expect(page.locator(".life-record-card").filter(has_text="自动化合成记录")).to_contain_text("修订 2")
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
         assert page_errors == []
         assert resource_failures == []
