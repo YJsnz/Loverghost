@@ -272,6 +272,116 @@ def mobile_page(base_url: str):
 
 
 @pytest.mark.browser_e2e
+def test_mobile_can_resend_chat_after_terminal_empty_provider_reply(mobile_server: str) -> None:
+    with mobile_page(mobile_server) as (page, page_errors, resource_failures):
+        submitted: list[dict[str, object]] = []
+        state = {"first_failed": False, "second_complete": False}
+        event_ids = [
+            "e2e-empty-provider-reply",
+            "e2e-resend-success",
+        ]
+
+        def history_response():
+            messages = []
+            for index, submission in enumerate(submitted):
+                event_id = event_ids[index]
+                is_second_done = index == 1 and state["second_complete"]
+                messages.append({
+                    "id": f"message-user-{index}",
+                    "role": "user",
+                    "content": submission["body"]["text"],
+                    "created_at": "2026-11-29T12:00:00+00:00",
+                    "delivery_status": "received",
+                    "event_id": event_id,
+                    "event_status": (
+                        "dead" if index == 0 and state["first_failed"]
+                        else "done" if is_second_done
+                        else "pending"
+                    ),
+                    "error_code": "provider_empty_response" if index == 0 else None,
+                    "action_id": None,
+                    "feedback_kind": None,
+                })
+                if is_second_done:
+                    messages.append({
+                        "id": "message-assistant-recovered",
+                        "role": "assistant",
+                        "content": "已恢复正常回复。",
+                        "created_at": "2026-11-29T12:00:01+00:00",
+                        "delivery_status": "available",
+                        "event_id": event_id,
+                        "event_status": "done",
+                        "error_code": None,
+                        "action_id": None,
+                        "feedback_kind": None,
+                    })
+            return {"messages": messages, "next_cursor": None}
+
+        def handle_chat(route):
+            request = route.request
+            if request.method == "POST":
+                submitted.append({
+                    "key": request.headers.get("idempotency-key"),
+                    "body": request.post_data_json,
+                })
+                index = len(submitted) - 1
+                route.fulfill(
+                    status=202,
+                    content_type="application/json",
+                    body=json.dumps({
+                        "event_id": event_ids[index],
+                        "message_id": f"message-user-{index}",
+                        "status": "pending",
+                    }),
+                )
+                return
+            route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps(history_response(), ensure_ascii=False),
+            )
+
+        def handle_event(route):
+            event_id = route.request.url.rsplit("/", 1)[-1]
+            if event_id == event_ids[0]:
+                state["first_failed"] = True
+                result = {
+                    "event_id": event_id,
+                    "status": "dead",
+                    "error_code": "provider_empty_response",
+                }
+            else:
+                state["second_complete"] = True
+                result = {"event_id": event_id, "status": "done", "error_code": None}
+            route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps(result),
+            )
+
+        page.route("**/v1/chat/messages*", handle_chat)
+        page.route("**/v1/chat/events/**", handle_event)
+        page.locator("#chat-tab").click()
+        page.locator("#message-input").fill("权限设置后聊天恢复测试")
+        page.locator("#send-button").click()
+
+        expect(page.locator("#activity-text")).to_contain_text(
+            "DeepSeek 暂时没有返回可用回复"
+        )
+        retry_button = page.locator("#retry-button")
+        expect(retry_button).to_be_visible()
+        expect(retry_button).to_have_text("重新发送这条消息")
+
+        retry_button.click()
+        expect(page.get_by_text("已恢复正常回复。", exact=True)).to_be_visible(timeout=5000)
+        assert len(submitted) == 2
+        assert submitted[1]["key"] != submitted[0]["key"]
+        assert submitted[1]["body"] == submitted[0]["body"]
+        assert page_errors == []
+        assert resource_failures == []
+
+
+@pytest.mark.browser_e2e
 def test_mobile_autonomy_panel_explains_disabled_server_ceiling(mobile_server: str) -> None:
     with mobile_page(mobile_server) as (page, page_errors, resource_failures):
         expect(page.locator("#autonomy-enabled-input")).to_be_disabled()

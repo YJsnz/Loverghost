@@ -3,6 +3,15 @@
 评估日期：2026-11-29
 范围：仓库文档、接口/事件/数据库契约、验收样例及当前本机环境。阶段状态只依据本机代码和可复现测试更新；外部能力单独标为 `BLOCKED_EXTERNAL`。本文件顶部是当前结论，下面带日期的实现记录保留历史过程；历史描述与最新状态冲突时以顶部为准。
 
+## MOBILE-CHAT-RECOVERY-01 聊天失败恢复（代码和本地验收完成；等待本机服务重启）
+
+- **诊断：** 最近失败的聊天事件只读元数据表明错误码为 `provider_empty_response`；当日和当月预算仍有可用额度，未发现预算耗尽证据。现有证据不支持“权限保存关闭了聊天”；更符合 DeepSeek 返回空内容后被直接判为终止失败。未读取聊天正文。
+- **后端恢复：** DeepSeek 返回 `finish_reason=stop` 但内容为空时，标记为可有限重试；保留未知调用的预算预留，并继续使用现有退避、最大尝试次数和日/月预算校验。超时等结果不确定的付费调用仍不自动重试。
+- **手机端恢复：** 失败提示说明具体原因和下一步；对已经终止的消息提供“重新发送这条消息”，沿用原内容但创建新的幂等请求键，避免服务端把它识别为旧失败事件。网络提交结果未知时仍使用同一请求键安全重试。Service Worker 缓存版本更新至 v18。
+- **代码与验收：** 后端 `app/providers/deepseek.py`、`app/chat/worker.py`；手机端 `app/web/static/app.js`、`app/web/service-worker.js`；回归 `tests/unit/test_provider.py`、`tests/unit/test_chat_worker.py`、`tests/e2e/test_mobile_workbench.py`、`tests/unit/test_web.py`。
+- **验证：** Python 单元/集成全量 **293 passed in 73.08s**；移动浏览器 E2E **10 passed in 46.44s**；聊天/provider 定向 **26 passed in 2.82s**；失败消息重发 E2E **1 passed in 6.95s**。测试使用合成响应、临时数据库和 Mock/路由拦截，没有调用 DeepSeek，也没有发送微信测试消息；无需数据库迁移。
+- **部署状态：** 当前本机 8000 端口仍有服务监听，但该进程尚未加载本次代码。请在运行 LoverGhost 的 PowerShell 窗口按 `Ctrl+C`，再从 `D:\Code\loverghost-publish` 执行 `scripts\start-project.ps1 -Lan`；手机端关闭并重新打开或刷新后，失败消息下方会出现新的重发入口。本轮拟另发一条已获用户授权的微信状态通知，不包含聊天内容。
+
 ## MOBILE-SERVER-CAPS-01 手机管理服务器总上限（实现完成；等待本机服务重启）
 
 - **实现：** 管理页新增“服务器总权限上限”面板，可调整自主类别、消息频率/静默、学习与公开网页读取、搜索次数、个人微信接入/主动消息权限，以及日/月模型预算。服务端经管理员会话、CSRF、revision 冲突检查和审计后，将版本化策略写入现有 SQLite `settings` 表；代码硬限制保持 20 条主动消息/日、搜索 1 次/日与 20 次/月、模型预算最高 ¥15/日和 ¥15/月等。

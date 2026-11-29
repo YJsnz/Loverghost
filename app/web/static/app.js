@@ -210,6 +210,8 @@ let currentWechatProactivePreference = false;
 let serverPolicyRevision = 0;
 let currentServerPolicy = null;
 let pendingSubmission = null;
+let failedRetrySubmission = null;
+let failedRetryEventId = null;
 let activeWatchId = null;
 let memorySearchTimer = null;
 let growthSearchTimer = null;
@@ -3445,7 +3447,23 @@ async function loadHistory({ older = false } = {}) {
       (item) => item.role === "user",
     );
     if (latestUserMessage?.event_status === "dead") {
-      setActivity("上一条消息没有完成回复。你可以稍后重新提问。", "error");
+      if (failedRetryEventId !== latestUserMessage.event_id) {
+        failedRetryEventId = latestUserMessage.event_id;
+        failedRetrySubmission = {
+          key: idempotencyKey(),
+          body: {
+            conversation_id: conversationId,
+            text: latestUserMessage.content,
+          },
+        };
+      }
+      retryButton.textContent = "重新发送这条消息";
+      retryButton.hidden = false;
+      setActivity(chatFailureMessage(latestUserMessage.error_code), "error");
+    } else {
+      failedRetryEventId = null;
+      failedRetrySubmission = null;
+      if (!pendingSubmission) retryButton.hidden = true;
     }
     const pending = history.messages.slice().reverse().find(
       (item) => item.role === "user" && ["pending", "processing"].includes(item.event_status),
@@ -3454,6 +3472,16 @@ async function loadHistory({ older = false } = {}) {
       void watchEvent(pending.event_id);
     }
   }
+}
+
+function chatFailureMessage(errorCode) {
+  const messages = {
+    provider_empty_response: "DeepSeek 暂时没有返回可用回复。可以重新发送这条消息；失败调用的费用仍受预算上限约束。",
+    provider_incomplete_response: "DeepSeek 没有完整生成回复。可以重新发送这条消息；失败调用的费用仍受预算上限约束。",
+    budget_exhausted: "模型预算已达到当前上限。检查服务器和个人日/月预算后再重试。",
+    budget_policy_changed: "权限刚刚更新，消息没有完成。请重新发送这条消息。",
+  };
+  return messages[errorCode] || "上一条消息没有完成回复。你可以重新发送这条消息。";
 }
 
 async function watchEvent(eventId) {
@@ -3481,7 +3509,7 @@ async function watchEvent(eventId) {
       }
       if (event.status === "dead") {
         activeWatchId = null;
-        setActivity(`这条消息暂时没有得到回复（${event.error_code || "处理失败"}）。`, "error");
+        setActivity(chatFailureMessage(event.error_code), "error");
         await loadHistory();
         return;
       }
@@ -3496,7 +3524,10 @@ async function watchEvent(eventId) {
 
 async function submitMessage(submission) {
   pendingSubmission = submission;
+  failedRetrySubmission = null;
+  failedRetryEventId = null;
   retryButton.hidden = true;
+  retryButton.textContent = "用同一请求重试";
   sendButton.disabled = true;
   setActivity("正在保存消息……", "busy");
   try {
@@ -3610,6 +3641,7 @@ messageInput.addEventListener("input", () => {
 
 retryButton.addEventListener("click", () => {
   if (pendingSubmission) void submitMessage(pendingSubmission);
+  else if (failedRetrySubmission) void submitMessage(failedRetrySubmission);
 });
 
 loadOlderButton.addEventListener("click", async () => {
