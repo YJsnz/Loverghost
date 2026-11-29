@@ -73,6 +73,7 @@ const lifeReviewEnd = document.querySelector("#life-review-end");
 const lifeReviewTimezone = document.querySelector("#life-review-timezone");
 const lifeReviewTodayButton = document.querySelector("#life-review-today");
 const lifeReviewWeekButton = document.querySelector("#life-review-week");
+const lifeReviewMonthButton = document.querySelector("#life-review-month");
 const lifeReviewSubmit = document.querySelector("#life-review-submit");
 const lifeReviewNotice = document.querySelector("#life-review-notice");
 const lifeReviewResults = document.querySelector("#life-review-results");
@@ -2033,6 +2034,16 @@ function calendarDateValue(value) {
 function setLifeReviewRange(days) {
   const end = new Date();
   const start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - days + 1);
+  setLifeReviewDates(start, end);
+}
+
+function setLifeReviewCurrentMonth() {
+  const end = new Date();
+  const start = new Date(end.getFullYear(), end.getMonth(), 1);
+  setLifeReviewDates(start, end);
+}
+
+function setLifeReviewDates(start, end) {
   lifeReviewStart.value = calendarDateValue(start);
   lifeReviewEnd.value = calendarDateValue(end);
   if (!lifeReviewTimezone.value) {
@@ -3047,6 +3058,7 @@ lifeRecordForm.addEventListener("change", () => {
 lifeRecordCancel.addEventListener("click", cancelLifeRecordEdit);
 lifeReviewTodayButton.addEventListener("click", () => setLifeReviewRange(1));
 lifeReviewWeekButton.addEventListener("click", () => setLifeReviewRange(7));
+lifeReviewMonthButton.addEventListener("click", setLifeReviewCurrentMonth);
 worldPrecisionInput.addEventListener("change", syncWorldDatePrecision);
 
 async function boot() {

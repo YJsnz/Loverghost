@@ -32,6 +32,7 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert "个人数据由服务器提供" in page.text
     assert "待办、目标与自主跟进" in page.text
     assert 'id="life-review-form"' in page.text
+    assert 'id="life-review-month"' in page.text
     assert 'id="life-review-overview"' in page.text
     assert 'id="life-record-form"' in page.text
     assert 'id="life-record-conversation-use"' in page.text
@@ -79,6 +80,8 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert "我的待办 / 目标" in script.text
     assert "LoverGhost 自主跟进" in script.text
     assert '"/v1/life-review"' in script.text
+    assert "function setLifeReviewCurrentMonth()" in script.text
+    assert "lifeReviewMonthButton.addEventListener(\"click\", setLifeReviewCurrentMonth)" in script.text
     assert '"/v1/life-records?limit=50"' in script.text
     assert '"/v1/life-records"' in script.text
     assert '"DELETE"' in script.text
