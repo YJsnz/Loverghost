@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import socket
 import threading
@@ -25,6 +25,13 @@ from app.storage.db import migrate, open_database
 
 
 ADMIN_PASSWORD = "合成浏览器验收-不含真实数据-123"
+
+
+class MobileServerAddress(str):
+    def __new__(cls, value: str, database):
+        instance = super().__new__(cls, value)
+        instance.database = database
+        return instance
 
 
 @pytest.fixture
@@ -77,7 +84,7 @@ def mobile_server(tmp_path, monkeypatch) -> Iterator[str]:
         raise RuntimeError("temporary mobile E2E server did not become ready")
 
     try:
-        yield f"http://127.0.0.1:{port}"
+        yield MobileServerAddress(f"http://127.0.0.1:{port}", database)
     finally:
         server.should_exit = True
         thread.join(timeout=10)
@@ -392,7 +399,22 @@ def test_mobile_life_review_shows_and_opens_intention_progress_sources(
         expect(progress).to_contain_text("本期状态有变化：1 项")
         expect(progress).to_contain_text("本期标记完成：1 项")
         expect(progress).to_contain_text("范围涉及且当前未结束：0 项")
-        progress.locator("button.life-review-source").first.click()
+        expect(progress).to_contain_text("与上一等长周期比较")
+        expect(progress).to_contain_text("状态历史尚未覆盖此范围")
+
+        connection = open_database(mobile_server.database)
+        try:
+            connection.execute(
+                "UPDATE schema_migrations SET applied_at=? WHERE version=15",
+                ((datetime.now(timezone.utc) - timedelta(days=30)).isoformat(),),
+            )
+        finally:
+            connection.close()
+        page.locator("#life-review-submit").click()
+        expect(progress).to_contain_text("新建：本期 1 / 上期 0 / 变化 +1")
+        expect(progress).to_contain_text("状态变化：本期 1 / 上期 0 / 变化 +1")
+        expect(progress).to_contain_text("确认完成：本期 1 / 上期 0 / 变化 +1")
+        progress.locator(".life-review-period-sources button.life-review-source").first.click()
         archived = page.locator("#state-intentions .intention-record").filter(has_text=title)
         expect(archived).to_contain_text("已完成")
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")

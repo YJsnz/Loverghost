@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone as datetime_timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -91,6 +91,93 @@ def _event_display_date(event: dict[str, Any]) -> str:
     if event["end_at"] and event["end_at"] != event["start_at"]:
         label += f" 至 {event['end_at']}"
     return label + ("（仅精确到月份）" if event["time_precision"] == "month" else "")
+
+
+def _status_history_coverage_start(connection: sqlite3.Connection) -> datetime | None:
+    row = connection.execute(
+        "SELECT applied_at FROM schema_migrations WHERE version=15"
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(row["applied_at"])
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(datetime_timezone.utc)
+
+
+def _intention_period_activity(
+    connection: sqlite3.Connection,
+    *,
+    start: date,
+    end: date,
+    timezone: ZoneInfo,
+    history_coverage_start: datetime | None,
+) -> dict[str, Any]:
+    start_at = datetime.combine(start, time.min, timezone)
+    end_at = datetime.combine(end + timedelta(days=1), time.min, timezone)
+    if (
+        history_coverage_start is None
+        or start_at.astimezone(datetime_timezone.utc) < history_coverage_start
+    ):
+        return {
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "history_available": False,
+            "created_count": None,
+            "created_source_ids": [],
+            "status_changed_count": None,
+            "status_changed_source_ids": [],
+            "marked_complete_count": None,
+            "marked_complete_source_ids": [],
+        }
+
+    rows = connection.execute(
+        "SELECT history.subject_id,history.record_kind,history.status,"
+        "intention.evidence_json "
+        "FROM life_status_history AS history "
+        "JOIN intentions AS intention ON intention.id=history.subject_id "
+        "WHERE history.subject_type='intention' AND history.record_kind IN ('created','changed') "
+        "AND history.recorded_at>=? AND history.recorded_at<? "
+        "ORDER BY history.recorded_at,history.id LIMIT 301",
+        (utc_text(start_at), utc_text(end_at)),
+    ).fetchall()
+    if len(rows) > 300:
+        raise ValueError("对比范围内待办状态记录过多，请缩短日期范围")
+
+    created_ids: set[str] = set()
+    changed_ids: set[str] = set()
+    marked_complete_ids: set[str] = set()
+    for row in rows:
+        if row["record_kind"] == "created":
+            created_ids.add(row["subject_id"])
+            continue
+        changed_ids.add(row["subject_id"])
+        if row["status"] != "succeeded" or not row["evidence_json"]:
+            continue
+        try:
+            evidence = json.loads(row["evidence_json"])
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(evidence, list) and any(
+            isinstance(item, dict)
+            and item.get("kind") == "explicit_user_completion"
+            for item in evidence
+        ):
+            marked_complete_ids.add(row["subject_id"])
+    return {
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
+        "history_available": True,
+        "created_count": len(created_ids),
+        "created_source_ids": sorted(created_ids),
+        "status_changed_count": len(changed_ids),
+        "status_changed_source_ids": sorted(changed_ids),
+        "marked_complete_count": len(marked_complete_ids),
+        "marked_complete_source_ids": sorted(marked_complete_ids),
+    }
 
 
 def build_life_review(
@@ -471,6 +558,29 @@ def build_life_review(
     ]
     intention_progress = None
     if "intentions" in request.sources:
+        period_comparison = None
+        if "status_history" in request.sources:
+            period_days = (end - start).days + 1
+            previous_end = start - timedelta(days=1)
+            previous_start = previous_end - timedelta(days=period_days - 1)
+            history_coverage_start = _status_history_coverage_start(connection)
+            period_comparison = {
+                "period_days": period_days,
+                "current_period": _intention_period_activity(
+                    connection,
+                    start=start,
+                    end=end,
+                    timezone=timezone,
+                    history_coverage_start=history_coverage_start,
+                ),
+                "previous_period": _intention_period_activity(
+                    connection,
+                    start=previous_start,
+                    end=previous_end,
+                    timezone=timezone,
+                    history_coverage_start=history_coverage_start,
+                ),
+            }
         intention_progress = {
             "created_count": len(intention_created_ids),
             "created_source_ids": sorted(intention_created_ids),
@@ -486,6 +596,7 @@ def build_life_review(
             "marked_complete_source_ids": sorted(intention_marked_complete_ids),
             "currently_open_count": len(intention_open_ids),
             "currently_open_source_ids": sorted(intention_open_ids),
+            "period_comparison": period_comparison,
         }
     if overdue_events:
         suggestions.append(
@@ -532,6 +643,7 @@ def build_life_review(
             "事件按其保存的本地日期归入范围；状态概览显示生成时的当前状态。状态历史从 schema v15 安装观察点开始，既有记录更早状态未知；状态记录变化不证明现实活动已完成。",
             "日常记录按录入日期归档，不随本次回顾时区重新换算；回顾结果仅在本次响应返回，不会自动写入记忆。",
             "待办/目标进展只统计所选范围内建立或关联的事项；标记完成代表系统记录了用户确认状态，不独立核验现实结果。未选择状态历史时，本期变更与完成数保持未知。",
+            "上期对比仅使用状态历史中的新建和变化记录，按本期同等天数计算；迁移观察点之前的任一周期显示未知，不推断为零。",
             "建议只依据列出的记录生成，用于核对和安排；不代表对你的情绪、心理或健康状况作出判断。",
             "报告仅在本次页面响应中生成，不另存副本；更正或删除来源后重新生成即可看到更新。",
         ],

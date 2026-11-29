@@ -283,6 +283,7 @@ def test_life_review_reports_source_linked_intention_progress_without_inventing_
             "marked_complete_source_ids": [],
             "currently_open_count": 1,
             "currently_open_source_ids": [still_open["id"]],
+            "period_comparison": None,
         }
 
         report_with_history = build_life_review(
@@ -300,12 +301,177 @@ def test_life_review_reports_source_linked_intention_progress_without_inventing_
             "marked_complete_source_ids": [completed["id"]],
             "currently_open_count": 1,
             "currently_open_source_ids": [still_open["id"]],
+            "period_comparison": {
+                "period_days": 5,
+                "current_period": {
+                    "start_date": "2026-04-27",
+                    "end_date": "2026-05-01",
+                    "history_available": False,
+                    "created_count": None,
+                    "created_source_ids": [],
+                    "status_changed_count": None,
+                    "status_changed_source_ids": [],
+                    "marked_complete_count": None,
+                    "marked_complete_source_ids": [],
+                },
+                "previous_period": {
+                    "start_date": "2026-04-22",
+                    "end_date": "2026-04-26",
+                    "history_available": False,
+                    "created_count": None,
+                    "created_source_ids": [],
+                    "status_changed_count": None,
+                    "status_changed_source_ids": [],
+                    "marked_complete_count": None,
+                    "marked_complete_source_ids": [],
+                },
+            },
         }
         assert any(
             "确认状态" in limitation
             for limitation in report_with_history["limitations"]
         )
         assert still_open["id"] not in progress_with_history["marked_complete_source_ids"]
+    finally:
+        connection.close()
+
+
+def test_life_review_compares_equal_periods_using_status_history_and_source_ids(tmp_path) -> None:
+    from app.autonomy.intentions import transition_intention
+
+    database = tmp_path / "life-review-period-comparison.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        connection.execute(
+            "UPDATE schema_migrations SET applied_at=? WHERE version=15",
+            ("2026-04-01T00:00:00+00:00",),
+        )
+        prior_completed = _create_intention(
+            connection,
+            key="life-review-prior-completed",
+            due_at=None,
+            created_at=NOW - timedelta(days=8),
+        )
+        transition_intention(
+            connection,
+            intention_id=prior_completed["id"],
+            revision=1,
+            action="start",
+            idempotency_key="life-review-prior-start",
+            now=NOW - timedelta(days=7),
+        )
+        transition_intention(
+            connection,
+            intention_id=prior_completed["id"],
+            revision=2,
+            action="complete",
+            idempotency_key="life-review-prior-complete",
+            now=NOW - timedelta(days=6),
+        )
+        prior_open = _create_intention(
+            connection,
+            key="life-review-prior-open",
+            due_at=None,
+            created_at=NOW - timedelta(days=6),
+        )
+        current_completed = _create_intention(
+            connection,
+            key="life-review-current-completed",
+            due_at=None,
+            created_at=NOW - timedelta(days=1),
+        )
+        transition_intention(
+            connection,
+            intention_id=current_completed["id"],
+            revision=1,
+            action="start",
+            idempotency_key="life-review-current-start",
+            now=NOW - timedelta(minutes=10),
+        )
+        transition_intention(
+            connection,
+            intention_id=current_completed["id"],
+            revision=2,
+            action="complete",
+            idempotency_key="life-review-current-complete",
+            now=NOW + timedelta(minutes=2),
+        )
+
+        report = build_life_review(
+            connection,
+            request=_request(sources=("intentions", "status_history")),
+            now=NOW + timedelta(minutes=10),
+        )
+
+        comparison = report["overview"]["intention_progress"]["period_comparison"]
+        assert comparison["period_days"] == 5
+        assert comparison["current_period"] == {
+            "start_date": "2026-04-27",
+            "end_date": "2026-05-01",
+            "history_available": True,
+            "created_count": 1,
+            "created_source_ids": [current_completed["id"]],
+            "status_changed_count": 1,
+            "status_changed_source_ids": [current_completed["id"]],
+            "marked_complete_count": 1,
+            "marked_complete_source_ids": [current_completed["id"]],
+        }
+        assert comparison["previous_period"] == {
+            "start_date": "2026-04-22",
+            "end_date": "2026-04-26",
+            "history_available": True,
+            "created_count": 2,
+            "created_source_ids": sorted([prior_completed["id"], prior_open["id"]]),
+            "status_changed_count": 1,
+            "status_changed_source_ids": [prior_completed["id"]],
+            "marked_complete_count": 1,
+            "marked_complete_source_ids": [prior_completed["id"]],
+        }
+    finally:
+        connection.close()
+
+
+def test_life_review_comparison_marks_pre_migration_period_unknown(tmp_path) -> None:
+    database = tmp_path / "life-review-partial-period-coverage.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        connection.execute(
+            "UPDATE schema_migrations SET applied_at=? WHERE version=15",
+            ("2026-04-30T00:00:00+00:00",),
+        )
+        current = _create_intention(
+            connection,
+            key="life-review-partial-current",
+            due_at=None,
+            created_at=NOW,
+        )
+        report = build_life_review(
+            connection,
+            request=_request(
+                sources=("intentions", "status_history"),
+                start_date="2026-05-01",
+                end_date="2026-05-01",
+            ),
+            now=NOW,
+        )
+
+        comparison = report["overview"]["intention_progress"]["period_comparison"]
+        assert comparison["period_days"] == 1
+        assert comparison["current_period"]["history_available"] is True
+        assert comparison["current_period"]["created_source_ids"] == [current["id"]]
+        assert comparison["previous_period"] == {
+            "start_date": "2026-04-30",
+            "end_date": "2026-04-30",
+            "history_available": False,
+            "created_count": None,
+            "created_source_ids": [],
+            "status_changed_count": None,
+            "status_changed_source_ids": [],
+            "marked_complete_count": None,
+            "marked_complete_source_ids": [],
+        }
     finally:
         connection.close()
 

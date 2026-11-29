@@ -2748,6 +2748,58 @@ function renderLifeReview(review) {
       }
       section.append(item);
     }
+    if (intentionProgress.period_comparison) {
+      const comparison = intentionProgress.period_comparison;
+      const comparisonHeading = document.createElement("h5");
+      comparisonHeading.textContent = "与上一等长周期比较";
+      section.append(comparisonHeading);
+      const current = comparison.current_period;
+      const previous = comparison.previous_period;
+      const periodNote = document.createElement("p");
+      periodNote.className = "life-review-method";
+      periodNote.textContent = `按 ${comparison.period_days} 天对比：${current.start_date} 至 ${current.end_date} / ${previous.start_date} 至 ${previous.end_date}。`;
+      section.append(periodNote);
+      const comparisonMetrics = [
+        { key: "created", label: "新建" },
+        { key: "status_changed", label: "状态变化" },
+        { key: "marked_complete", label: "确认完成" },
+      ];
+      for (const metric of comparisonMetrics) {
+        const currentCount = current[`${metric.key}_count`];
+        const previousCount = previous[`${metric.key}_count`];
+        const item = document.createElement("div");
+        item.className = "life-review-overview-metric";
+        const count = document.createElement("p");
+        if (current.history_available && previous.history_available) {
+          const delta = currentCount - previousCount;
+          const deltaText = delta > 0 ? `+${delta}` : String(delta);
+          count.textContent = `${metric.label}：本期 ${currentCount} / 上期 ${previousCount} / 变化 ${deltaText}`;
+        } else {
+          count.textContent = `${metric.label}：本期 ${current.history_available ? currentCount : "未知（状态历史尚未覆盖此范围）"} / 上期 ${previous.history_available ? previousCount : "未知（状态历史尚未覆盖此范围）"} / 变化未知`;
+        }
+        item.append(count);
+        for (const [periodLabel, period] of [["本期来源", current], ["上期来源", previous]]) {
+          const sourceIds = period[`${metric.key}_source_ids`];
+          if (!period.history_available || !sourceIds.length) continue;
+          const sources = document.createElement("div");
+          sources.className = "life-review-period-sources";
+          const label = document.createElement("span");
+          label.textContent = `${periodLabel}：`;
+          sources.append(label);
+          for (const sourceId of sourceIds.slice(0, 8)) {
+            appendLifeReviewSource(sources, "intention", sourceId);
+          }
+          if (sourceIds.length > 8) {
+            const more = document.createElement("span");
+            more.className = "life-review-method";
+            more.textContent = `另有 ${sourceIds.length - 8} 项来源。`;
+            sources.append(more);
+          }
+          item.append(sources);
+        }
+        section.append(item);
+      }
+    }
     const note = document.createElement("p");
     note.className = "life-review-method";
     note.textContent = "完成数只表示你在系统里确认了事项完成，不代表系统独立核实了现实结果。";

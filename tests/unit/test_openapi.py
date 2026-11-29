@@ -124,6 +124,8 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "LifeReviewOverview" in contract["components"]["schemas"]
     assert "LifeReviewOverviewMetric" in contract["components"]["schemas"]
     assert "LifeReviewIntentionProgress" in contract["components"]["schemas"]
+    assert "LifeReviewIntentionPeriod" in contract["components"]["schemas"]
+    assert "LifeReviewIntentionPeriodComparison" in contract["components"]["schemas"]
     assert "intention_progress" in contract["components"]["schemas"]["LifeReviewOverview"]["properties"]
     assert "LifeRecordRecord" in contract["components"]["schemas"]
     assert "LifeRecordListResponse" in contract["components"]["schemas"]

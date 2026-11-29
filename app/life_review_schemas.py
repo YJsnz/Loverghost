@@ -93,6 +93,24 @@ class LifeReviewStatusTimelineDay(StrictModel):
     sources: list[LifeReviewTimelineSource] = Field(min_length=1, max_length=300)
 
 
+class LifeReviewIntentionPeriod(StrictModel):
+    start_date: str = Field(min_length=10, max_length=10)
+    end_date: str = Field(min_length=10, max_length=10)
+    history_available: bool
+    created_count: int | None = Field(default=None, ge=0, le=300)
+    created_source_ids: list[str] = Field(default_factory=list, max_length=300)
+    status_changed_count: int | None = Field(default=None, ge=0, le=300)
+    status_changed_source_ids: list[str] = Field(default_factory=list, max_length=300)
+    marked_complete_count: int | None = Field(default=None, ge=0, le=300)
+    marked_complete_source_ids: list[str] = Field(default_factory=list, max_length=300)
+
+
+class LifeReviewIntentionPeriodComparison(StrictModel):
+    period_days: int = Field(ge=1, le=31)
+    current_period: LifeReviewIntentionPeriod
+    previous_period: LifeReviewIntentionPeriod
+
+
 class LifeReviewIntentionProgress(StrictModel):
     created_count: int = Field(ge=0, le=300)
     created_source_ids: list[str] = Field(max_length=300)
@@ -102,6 +120,7 @@ class LifeReviewIntentionProgress(StrictModel):
     marked_complete_source_ids: list[str] = Field(default_factory=list, max_length=300)
     currently_open_count: int = Field(ge=0, le=300)
     currently_open_source_ids: list[str] = Field(max_length=300)
+    period_comparison: LifeReviewIntentionPeriodComparison | None
 
 
 class LifeReviewOverview(StrictModel):
