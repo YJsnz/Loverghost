@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
+import json
 import socket
 import threading
 import time
@@ -13,6 +14,11 @@ import uvicorn
 from playwright.sync_api import Browser, expect, sync_playwright
 
 from app.auth.admin import initialize_admin
+from app.autonomy.preferences import (
+    AutonomyProfileUpdate,
+    get_autonomy_profile,
+    update_autonomy_profile,
+)
 from app.main import create_app
 from app.settings import load_settings
 from app.storage.db import migrate, open_database
@@ -133,6 +139,90 @@ def mobile_search_server(tmp_path, monkeypatch) -> Iterator[str]:
             server.force_exit = True
             thread.join(timeout=5)
         assert not thread.is_alive(), "temporary source-search E2E server did not stop"
+
+
+@pytest.fixture
+def mobile_autonomy_server(tmp_path, monkeypatch) -> Iterator[tuple[str, str]]:
+    monkeypatch.setenv("LIFEAGENT_PROVIDER", "mock")
+    monkeypatch.setenv("LIFEAGENT_WECHAT_ENABLED", "false")
+    base = load_settings()
+    settings = base.model_copy(update={
+        "autonomy": base.autonomy.model_copy(update={
+            "enabled": True,
+            "allowed_categories": ["intention_reminder"],
+            "tick_seconds": 60,
+        }),
+        "learning": base.learning.model_copy(update={"enabled": False}),
+        "web_read": base.web_read.model_copy(update={"enabled": False}),
+        "channels": base.channels.model_copy(update={
+            "wechat_enabled": False,
+            "wechat_proactive_enabled": False,
+        }),
+    })
+
+    database = tmp_path / "mobile-autonomy-workbench.db"
+    connection = open_database(database)
+    try:
+        migrate(connection)
+        initialize_admin(connection, ADMIN_PASSWORD)
+        current = get_autonomy_profile(connection, settings=settings)
+        profile = current.profile.model_copy(update={
+            "autonomy_enabled": True,
+            "allowed_categories": ["intention_reminder"],
+            "max_nonessential_messages_daily": min(
+                1, settings.autonomy.max_nonessential_messages_daily
+            ),
+        })
+        update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=current.revision,
+                ceiling_fingerprint=current.ceiling_fingerprint,
+                profile=profile,
+            ),
+            settings=settings,
+            now=datetime.now(timezone.utc),
+        )
+        created_at = datetime.now(timezone.utc).isoformat()
+        connection.execute(
+            "INSERT INTO actions(id,kind,reason_code,evidence_json,decision_json,status,created_at) "
+            "VALUES ('mobile-pending-action','notify','synthetic_e2e','[]',?,'pending',?)",
+            (json.dumps({"category": "intention_reminder"}), created_at),
+        )
+        connection.execute(
+            "INSERT INTO outbox(id,action_id,channel,target_ref,payload_json,status,created_at,updated_at) "
+            "VALUES ('mobile-pending-outbox','mobile-pending-action','personal_wechat','owner',?,'pending',?,?)",
+            (json.dumps({"category": "intention_reminder"}), created_at, created_at),
+        )
+    finally:
+        connection.close()
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+
+    server = uvicorn.Server(uvicorn.Config(
+        create_app(settings=settings, db_path=database), host="127.0.0.1", port=port,
+        log_level="critical", access_log=False,
+    ))
+    thread = threading.Thread(target=server.run, name="loverghost-autonomy-e2e", daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started and thread.is_alive() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if not server.started:
+        server.should_exit = True
+        thread.join(timeout=5)
+        raise RuntimeError("temporary autonomy E2E server did not become ready")
+    try:
+        yield f"http://127.0.0.1:{port}", str(database)
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+        if thread.is_alive():
+            server.force_exit = True
+            thread.join(timeout=5)
+        assert not thread.is_alive(), "temporary autonomy E2E server did not stop"
 
 
 @contextmanager
@@ -317,6 +407,38 @@ def test_mobile_research_discovery_discloses_query_and_cost(mobile_search_server
         confirmation.check()
         page.locator("#research-question").fill("另一个合成研究问题")
         expect(confirmation).not_to_be_checked()
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+        assert page_errors == []
+        assert resource_failures == []
+
+
+@pytest.mark.browser_e2e
+def test_mobile_autonomy_revocation_cancels_pending_outbound_action(
+    mobile_autonomy_server: tuple[str, str],
+) -> None:
+    base_url, database = mobile_autonomy_server
+    with mobile_page(base_url) as (page, page_errors, resource_failures):
+        enabled = page.locator("#autonomy-enabled-input")
+        effective = page.locator("#autonomy-policy-effective")
+        expect(enabled).to_be_checked()
+        expect(effective).to_contain_text("已启用")
+
+        enabled.uncheck()
+        page.locator("#save-autonomy-profile").click()
+
+        expect(effective).to_have_text("自主行为当前关闭。")
+        expect(page.locator("#autonomy-profile-status")).to_contain_text("已撤销 1 条待发送消息")
+        connection = open_database(database)
+        try:
+            assert connection.execute(
+                "SELECT status FROM outbox WHERE id='mobile-pending-outbox'"
+            ).fetchone()[0] == "cancelled"
+            assert connection.execute(
+                "SELECT status FROM actions WHERE id='mobile-pending-action'"
+            ).fetchone()[0] == "cancelled"
+        finally:
+            connection.close()
+
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
         assert page_errors == []
         assert resource_failures == []
