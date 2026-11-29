@@ -126,10 +126,10 @@ class DeepSeekProvider:
 
     async def generate(self, request: ModelRequest) -> ModelResult:
         timeout = max(0.1, self.timeout_seconds - 0.5)
-        conservative_input_tokens = sum(
+        conservative_input_bytes = sum(
             len(message.content.encode("utf-8")) + 16 for message in request.messages
         )
-        if conservative_input_tokens > self.max_input_tokens:
+        if conservative_input_bytes > self.max_input_tokens:
             raise DeepSeekCallError("input_context_too_large", uncertain=False)
         http_request = self._build_request(request)
         try:
