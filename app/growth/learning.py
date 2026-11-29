@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import datetime, time, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -168,6 +168,7 @@ def start_learning_task(
     timezone_name: str,
     max_tasks_daily: int,
     daily_budget_micro: int,
+    authorization_check: Callable[[sqlite3.Connection], bool] | None = None,
 ) -> dict[str, Any]:
     if not enabled:
         raise ValueError("learning is disabled")
@@ -182,6 +183,8 @@ def start_learning_task(
         if replay is not None:
             connection.commit()
             return replay
+        if authorization_check is not None and not authorization_check(connection):
+            raise GrowthConflict("learning task authorization changed")
         task = _load_task(connection, task_id)
         if task["status"] != "proposed":
             raise GrowthConflict("only proposed learning tasks can be started")

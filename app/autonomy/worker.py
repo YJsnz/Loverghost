@@ -11,6 +11,7 @@ from app.autonomy.motivation import refresh_motivated_intentions
 from app.cognition.loop import cognitive_tick
 from app.autonomy.preferences import get_autonomy_profile
 from app.clock import Clock
+from app.growth.learning import GrowthConflict, LearningTaskNotFound, start_learning_task
 from app.settings import Settings
 from app.storage.db import open_database
 
@@ -74,6 +75,11 @@ class AutonomyWorker:
             "quiet_start": effective.quiet_start,
             "quiet_end": effective.quiet_end,
             "max_research_tasks_daily": effective.max_research_tasks_daily,
+            "max_learning_tasks_daily": (
+                self.settings.learning.max_tasks_daily
+                if "learning_practice" in effective.allowed_categories
+                else 0
+            ),
             "wechat_proactive_enabled": effective.wechat_proactive_enabled,
             "policy_revision": snapshot.revision,
         }
@@ -116,8 +122,66 @@ class AutonomyWorker:
                 enabled=bool(runtime["autonomy_enabled"]),
                 expected_profile_revision=int(runtime["policy_revision"]),
                 research_allowed=research_allowed,
+                learning_allowed=(
+                    bool(runtime["autonomy_enabled"])
+                    and self.settings.learning.enabled
+                    and int(runtime["max_learning_tasks_daily"]) > 0
+                    and "learning_practice" in runtime["allowed_categories"]
+                ),
+                learning_max_tasks_daily=int(runtime["max_learning_tasks_daily"]),
+                learning_budget_micro=self.settings.budget.daily_micro,
                 timezone_name=self.timezone_name,
             )
+            if self._cognitive_choice.get("action") == "learning_practice":
+                current_policy = get_autonomy_profile(
+                    connection,
+                    settings=self.settings,
+                    runtime_enabled=self.enabled,
+                )
+                learning_authorized = (
+                    current_policy.revision == self._cognitive_choice_revision
+                    and current_policy.effective.autonomy_enabled
+                    and self.settings.learning.enabled
+                    and "learning_practice" in current_policy.effective.allowed_categories
+                )
+                if learning_authorized:
+                    def recheck_learning_authorization(current_connection) -> bool:
+                        latest_policy = get_autonomy_profile(
+                            current_connection,
+                            settings=self.settings,
+                            runtime_enabled=self.enabled,
+                        )
+                        return (
+                            latest_policy.revision == self._cognitive_choice_revision
+                            and latest_policy.effective.autonomy_enabled
+                            and self.settings.learning.enabled
+                            and "learning_practice" in latest_policy.effective.allowed_categories
+                        )
+
+                    try:
+                        start_learning_task(
+                            connection,
+                            task_id=str(self._cognitive_choice["learning_task_id"]),
+                            idempotency_key=(
+                                f"autonomy-learning-start:{self._cognitive_choice['learning_task_id']}"
+                            ),
+                            enabled=self.settings.learning.enabled,
+                            now=self.clock.now(),
+                            timezone_name=self.timezone_name,
+                            max_tasks_daily=int(runtime["max_learning_tasks_daily"]),
+                            daily_budget_micro=self.settings.budget.daily_micro,
+                            authorization_check=recheck_learning_authorization,
+                        )
+                    except (GrowthConflict, LearningTaskNotFound):
+                        self._cognitive_choice = {
+                            "action": "wait",
+                            "reason_code": "learning_task_start_blocked",
+                        }
+                else:
+                    self._cognitive_choice = {
+                        "action": "wait",
+                        "reason_code": "autonomy_policy_changed",
+                    }
             learn_explicit_feedback(connection)
             delivered = deliver_pending_web_outbox(
                 connection,

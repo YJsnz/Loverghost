@@ -144,6 +144,7 @@ def test_server_limits_reject_expansion_and_research_without_both_capabilities(t
             ({"quiet_start": "23:00"}, "quiet_hours_below_server_floor"),
             ({"max_research_tasks_daily": 1}, "research_daily_limit_exceeds_server_cap"),
             ({"allowed_categories": ["cognitive_research"]}, "category_not_server_allowed"),
+            ({"allowed_categories": ["learning_practice"]}, "category_not_server_allowed"),
             ({"daily_model_budget_micro": settings.budget.daily_micro + 1}, "daily_budget_exceeds_server_cap"),
             ({"monthly_model_budget_micro": settings.budget.monthly_micro + 1}, "monthly_budget_exceeds_server_cap"),
         ):

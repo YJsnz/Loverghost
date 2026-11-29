@@ -186,6 +186,65 @@ def test_reflection_can_beat_queued_research_and_disabled_research_is_not_a_cand
     c.close()
 
 
+def test_learning_task_enters_competition_only_when_explicitly_allowed(tmp_path):
+    from app.growth.learning import create_learning_task
+
+    c = open_database(tmp_path / "learning-competition.db")
+    migrate(c)
+    task = create_learning_task(
+        c,
+        goal="合成学习任务",
+        goal_value=1.0,
+        knowledge_gap=1.0,
+        loss_previous=0.0,
+        loss_recent=0.0,
+        estimated_cost_micro=100,
+        idempotency_key="learning-candidate",
+        now=NOW,
+    )
+    c.execute(
+        "INSERT INTO cognitive_drives VALUES (1,0.1,0.1,0.3,1.0,0.1,0.9,?)",
+        (NOW.isoformat(),),
+    )
+
+    denied_choice = cognitive_tick(
+        c,
+        now=NOW,
+        enabled=True,
+        learning_allowed=False,
+        learning_max_tasks_daily=1,
+        learning_budget_micro=500_000,
+    )
+    assert denied_choice["action"] != "learning_practice"
+    assert c.execute(
+        "SELECT COUNT(*) FROM cognitive_decisions WHERE action='learning_practice'"
+    ).fetchone()[0] == 0
+
+    c.execute("UPDATE thought_pool SET status='prepared'")
+    c.execute("UPDATE cognitive_drives SET learning=1.0,goal=0.8,reflection=0.0,energy=0.9 WHERE id=1")
+    allowed_choice = cognitive_tick(
+        c,
+        now=NOW + timedelta(minutes=1),
+        enabled=True,
+        learning_allowed=True,
+        learning_max_tasks_daily=1,
+        learning_budget_micro=500_000,
+    )
+    assert allowed_choice == {
+        "action": "learning_practice",
+        "reason_code": "learning_task_selected_by_competition",
+        "learning_task_id": task["id"],
+    }
+    assert c.execute(
+        "SELECT learning_task_id FROM cognitive_decisions WHERE action='learning_practice'"
+    ).fetchone()[0] == task["id"]
+    assert c.execute(
+        "SELECT status FROM learning_tasks WHERE id=?", (task["id"],)
+    ).fetchone()[0] == "proposed"
+    assert c.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
+    c.close()
+
+
 def test_due_reminders_compete_by_priority_and_only_selected_intention_is_processed(tmp_path):
     c = open_database(tmp_path / 'reminder-competition.db')
     migrate(c)

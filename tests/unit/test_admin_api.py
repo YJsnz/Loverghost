@@ -9,7 +9,7 @@ from app.autonomy.preferences import AutonomyProfile, AutonomyProfileUpdate, get
 from app.clock import FakeClock
 from app.main import create_app
 from app.settings import load_settings
-from app.storage.db import migrate, open_database
+from app.storage.db import SCHEMA_VERSION, migrate, open_database
 
 
 PASSWORD = "合成测试密码-管理总览测试"
@@ -118,7 +118,7 @@ def test_admin_overview_is_authenticated_and_reports_real_database_state(tmp_pat
         report = overview.json()
         assert report["status"] == "ready"
         assert report["workers"] == {"chat": True, "autonomy": False}
-        assert report["schema_version"] == 17
+        assert report["schema_version"] == SCHEMA_VERSION
         assert report["restore_quarantined"] is False
         assert report["management"]["runtime_seconds"] >= 0
         assert report["management"]["active_memory_count"] == 1

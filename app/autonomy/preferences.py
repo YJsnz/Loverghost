@@ -165,6 +165,10 @@ def _ceiling_fingerprint(settings: Settings) -> str:
 
 def _limits(settings: Settings, *, restore_quarantined: bool) -> AutonomyProfileLimits:
     allowed_categories = list(settings.autonomy.allowed_categories)
+    if not settings.learning.enabled:
+        allowed_categories = [
+            category for category in allowed_categories if category != "learning_practice"
+        ]
     if not settings.learning.enabled or not settings.web_read.enabled:
         allowed_categories = [
             category for category in allowed_categories if category != "cognitive_research"

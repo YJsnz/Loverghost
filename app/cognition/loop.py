@@ -9,6 +9,7 @@ from app.cognition.policy import choose_behavior
 from app.cognition.drives import advance_drives, save_drives
 from app.cognition.thought_pool import list_thoughts, synchronize_thoughts
 from app.autonomy.preferences import current_profile_revision
+from app.growth.learning import select_learning_task
 from app.memory.store import _search_tokens, utc_text
 
 
@@ -19,9 +20,12 @@ def cognitive_tick(
     enabled: bool,
     expected_profile_revision: int | None = None,
     research_allowed: bool = False,
+    learning_allowed: bool = False,
+    learning_max_tasks_daily: int = 0,
+    learning_budget_micro: int = 0,
     timezone_name: str = "Asia/Shanghai",
 ) -> dict:
-    """Compete local reflection/association with an already-approved research task."""
+    """Choose one authorized local cognitive, learning, research, share, or reminder action."""
     if not enabled:
         return {'action':'wait','reason_code':'cognition_disabled'}
     connection.execute('BEGIN IMMEDIATE')
@@ -106,6 +110,16 @@ def cognitive_tick(
             (utc_text(now), utc_text(now)),
         ).fetchone()
 
+        learning_task = None
+        if learning_allowed and learning_max_tasks_daily > 0 and drives.energy >= 0.1:
+            learning_task, _available_learning_budget = select_learning_task(
+                connection,
+                now=now,
+                timezone_name=timezone_name,
+                max_tasks_daily=learning_max_tasks_daily,
+                daily_budget_micro=learning_budget_micro,
+            )
+
         candidate_scores = {'wait': 0.5}
         if thought is not None and drives.energy >= 0.1:
             priority = float(thought['priority'])
@@ -144,6 +158,11 @@ def cognitive_tick(
                 0.55 + 0.07 * min(5, max(0, int(due_intention['priority'])))
                 + 0.12 * min(1.0, overdue_hours / 24)
                 + 0.10 * drives.goal + 0.05 * drives.energy
+            )
+        if learning_task is not None:
+            candidate_scores['learning_practice'] = (
+                0.38 + 0.28 * drives.learning + 0.16 * drives.goal
+                + 0.10 * float(learning_task['selected_score']) + 0.08 * drives.energy
             )
 
         selected = choose_behavior(
@@ -198,6 +217,21 @@ def cognitive_tick(
                 'reason_code': 'scheduled_followup_selected',
                 'intention_id': due_intention['id'],
             }
+        elif selected == 'learning_practice' and learning_task is not None:
+            decision_id = str(uuid5(
+                NAMESPACE_URL, f"loverghost:cognitive-decision:learning:{learning_task['id']}"
+            ))
+            connection.execute(
+                "INSERT OR IGNORE INTO cognitive_decisions(id,thought_id,learning_task_id,action,reason_code,created_at) "
+                "VALUES (?,NULL,?,'learning_practice','learning_task_selected_by_competition',?)",
+                (decision_id, learning_task['id'], utc_text(now)),
+            )
+            result = {
+                'action': 'learning_practice',
+                'reason_code': 'learning_task_selected_by_competition',
+                'learning_task_id': learning_task['id'],
+            }
+            drives.learning = max(0.0, drives.learning - 0.03)
         elif selected in {'reflect', 'associate'} and thought is not None:
             if selected == 'associate':
                 for activation, memory_id in sorted(matches, reverse=True)[:4]:
@@ -225,8 +259,14 @@ def cognitive_tick(
                 drives.curiosity=max(0.0,drives.curiosity-0.03)
             else:
                 drives.reflection=max(0.0,drives.reflection-0.05)
-            connection.execute('INSERT INTO cognitive_decisions VALUES (?,?,?,?,?)',
-                               (str(uuid4()),thought['id'],result['action'],result['reason_code'],utc_text(now)))
+            connection.execute(
+                'INSERT INTO cognitive_decisions(id,thought_id,action,reason_code,created_at) '
+                'VALUES (?,?,?,?,?)',
+                (
+                    str(uuid4()), thought['id'], result['action'],
+                    result['reason_code'], utc_text(now),
+                ),
+            )
         elif selected == 'wait':
             result = {
                 'action': 'wait',

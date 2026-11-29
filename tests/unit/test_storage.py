@@ -1,8 +1,9 @@
 import sqlite3
+from datetime import datetime, timezone
 
 import pytest
 
-from app.storage.db import migrate, open_database
+from app.storage.db import SCHEMA_VERSION, migrate, open_database
 
 
 def test_migration_is_repeatable_and_enables_wal(tmp_path) -> None:
@@ -14,7 +15,7 @@ def test_migration_is_repeatable_and_enables_wal(tmp_path) -> None:
         assert migrate(connection) is False
         assert connection.execute(
             "SELECT MAX(version) AS version FROM schema_migrations"
-        ).fetchone()["version"] == 17
+        ).fetchone()["version"] == SCHEMA_VERSION
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='auth_sessions'"
         ).fetchone() is not None
@@ -95,7 +96,49 @@ def test_migration_upgrades_existing_schema_version(tmp_path) -> None:
         assert migrate(connection) is True
         assert connection.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == SCHEMA_VERSION
+    finally:
+        connection.close()
+
+
+def test_learning_competition_migration_preserves_decisions_and_links_task(tmp_path) -> None:
+    from app.growth.learning import create_learning_task
+
+    connection = open_database(tmp_path / "learning-decision-migration.db")
+    now = datetime(2026, 11, 29, 12, tzinfo=timezone.utc)
+    try:
+        migrate(connection, target_version=17)
+        connection.execute(
+            "INSERT INTO cognitive_decisions(id,thought_id,action,reason_code,created_at) "
+            "VALUES ('old-reminder',NULL,'intention_reminder','legacy_decision',?)",
+            (now.isoformat(),),
+        )
+        assert migrate(connection) is True
+        assert tuple(connection.execute(
+            "SELECT action,reason_code FROM cognitive_decisions WHERE id='old-reminder'"
+        ).fetchone()) == ("intention_reminder", "legacy_decision")
+
+        task = create_learning_task(
+            connection,
+            goal="合成迁移任务",
+            goal_value=0.8,
+            knowledge_gap=0.7,
+            loss_previous=0.0,
+            loss_recent=0.0,
+            estimated_cost_micro=100,
+            idempotency_key="migration-learning-task",
+            now=now,
+        )
+        connection.execute(
+            "INSERT INTO cognitive_decisions(id,thought_id,learning_task_id,action,reason_code,created_at) "
+            "VALUES ('learning-choice',NULL,?,'learning_practice','selected',?)",
+            (task["id"], now.isoformat()),
+        )
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        connection.execute("DELETE FROM learning_tasks WHERE id=?", (task["id"],))
+        assert connection.execute(
+            "SELECT COUNT(*) FROM cognitive_decisions WHERE id='learning-choice'"
+        ).fetchone()[0] == 0
     finally:
         connection.close()
 
@@ -110,7 +153,7 @@ def test_migration_upgrades_version_8_runtime_controls(tmp_path) -> None:
         assert migrate(connection) is True
         assert connection.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == SCHEMA_VERSION
         assert connection.execute(
             "SELECT restore_quarantined,restore_source FROM runtime_controls WHERE id=1"
         ).fetchone()[:] == (0, None)
@@ -134,7 +177,7 @@ def test_life_record_chat_consent_migration_defaults_existing_records_to_denied(
         ).fetchone()[0] == 0
         assert connection.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == SCHEMA_VERSION
     finally:
         connection.close()
 

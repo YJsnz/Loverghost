@@ -918,3 +918,172 @@ def test_feedback_api_requires_csrf_and_replays_same_feedback(tmp_path) -> None:
         assert created.status_code == 201
         assert replay.status_code == 201
         assert replay.json() == created.json()
+
+
+def test_authorized_learning_candidate_starts_only_the_selected_task_locally(tmp_path) -> None:
+    from app.autonomy.preferences import (
+        AutonomyProfile,
+        AutonomyProfileUpdate,
+        get_autonomy_profile,
+        update_autonomy_profile,
+    )
+    from app.autonomy.worker import AutonomyWorker
+    from app.growth.learning import create_learning_task
+    from app.settings import load_settings
+
+    database = tmp_path / "autonomy-learning-candidate.db"
+    _database(database)
+    base = load_settings()
+    settings = base.model_copy(
+        update={
+            "autonomy": base.autonomy.model_copy(
+                update={"enabled": True, "allowed_categories": ["learning_practice"]}
+            ),
+            "learning": base.learning.model_copy(update={"enabled": True, "max_tasks_daily": 1}),
+        }
+    )
+    connection = open_database(database)
+    try:
+        initial = get_autonomy_profile(connection, settings=settings)
+        update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=0,
+                ceiling_fingerprint=initial.ceiling_fingerprint,
+                profile=AutonomyProfile(
+                    autonomy_enabled=True,
+                    allowed_categories=["learning_practice"],
+                    max_nonessential_messages_daily=1,
+                    minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
+                ),
+            ),
+            settings=settings,
+            now=NOW,
+        )
+        task = create_learning_task(
+            connection,
+            goal="整理一份已经登记的练习任务",
+            goal_value=1.0,
+            knowledge_gap=1.0,
+            loss_previous=0.0,
+            loss_recent=0.0,
+            estimated_cost_micro=100,
+            idempotency_key="autonomy-learning-task",
+            now=NOW,
+        )
+        connection.execute(
+            "INSERT INTO cognitive_drives VALUES (1,0.1,0.1,0.8,1.0,0.0,0.9,?)",
+            (NOW.isoformat(),),
+        )
+    finally:
+        connection.close()
+
+    worker = AutonomyWorker(database, FakeClock(NOW), enabled=True, settings=settings)
+    assert worker.run_once() == 0
+    assert worker._cognitive_choice == {
+        "action": "learning_practice",
+        "reason_code": "learning_task_selected_by_competition",
+        "learning_task_id": task["id"],
+    }
+    connection = open_database(database)
+    try:
+        assert connection.execute(
+            "SELECT status FROM learning_tasks WHERE id=?", (task["id"],)
+        ).fetchone()[0] == "active"
+        assert connection.execute(
+            "SELECT learning_task_id FROM cognitive_decisions WHERE action='learning_practice'"
+        ).fetchone()[0] == task["id"]
+        assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM tool_runs").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
+def test_learning_start_rechecks_policy_revision_inside_start_transaction(tmp_path, monkeypatch) -> None:
+    from app.autonomy.preferences import (
+        AutonomyProfile,
+        AutonomyProfileUpdate,
+        get_autonomy_profile,
+        update_autonomy_profile,
+    )
+    from app.autonomy import worker as worker_module
+    from app.growth.learning import create_learning_task
+    from app.settings import load_settings
+
+    database = tmp_path / "autonomy-learning-policy-race.db"
+    _database(database)
+    base = load_settings()
+    settings = base.model_copy(
+        update={
+            "autonomy": base.autonomy.model_copy(
+                update={"enabled": True, "allowed_categories": ["learning_practice"]}
+            ),
+            "learning": base.learning.model_copy(update={"enabled": True, "max_tasks_daily": 1}),
+        }
+    )
+    connection = open_database(database)
+    try:
+        initial = get_autonomy_profile(connection, settings=settings)
+        update_autonomy_profile(
+            connection,
+            update=AutonomyProfileUpdate(
+                revision=0,
+                ceiling_fingerprint=initial.ceiling_fingerprint,
+                profile=AutonomyProfile(
+                    autonomy_enabled=True,
+                    allowed_categories=["learning_practice"],
+                    max_nonessential_messages_daily=1,
+                    minimum_interval_minutes=settings.autonomy.min_message_interval_minutes,
+                ),
+            ),
+            settings=settings,
+            now=NOW,
+        )
+        task = create_learning_task(
+            connection,
+            goal="竞态下的合成学习任务",
+            goal_value=1.0,
+            knowledge_gap=1.0,
+            loss_previous=0.0,
+            loss_recent=0.0,
+            estimated_cost_micro=100,
+            idempotency_key="autonomy-learning-policy-race",
+            now=NOW,
+        )
+        connection.execute(
+            "INSERT INTO cognitive_drives VALUES (1,0.1,0.1,0.8,1.0,0.0,0.9,?)",
+            (NOW.isoformat(),),
+        )
+    finally:
+        connection.close()
+
+    original_get_profile = worker_module.get_autonomy_profile
+    reads = 0
+
+    def change_revision_at_start(connection, **kwargs):
+        nonlocal reads
+        reads += 1
+        snapshot = original_get_profile(connection, **kwargs)
+        if reads == 3:
+            return snapshot.model_copy(update={"revision": snapshot.revision + 1})
+        return snapshot
+
+    monkeypatch.setattr(worker_module, "get_autonomy_profile", change_revision_at_start)
+    worker = worker_module.AutonomyWorker(database, FakeClock(NOW), enabled=True, settings=settings)
+    assert worker.run_once() == 0
+    assert reads >= 3
+    assert worker._cognitive_choice == {
+        "action": "wait",
+        "reason_code": "learning_task_start_blocked",
+    }
+    connection = open_database(database)
+    try:
+        assert connection.execute(
+            "SELECT status FROM learning_tasks WHERE id=?", (task["id"],)
+        ).fetchone()[0] == "proposed"
+        assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM tool_runs").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] == 0
+    finally:
+        connection.close()

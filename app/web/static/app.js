@@ -1538,6 +1538,7 @@ function renderAdminAudit(entry) {
 const autonomyCategoryLabels = {
   cognitive_research: "自主资料探索",
   cognitive_share: "准备主动交流",
+  learning_practice: "推进已登记的学习任务",
   world_followup: "生活安排跟进",
   intention_reminder: "持续意图提醒",
 };
