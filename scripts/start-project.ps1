@@ -1,7 +1,8 @@
 param(
     [ValidateRange(1, 65535)]
     [int]$Port = 8000,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$Lan
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,9 +44,25 @@ if ($CheckOnly) {
     return
 }
 
-Write-Host ("正在启动 LoverGhost：http://127.0.0.1:{0}/" -f $Port)
+$bindAddress = '127.0.0.1'
+if ($Lan) {
+    $bindAddress = '0.0.0.0'
+    $privateAddresses = @(
+        Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred -ErrorAction SilentlyContinue |
+            Where-Object { $_.IPAddress -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' } |
+            Select-Object -ExpandProperty IPAddress -Unique
+    )
+    if ($privateAddresses.Count -gt 0) {
+        Write-Host ("手机可尝试访问：{0}" -f (($privateAddresses | ForEach-Object { "http://${_}:$Port/" }) -join '  '))
+    } else {
+        Write-Warning '没有检测到私有 IPv4 地址。请检查电脑和手机是否处于同一局域网。'
+    }
+    Write-Warning 'LAN 模式使用未加密 HTTP；只在可信 Wi-Fi 调试。不会自动修改 Windows 防火墙。'
+}
+
+Write-Host ("正在启动 LoverGhost，监听地址：{0}:{1}" -f $bindAddress, $Port)
 Write-Host '请先完成数据库迁移和管理员初始化；启动脚本不会自动修改数据库。按 Ctrl+C 停止服务。'
-& $pythonPath -m uvicorn app.main:app --host 127.0.0.1 --port $Port --workers 1
+& $pythonPath -m uvicorn app.main:app --host $bindAddress --port $Port --workers 1
 if ($LASTEXITCODE -ne 0) {
     throw "LoverGhost 服务已退出，进程代码：$LASTEXITCODE"
 }
