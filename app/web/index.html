@@ -238,7 +238,7 @@
                   <input id="life-record-conversation-use" name="conversation_use_enabled" type="checkbox">
                   <span>允许 LoverGhost 在后续对话中参考这条记录</span>
                 </label>
-                <p class="life-record-consent-note">默认关闭。当前聊天关联功能尚未接入；打开后不会立即发送正文。功能接入后，授权内容只会按相关性使用；若当前模型为 DeepSeek，内容可能发送给 DeepSeek。</p>
+                <p class="life-record-consent-note">默认关闭。勾选后，本条记录可按相关性进入后续聊天上下文；每次请求都会检查当前授权，撤销后不再纳入。若当前模型为 DeepSeek，入选正文会发送给 DeepSeek。</p>
                 <div class="life-record-form-actions">
                   <button class="primary-button" id="life-record-submit" type="submit">保存记录</button>
                   <button class="quiet-button" id="life-record-cancel" type="button" hidden>取消更正</button>

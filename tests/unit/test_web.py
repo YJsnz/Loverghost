@@ -30,8 +30,9 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert 'id="life-review-overview"' in page.text
     assert 'id="life-record-form"' in page.text
     assert 'id="life-record-conversation-use"' in page.text
-    assert "当前聊天关联功能尚未接入" in page.text
-    assert "内容可能发送给 DeepSeek" in page.text
+    assert "本条记录可按相关性进入后续聊天上下文" in page.text
+    assert "撤销后不再纳入" in page.text
+    assert "入选正文会发送给 DeepSeek" in page.text
     assert 'id="life-record-list"' in page.text
     assert 'value="status_history"' in page.text
     assert 'value="user_records"' in page.text
