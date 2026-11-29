@@ -39,6 +39,8 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert 'id="life-review-overview"' in page.text
     assert 'id="life-record-form"' in page.text
     assert 'id="life-record-conversation-use"' in page.text
+    assert 'id="research-source-mode"' in page.text
+    assert 'value="discover" disabled' in page.text
     assert "本条记录可按相关性进入后续聊天上下文" in page.text
     assert "撤销后不再纳入" in page.text
     assert "入选正文会发送给 DeepSeek" in page.text
@@ -60,7 +62,7 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
 
     service_worker = client.get("/sw.js")
     assert service_worker.status_code == 200
-    assert 'const CACHE_NAME = "loverghost-shell-v14"' in service_worker.text
+    assert 'const CACHE_NAME = "loverghost-shell-v15"' in service_worker.text
     assert service_worker.headers["service-worker-allowed"] == "/"
     assert "url.pathname.startsWith(\"/v1/\")" in service_worker.text
     assert '"/v1/admin/overview"' not in service_worker.text
@@ -120,6 +122,9 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert 'review.overview.status_timeline' in script.text
     assert 'className = "life-review-timeline"' in script.text
     assert 'function renderSkillPreviewForm(skill, root)' in script.text
+    assert 'function updateResearchMode(' in script.text
+    assert 'source_mode: sourceMode' in script.text
+    assert '不会发送聊天记录或个人记忆' in script.text
     assert 'memoryRequest(`${root}/preview`' in script.text
     assert 'status_change' in script.text
     assert "状态变化或观察" in script.text

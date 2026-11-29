@@ -19,6 +19,7 @@ from app.autonomy.worker import AutonomyWorker
 from app.autonomy.intentions import recover_wechat_outbox
 from app.cognition.research import ResearchWorker
 from app.cognition.api import register_cognition_routes
+from app.cognition.web_search import create_web_search_provider
 from app.auth.api import register_auth_routes
 from app.channels.base import ChannelAdapter, InboundMessage, OutboundMessage
 from app.channels.weixin import (
@@ -73,7 +74,10 @@ def create_app(
         history_retention_days=app_settings.memory.raw_chat_retention_days,
         settings=app_settings,
     )
-    research_worker = ResearchWorker(database_path, app_clock, app_settings, worker.provider)
+    research_worker = ResearchWorker(
+        database_path, app_clock, app_settings, worker.provider,
+        search_provider=create_web_search_provider(app_settings),
+    )
     autonomy_worker = AutonomyWorker(
         database_path,
         app_clock,

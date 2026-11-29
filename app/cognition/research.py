@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field
 from app.budget.service import BudgetPolicyChanged, Reservation, reserve_model_call, settle_model_call, mark_model_call_uncertain, cancel_model_call
 from app.cognition.thought_pool import list_thoughts
+from app.cognition.web_search import WebSearchError, safe_search_url
 from app.autonomy.preferences import current_profile_revision, get_autonomy_profile
 from app.growth.sources import read_and_record_source
 from app.growth.web_read import _safe_url, PublicReadError
@@ -28,9 +29,24 @@ class ResearchConclusion(BaseModel):
     next_action: Literal['wait','research','share']
 
 
-def approve_research(connection, *, thought_id: str, question: str, urls: list[str], now: datetime, idempotency_key: str | None = None) -> str:
-    """Operator reviews the question and exact public URLs. Does not execute them."""
-    if not question.strip() or len(question)>500 or not 1<=len(urls)<=3:
+def approve_research(
+    connection,
+    *,
+    thought_id: str,
+    question: str,
+    urls: list[str],
+    now: datetime,
+    idempotency_key: str | None = None,
+    source_mode: Literal['provided_urls', 'discover'] = 'provided_urls',
+) -> str:
+    """Queue an explicitly approved question and either exact URLs or source discovery."""
+    if (
+        not question.strip()
+        or len(question) > 500
+        or source_mode not in {'provided_urls', 'discover'}
+        or (source_mode == 'provided_urls' and not 1 <= len(urls) <= 3)
+        or (source_mode == 'discover' and urls)
+    ):
         raise ValueError('invalid_research_plan')
     safe_urls=[]
     for url in urls:
@@ -41,7 +57,7 @@ def approve_research(connection, *, thought_id: str, question: str, urls: list[s
         safe_urls.append(safe_url)
     if thought_id not in {t['id'] for t in list_thoughts(connection,now=now)}:
         raise ValueError('thought_source_not_current')
-    request=json.dumps([thought_id,question,safe_urls],ensure_ascii=False,separators=(',',':'))
+    request=json.dumps([thought_id,question,source_mode,safe_urls],ensure_ascii=False,separators=(',',':'))
     request_hash=hashlib.sha256(request.encode()).hexdigest()
     key_hash=hashlib.sha256(idempotency_key.encode()).digest() if idempotency_key else None
     if idempotency_key:
@@ -51,17 +67,18 @@ def approve_research(connection, *, thought_id: str, question: str, urls: list[s
             if prior['request_hash']!=request_hash: raise ValueError('idempotency_conflict')
             return prior['id']
     identity=str(uuid5(NAMESPACE_URL,request))
-    connection.execute("INSERT OR IGNORE INTO cognitive_research(id,idempotency_key_hash,request_hash,thought_id,question,urls_json,status,created_at,updated_at) "
-                       "VALUES (?,?,?,?,?,?,'queued',?,?)",(identity,key_hash,request_hash,thought_id,question,json.dumps(safe_urls),utc_text(now),utc_text(now)))
+    connection.execute("INSERT OR IGNORE INTO cognitive_research(id,idempotency_key_hash,request_hash,thought_id,question,urls_json,source_mode,status,created_at,updated_at) "
+                       "VALUES (?,?,?,?,?,?,?,'queued',?,?)",(identity,key_hash,request_hash,thought_id,question,json.dumps(safe_urls),source_mode,utc_text(now),utc_text(now)))
     return identity
 
 
 class ResearchWorker:
-    def __init__(self, db_path, clock, settings, provider):
+    def __init__(self, db_path, clock, settings, provider, search_provider=None):
         self.db_path=db_path
         self.clock=clock
         self.settings=settings
         self.provider=provider
+        self.search_provider=search_provider
 
     def recover(self):
         connection=open_database(self.db_path)
@@ -129,6 +146,13 @@ class ResearchWorker:
             if job is None:
                 connection.commit()
                 return 'wait'
+            urls=json.loads(job['urls_json'])
+            needs_discovery=job['source_mode']=='discover' and not urls
+            if needs_discovery and not (settings.web_search.enabled and self.search_provider):
+                connection.execute("UPDATE cognitive_research SET status='blocked',error_code='web_search_unavailable',updated_at=? WHERE id=?",
+                                   (utc_text(self.clock.now()),job['id']))
+                connection.commit()
+                return 'search_unavailable'
             local_now=self.clock.now().astimezone(ZoneInfo(settings.identity.timezone))
             local_start=datetime.combine(local_now.date(),datetime.min.time(),local_now.tzinfo).astimezone(timezone.utc)
             local_end=local_start+timedelta(days=1)
@@ -137,10 +161,98 @@ class ResearchWorker:
             if count>=profile.effective.max_research_tasks_daily:
                 connection.commit()
                 return 'daily_limit'
-            connection.execute("UPDATE cognitive_research SET status='reading',updated_at=? WHERE id=?",(utc_text(self.clock.now()),job['id']))
+            if needs_discovery:
+                month_start=local_now.replace(day=1,hour=0,minute=0,second=0,microsecond=0)
+                next_month=(month_start.replace(day=28)+timedelta(days=4)).replace(day=1)
+                monthly_window=(utc_text(month_start.astimezone(timezone.utc)),utc_text(next_month.astimezone(timezone.utc)))
+                search_day_count=connection.execute(
+                    "SELECT count(*) FROM model_calls WHERE purpose='cognition_search' AND started_at>=? AND started_at<?",window
+                ).fetchone()[0]
+                search_month_count=connection.execute(
+                    "SELECT count(*) FROM model_calls WHERE purpose='cognition_search' AND started_at>=? AND started_at<?",monthly_window
+                ).fetchone()[0]
+                if search_day_count>=settings.web_search.max_queries_daily:
+                    connection.execute("UPDATE cognitive_research SET error_code='web_search_daily_limit',updated_at=? WHERE id=?",
+                                       (utc_text(self.clock.now()),job['id']))
+                    connection.commit()
+                    return 'search_daily_limit'
+                if search_month_count>=settings.web_search.max_queries_monthly:
+                    connection.execute("UPDATE cognitive_research SET error_code='web_search_monthly_limit',updated_at=? WHERE id=?",
+                                       (utc_text(self.clock.now()),job['id']))
+                    connection.commit()
+                    return 'search_monthly_limit'
+            connection.execute("UPDATE cognitive_research SET status='reading',error_code=NULL,updated_at=? WHERE id=?",(utc_text(self.clock.now()),job['id']))
             connection.commit()
-            urls=json.loads(job['urls_json'])
-            # The URL list is approved by the operator, never expanded by a model.
+
+            if needs_discovery:
+                search_estimate=settings.web_search.estimated_cost_micro_cny_per_query
+                daily_budget=min(settings.budget.daily_micro,profile.effective.daily_model_budget_micro)
+                monthly_budget=min(settings.budget.monthly_micro,profile.effective.monthly_model_budget_micro)
+                search_spent=connection.execute(
+                    "SELECT coalesce(sum(reserved_micro),0) FROM model_calls "
+                    "WHERE purpose IN ('cognition','cognition_search') AND started_at>=? AND started_at<? "
+                    "AND status!='cancelled'",window
+                ).fetchone()[0]
+                if search_spent+search_estimate>int(daily_budget*settings.budget.background_fraction):
+                    raise ValueError('background_budget_exceeded')
+                search_call_id=str(uuid4())
+                connection.execute("UPDATE cognitive_research SET model_call_id=? WHERE id=?",(search_call_id,job['id']))
+                connection.commit()
+                reservation=reserve_model_call(
+                    self.db_path,call_id=search_call_id,event_id=None,provider='brave',model='web-search',
+                    purpose='cognition_search',now=self.clock.now(),estimate_micro=search_estimate,
+                    daily_limit_micro=daily_budget,monthly_limit_micro=monthly_budget,
+                    timezone_name=settings.identity.timezone,price_version='brave-search-estimate-v1',
+                    expected_profile_revision=policy_revision,
+                )
+                call_started=True
+                hits=await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self.search_provider.search,job['question'],max_results=settings.web_search.max_results
+                    ),
+                    timeout=settings.web_search.timeout_seconds+1,
+                )
+                call_started=False
+                try:
+                    over_search_budget=settle_model_call(
+                        self.db_path,reservation,actual_micro=search_estimate,
+                        usage={'estimated':True,'search_queries':1,'result_count':len(hits)},
+                        provider_request_id=None,finished_at=self.clock.now(),
+                    )
+                except Exception:
+                    mark_model_call_uncertain(
+                        self.db_path,reservation,finished_at=self.clock.now()
+                    )
+                    reservation=None
+                    raise WebSearchError('web_search_settlement_unknown',uncertain=True) from None
+                reservation=None
+                if over_search_budget:
+                    raise ValueError('research_budget_overrun')
+                urls=[]
+                for hit in hits[:settings.web_search.max_results]:
+                    try:
+                        urls.append(safe_search_url(hit.url))
+                    except PublicReadError:
+                        continue
+                if not urls:
+                    connection.execute("UPDATE cognitive_research SET status='blocked',model_call_id=NULL,error_code='web_search_no_results',updated_at=? WHERE id=?",
+                                       (utc_text(self.clock.now()),job['id']))
+                    return 'no_search_results'
+                connection.execute('BEGIN IMMEDIATE')
+                if current_profile_revision(connection) != policy_revision:
+                    connection.execute(
+                        "UPDATE cognitive_research SET status='cancelled',model_call_id=NULL,"
+                        "error_code='autonomy_permission_revoked',updated_at=? WHERE id=?",
+                        (utc_text(self.clock.now()),job['id']),
+                    )
+                    connection.commit()
+                    return 'policy_changed'
+                connection.execute("UPDATE cognitive_research SET urls_json=?,model_call_id=NULL,updated_at=? WHERE id=?",
+                                   (json.dumps(urls),utc_text(self.clock.now()),job['id']))
+                connection.commit()
+                job['urls_json']=json.dumps(urls)
+
+            # The exact list is user-approved, or discovered from that approved query.
             source=await asyncio.to_thread(self._read, urls[job['depth'] % len(urls)], job['id'])
             # Public reading may take long enough for the operator to revoke autonomy.
             # Recheck under the write lock before reserving budget or invoking a model.
@@ -159,7 +271,7 @@ class ResearchWorker:
             provider_name=getattr(self.provider,'provider','mock')
             model=getattr(self.provider,'model_id','mock-v1')
             estimate=getattr(self.provider,'estimate_cost_micro',lambda i,o:0)(settings.model.max_input_tokens,settings.model.max_output_tokens)
-            spent=connection.execute("SELECT coalesce(sum(reserved_micro),0) FROM model_calls WHERE purpose='cognition' "
+            spent=connection.execute("SELECT coalesce(sum(reserved_micro),0) FROM model_calls WHERE purpose IN ('cognition','cognition_search') "
                                      "AND started_at>=? AND started_at<? AND status NOT IN ('cancelled')",window).fetchone()[0]
             daily_budget=min(settings.budget.daily_micro,profile.effective.daily_model_budget_micro)
             monthly_budget=min(settings.budget.monthly_micro,profile.effective.monthly_model_budget_micro)
@@ -205,8 +317,8 @@ class ResearchWorker:
                                ('资料研究已有证据结论，后续问题见研究记录。',utc_text(self.clock.now()),job['thought_id']))
             if conclusion.next_action=='research' and conclusion.open_questions and job['depth']<min(2,len(urls)-1):
                 identity=str(uuid5(UUID(job['id']),'continue'))
-                connection.execute("INSERT OR IGNORE INTO cognitive_research(id,thought_id,question,urls_json,depth,status,created_at,updated_at) "
-                    "VALUES (?,?,?,?,?,'queued',?,?)",(identity,job['thought_id'],conclusion.open_questions[0],job['urls_json'],job['depth']+1,
+                connection.execute("INSERT OR IGNORE INTO cognitive_research(id,thought_id,question,urls_json,source_mode,depth,status,created_at,updated_at) "
+                    "VALUES (?,?,?,?,?,?, 'queued',?,?)",(identity,job['thought_id'],conclusion.open_questions[0],job['urls_json'],job['source_mode'],job['depth']+1,
                     utc_text(self.clock.now()),utc_text(self.clock.now())))
             connection.commit()
             return 'completed'
@@ -234,8 +346,10 @@ class ResearchWorker:
             if reservation:
                 (mark_model_call_uncertain if uncertain else cancel_model_call)(self.db_path,reservation,finished_at=self.clock.now())
             if job:
+                error_code=(exc.code if isinstance(exc,WebSearchError) else
+                            'research_outcome_unknown' if uncertain else 'research_step_failed')
                 connection.execute("UPDATE cognitive_research SET status=?,error_code=?,updated_at=? WHERE id=?",
-                    ('unknown' if uncertain else 'blocked', 'research_outcome_unknown' if uncertain else 'research_step_failed',utc_text(self.clock.now()),job['id']))
+                    ('unknown' if uncertain else 'blocked', error_code,utc_text(self.clock.now()),job['id']))
             return 'unknown' if uncertain else 'blocked'
         finally:
             connection.close()

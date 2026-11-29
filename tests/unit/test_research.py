@@ -16,6 +16,7 @@ from app.settings import load_settings
 from app.storage.db import migrate, open_database
 from app.cognition.loop import cognitive_tick
 from app.cognition.research import ResearchWorker, approve_research
+from app.cognition.web_search import SearchHit, WebSearchError
 from app.cognition.sharing import prepare_research_shares
 from app.providers.base import ModelResult
 from app.growth.web_read import ReadResult
@@ -46,6 +47,19 @@ class CostedProvider(Provider):
         return await super().generate(request)
 
 
+class FakeSearchProvider:
+    def __init__(self, hits=None, error=None):
+        self.hits=hits if hits is not None else [SearchHit('合成来源','https://example.org/discovered')]
+        self.error=error
+        self.calls=[]
+
+    def search(self, query, *, max_results=3):
+        self.calls.append((query,max_results))
+        if self.error:
+            raise self.error
+        return self.hits[:max_results]
+
+
 def setup(tmp_path,monkeypatch):
     import app.growth.sources as sources
     monkeypatch.setattr(sources,'read_public_url',lambda *a,**kw:ReadResult('https://example.org','合成标题','合成内容','a'*64))
@@ -62,6 +76,86 @@ def setup(tmp_path,monkeypatch):
         'web_read':settings.web_read.model_copy(update={'enabled':True})})
     c.close()
     return path,identity,settings
+
+
+def test_discovery_search_is_budgeted_then_read_by_existing_evidence_pipeline(tmp_path,monkeypatch):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    settings=settings.model_copy(update={
+        'web_search':settings.web_search.model_copy(update={'enabled':True}),
+    })
+    connection=open_database(path)
+    connection.execute("UPDATE cognitive_research SET source_mode='discover',urls_json='[]' WHERE id=?",(identity,))
+    connection.close()
+    search=FakeSearchProvider()
+    worker=ResearchWorker(path,FakeClock(NOW),settings,CostedProvider(),search_provider=search)
+
+    assert asyncio.run(worker.run_once(research_id=identity))=='completed'
+    assert search.calls==[('研究合成问题',3)]
+    connection=open_database(path)
+    row=connection.execute(
+        "SELECT source_mode,urls_json,status FROM cognitive_research WHERE id=?",(identity,)
+    ).fetchone()
+    assert tuple(row)==('discover','["https://example.org/discovered"]','completed')
+    search_call=connection.execute(
+        "SELECT provider,model,purpose,status,reserved_micro,actual_micro,usage_json "
+        "FROM model_calls WHERE purpose='cognition_search'"
+    ).fetchone()
+    assert tuple(search_call[:6])==('brave','web-search','cognition_search','settled',100000,100000)
+    assert json.loads(search_call['usage_json'])=={
+        'estimated':True,'search_queries':1,'result_count':1,
+    }
+    assert '研究合成问题' not in search_call['usage_json']
+    assert connection.execute("SELECT count(*) FROM tool_runs WHERE status='succeeded'").fetchone()[0]==1
+    connection.close()
+
+
+def test_discovery_search_counts_attempts_and_never_retries_unknown_calls(tmp_path,monkeypatch):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    settings=settings.model_copy(update={
+        'web_search':settings.web_search.model_copy(update={'enabled':True}),
+    })
+    connection=open_database(path)
+    connection.execute("UPDATE cognitive_research SET source_mode='discover',urls_json='[]' WHERE id=?",(identity,))
+    connection.close()
+    search=FakeSearchProvider(error=WebSearchError('web_search_transport_error',uncertain=True))
+    worker=ResearchWorker(path,FakeClock(NOW),settings,CostedProvider(),search_provider=search)
+
+    assert asyncio.run(worker.run_once(research_id=identity))=='unknown'
+    assert asyncio.run(worker.run_once(research_id=identity))=='wait'
+    connection=open_database(path)
+    assert connection.execute("SELECT status FROM cognitive_research WHERE id=?",(identity,)).fetchone()[0]=='unknown'
+    assert connection.execute("SELECT status FROM model_calls WHERE purpose='cognition_search'").fetchone()[0]=='uncertain'
+    assert connection.execute("SELECT count(*) FROM model_calls WHERE purpose='cognition_search'").fetchone()[0]==1
+    connection.close()
+
+
+def test_discovery_search_quota_and_missing_provider_keep_task_safe(tmp_path,monkeypatch):
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    settings=settings.model_copy(update={
+        'web_search':settings.web_search.model_copy(update={'enabled':True,'max_queries_daily':0}),
+    })
+    connection=open_database(path)
+    connection.execute("UPDATE cognitive_research SET source_mode='discover',urls_json='[]' WHERE id=?",(identity,))
+    connection.close()
+    search=FakeSearchProvider()
+    worker=ResearchWorker(path,FakeClock(NOW),settings,CostedProvider(),search_provider=search)
+
+    assert asyncio.run(worker.run_once(research_id=identity))=='search_daily_limit'
+    assert search.calls==[]
+    connection=open_database(path)
+    assert connection.execute("SELECT status FROM cognitive_research WHERE id=?",(identity,)).fetchone()[0]=='queued'
+    connection.close()
+
+    unavailable=settings.model_copy(update={
+        'web_search':settings.web_search.model_copy(update={'max_queries_daily':1}),
+    })
+    assert asyncio.run(ResearchWorker(path,FakeClock(NOW),unavailable,CostedProvider()).run_once(
+        research_id=identity,
+    ))=='search_unavailable'
+    connection=open_database(path)
+    row=connection.execute("SELECT status,error_code FROM cognitive_research WHERE id=?",(identity,)).fetchone()
+    assert tuple(row)==('blocked','web_search_unavailable')
+    connection.close()
 
 
 def test_research_records_evidence_and_withdraws_derived_share_on_source_delete(tmp_path,monkeypatch):

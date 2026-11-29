@@ -125,6 +125,11 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "LifeRecordRecord" in contract["components"]["schemas"]
     assert "LifeRecordListResponse" in contract["components"]["schemas"]
     assert "LifeRecordDeleteResponse" in contract["components"]["schemas"]
+    cognition_capabilities = contract["paths"]["/v1/cognition"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["properties"]["capabilities"]
+    assert "source_discovery_enabled" in cognition_capabilities["required"]
+    research_body = contract["paths"]["/v1/cognition/research"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+    assert research_body["properties"]["source_mode"]["enum"] == ["provided_urls", "discover"]
+    assert len(research_body["oneOf"]) == 2
     review_sources = contract["components"]["schemas"]["LifeReviewRequest"]["properties"]["sources"]
     assert review_sources["maxItems"] == 5
     assert "status_history" in review_sources["items"]["enum"]

@@ -35,6 +35,13 @@ const cognitionConsolidation = document.querySelector("#cognition-consolidation"
 const cognitionGates = document.querySelector("#cognition-gates");
 const researchForm = document.querySelector("#research-form");
 const researchThoughtSelect = document.querySelector("#research-thought");
+const researchQuestionInput = document.querySelector("#research-question");
+const researchSourceMode = document.querySelector("#research-source-mode");
+const researchUrlsWrap = document.querySelector("#research-urls-wrap");
+const researchUrls = document.querySelector("#research-urls");
+const researchSearchDisclosure = document.querySelector("#research-search-disclosure");
+const researchConfirm = document.querySelector("#research-confirm");
+const researchConfirmLabel = document.querySelector("#research-confirm-label");
 const researchSubmit = document.querySelector("#research-submit");
 const cognitionResearch = document.querySelector("#cognition-research");
 const cognitionResearchEmpty = document.querySelector("#cognition-research-empty");
@@ -1025,7 +1032,9 @@ function renderCognitionResearch(job) {
   if (job.urls?.length) {
     const sources = document.createElement("p");
     sources.className = "cognition-meta";
-    sources.textContent = `已批准地址：${job.urls.join(" · ")}`;
+    sources.textContent = job.source_mode === "discover"
+      ? `按已确认问题发现的来源：${job.urls.join(" · ")}`
+      : `已确认地址：${job.urls.join(" · ")}`;
     item.append(sources);
   }
   if (["queued", "blocked", "unknown"].includes(job.status)) {
@@ -1069,8 +1078,19 @@ async function loadCognition() {
       ? `DeepSeek · ${capabilities.model_id}`
       : capabilities.model_provider === "mock" ? "本地 · Mock" : "模型状态未知";
     const researchGate = capabilities.research_enabled
-      ? "研究配置已启用。每项任务仍需确认问题和准确网址；读取及模型费用按当前预算门控。"
+      ? "研究配置已启用。每项任务都需确认问题与来源方式；读取及模型费用按当前预算门控。"
       : "后台研究当前未启用。它默认关闭；启用需由管理员修改自主、学习、公开资料读取及认知研究类别配置后重启。";
+    const searchAvailable = capabilities.source_discovery_enabled === true;
+    const searchOption = researchSourceMode.querySelector('option[value="discover"]');
+    searchOption.disabled = !searchAvailable;
+    if (!searchAvailable && researchSourceMode.value === "discover") researchSourceMode.value = "provided_urls";
+    const estimatedSearchCost = (Number(capabilities.search_estimated_cost_micro_cny || 0) / 1_000_000).toFixed(2);
+    const searchLimits = `每日 ${capabilities.search_max_queries_daily ?? 0} 次、每月 ${capabilities.search_max_queries_monthly ?? 0} 次`;
+    researchSourceMode.dataset.searchCost = estimatedSearchCost;
+    researchSourceMode.dataset.searchLimits = searchLimits;
+    searchOption.textContent = searchAvailable
+      ? `让 LoverGhost 搜索（${searchLimits}）`
+      : "让 LoverGhost 搜索（需配置搜索服务）";
     const shareGate = capabilities.share_policy_enabled
       ? `分享策略类别已允许；微信通道${capabilities.wechat_share_enabled ? "配置为开启，但真实送达未验收" : "仍未开启"}，分享还会经过意图审批和发送安全门。`
       : "主动分享类别尚未授权；结论不会自动生成外发消息。";
@@ -1096,6 +1116,7 @@ async function loadCognition() {
     cognitionResearch.replaceChildren();
     for (const job of data.research) renderCognitionResearch(job);
     cognitionResearchEmpty.hidden = data.research.length > 0;
+    updateResearchMode(searchAvailable, estimatedSearchCost, searchLimits);
     setCognitionNotice("");
   } catch (error) {
     runtimeModelLabel.textContent = "模型状态未知";
@@ -1109,19 +1130,25 @@ async function submitResearch(event) {
   event.preventDefault();
   const form = new FormData(researchForm);
   const question = String(form.get("question") || "").trim();
-  const urls = String(form.get("urls") || "").split(/\r?\n/).map((url) => url.trim()).filter(Boolean);
-  if (urls.length < 1 || urls.length > 3) {
+  const sourceMode = String(form.get("source_mode") || "provided_urls");
+  const urls = sourceMode === "discover"
+    ? []
+    : String(form.get("urls") || "").split(/\r?\n/).map((url) => url.trim()).filter(Boolean);
+  if (sourceMode === "provided_urls" && (urls.length < 1 || urls.length > 3)) {
     setCognitionNotice("请填写 1 到 3 个 HTTPS 地址，每行一个。", "error");
     return;
   }
   try {
-    for (const rawUrl of urls) {
-      const url = new URL(rawUrl);
-      if (url.protocol !== "https:" || url.username || url.password) throw new Error("只接受不含账号密码的 HTTPS 地址。");
+    if (sourceMode === "provided_urls") {
+      for (const rawUrl of urls) {
+        const url = new URL(rawUrl);
+        if (url.protocol !== "https:" || url.username || url.password) throw new Error("只接受不含账号密码的 HTTPS 地址。");
+      }
     }
     const request = {
       thought_id: String(form.get("thought_id") || ""),
       question,
+      source_mode: sourceMode,
       urls,
     };
     const result = await growthPost("/v1/cognition/research", request, "approved-research");
@@ -1131,6 +1158,25 @@ async function submitResearch(event) {
   } catch (error) {
     setCognitionNotice(error.message || "研究任务未能排队。", "error");
   }
+}
+
+function updateResearchMode(
+  searchAvailable = !researchSourceMode.querySelector('option[value="discover"]').disabled,
+  estimatedSearchCost = researchSourceMode.dataset.searchCost || "0.10",
+  searchLimits = researchSourceMode.dataset.searchLimits || "每日 1 次、每月 20 次",
+) {
+  const discover = researchSourceMode.value === "discover";
+  researchUrlsWrap.hidden = discover;
+  researchUrls.required = !discover;
+  researchSearchDisclosure.hidden = !discover;
+  researchSearchDisclosure.textContent = discover
+    ? `确认后，只会把上方研究问题发送给 Brave Search 用于发现来源；不会发送聊天记录或个人记忆。每次搜索预计 ¥${estimatedSearchCost}，限制为${searchLimits}，并计入后台预算；候选页面随后由 LoverGhost 的安全读取器访问。`
+    : "";
+  researchConfirmLabel.textContent = discover
+    ? "我确认把这个研究问题发送给外部搜索服务；理解搜索可能计费，并允许读取发现的公开来源及将摘录发送给当前模型。"
+    : "我确认这些地址，并允许在研究配置启用时读取资料摘录、发送给当前模型处理。";
+  researchConfirm.checked = false;
+  researchConfirm.disabled = discover && !searchAvailable;
 }
 
 async function cancelResearch(researchId, button) {
@@ -3280,6 +3326,9 @@ sourceReadForm.addEventListener("submit", (event) => {
   void submitPublicRead();
 });
 researchForm.addEventListener("submit", (event) => void submitResearch(event));
+researchSourceMode.addEventListener("change", () => updateResearchMode());
+researchQuestionInput.addEventListener("input", () => { researchConfirm.checked = false; });
+researchUrls.addEventListener("input", () => { researchConfirm.checked = false; });
 learningTaskForm.addEventListener("submit", (event) => {
   event.preventDefault();
   void submitLearningTask();

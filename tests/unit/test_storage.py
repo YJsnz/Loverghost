@@ -208,6 +208,42 @@ def test_migration_rejects_gapped_version_history(tmp_path) -> None:
         connection.close()
 
 
+def test_research_discovery_migration_preserves_legacy_url_tasks(tmp_path) -> None:
+    connection = open_database(tmp_path / "research-discovery-migration.db")
+    now = "2026-11-29T12:00:00+00:00"
+    try:
+        migrate(connection, target_version=19)
+        connection.execute(
+            "INSERT INTO world_events(id,title,status,time_precision,timezone,evidence_json,confidence,updated_at) "
+            "VALUES ('discovery-world','合成计划','planned','unknown','UTC','[]',1,?)",
+            (now,),
+        )
+        connection.execute(
+            "INSERT INTO thought_pool(id,kind,status,source_world_id,source_revision,priority,note,"
+            "next_activation_at,expires_at,created_at,updated_at) "
+            "VALUES ('discovery-thought','question','open','discovery-world',1,0.5,'合成问题',?,?,?,?)",
+            (now, now, now, now),
+        )
+        connection.execute(
+            "INSERT INTO cognitive_research(id,request_hash,thought_id,question,urls_json,status,created_at,updated_at) "
+            "VALUES ('legacy-research','legacy-hash','discovery-thought','旧问题',?,'queued',?,?)",
+            ('["https://example.org"]', now, now),
+        )
+        assert migrate(connection) is True
+        assert connection.execute(
+            "SELECT source_mode,urls_json FROM cognitive_research WHERE id='legacy-research'"
+        ).fetchone()[:] == ("provided_urls", '["https://example.org"]')
+
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "INSERT INTO cognitive_research(id,request_hash,thought_id,question,urls_json,source_mode,status,created_at,updated_at) "
+                "VALUES ('invalid-source-mode','invalid-hash','discovery-thought','问题','[]','model_generated','queued',?,?)",
+                (now, now),
+            )
+    finally:
+        connection.close()
+
+
 def test_migration_tracks_existing_world_event_sources(tmp_path) -> None:
     connection = open_database(tmp_path / "lifeagent.db")
     try:

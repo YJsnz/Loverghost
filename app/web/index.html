@@ -328,16 +328,24 @@
               </section>
               <section class="cognition-card cognition-card-wide" aria-labelledby="research-title">
                 <h3 id="research-title">获准资料研究</h3>
-                <p>每次研究都需要你确认问题和 HTTPS 地址。资料摘录会发送给当前模型；真实模型调用会产生费用。页面不会代替你开启配置开关。</p>
+                <p>每次研究都需你确认问题。你可以提供 HTTPS 地址，或在服务器已配置可选搜索服务时，让 LoverGhost 发现候选来源。读取后的资料摘录会发送给当前模型；真实模型调用和来源搜索可能产生费用。页面不会代替你开启配置开关。</p>
                 <p class="cognition-gates" id="cognition-gates"></p>
                 <form class="cognition-form" id="research-form">
                   <label for="research-thought">关联思绪</label>
                   <select id="research-thought" name="thought_id" required></select>
                   <label for="research-question">要研究的问题</label>
                   <textarea id="research-question" name="question" rows="3" maxlength="500" required></textarea>
-                  <label for="research-urls">精确资料地址（每行一个，最多 3 个）</label>
-                  <textarea id="research-urls" name="urls" rows="3" maxlength="6144" placeholder="https://example.org/article" required></textarea>
-                  <label class="cognition-confirm"><input id="research-confirm" type="checkbox" required> 我确认这些地址，并允许在研究配置启用时读取资料摘录、发送给当前模型处理。</label>
+                  <label for="research-source-mode">资料来源</label>
+                  <select id="research-source-mode" name="source_mode">
+                    <option value="provided_urls">我提供 HTTPS 地址</option>
+                    <option value="discover" disabled>让 LoverGhost 搜索（需配置搜索服务）</option>
+                  </select>
+                  <div id="research-urls-wrap">
+                    <label for="research-urls">精确资料地址（每行一个，最多 3 个）</label>
+                    <textarea id="research-urls" name="urls" rows="3" maxlength="6144" placeholder="https://example.org/article" required></textarea>
+                  </div>
+                  <p class="cognition-meta" id="research-search-disclosure" hidden></p>
+                  <label class="cognition-confirm"><input id="research-confirm" type="checkbox" required> <span id="research-confirm-label">我确认这些地址，并允许在研究配置启用时读取资料摘录、发送给当前模型处理。</span></label>
                   <button class="primary-button" id="research-submit" type="submit">确认并排入研究</button>
                 </form>
                 <h4 class="cognition-subtitle">研究记录</h4>

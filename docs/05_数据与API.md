@@ -53,7 +53,11 @@
 
 ## 10. 当前本地公开资料、学习与技能接口
 
-`GET /v1/growth/capabilities` 报告配置开关；`GET /v1/sources?query=` 仅在本地已保存摘录中检索。`POST /v1/sources/read` 使用 HTTPS、DNS 公网校验与 IP 固定连接、逐跳重定向复核、响应上限、每日配额、`Idempotency-Key` 和来源哈希；读请求默认关闭。`GET /v1/tool-runs` 不返回原始 URL 参数或正文；删除来源会清理摘录并脱敏工具证据。公网查询内容未经 AI 汇总，当前不接真实搜索 provider。
+`GET /v1/growth/capabilities` 报告配置开关；`GET /v1/sources?query=` 仅在本地已保存摘录中检索。`POST /v1/sources/read` 使用 HTTPS、DNS 公网校验与 IP 固定连接、逐跳重定向复核、响应上限、每日配额、`Idempotency-Key` 和来源哈希；读请求默认关闭。`GET /v1/tool-runs` 不返回原始 URL 参数或正文；删除来源会清理摘录并脱敏工具证据。外部搜索适配器已接入认知研究，但默认关闭，测试只使用合成响应；真实公网搜索/计费尚未验证。
+
+### R42 受控来源发现
+
+`POST /v1/cognition/research` 保持旧请求格式兼容：`source_mode` 缺省时为 `provided_urls`，要求 1–3 个 HTTPS 地址；`source_mode="discover"` 时 `urls` 必须为空。后者只在服务器配置显式启用并提供 `BRAVE_SEARCH_API_KEY` 时接受，且仍要求管理员会话、CSRF、幂等键和既有研究开关。认知页在提交前说明只发送当前问题，不发送聊天记录或个人记忆，并说明预估费用及次数上限。worker 通过固定 HTTPS Brave endpoint 搜索，最多收取 3 个 URL；每个结果经过 HTTPS/主机初检后再走已有 DNS 公网地址和重定向安全读取器。搜索调用单独写入 `model_calls`，账本只存供应商/模型、结果数和估算标志，不写搜索问题。每次 ¥0.10 估价并计入后台日/月预算；次数上限每日 1 次、每月 20 次；失败或未知尝试同样计入次数，未知请求不重试。默认配置关闭；真实密钥、结果、计费、搜索质量及公网读取均未验收。
 
 `POST /v1/learning/tasks` 建立待选课程；`GET /v1/learning/next` 按进步/价值/缺口/预算排序；R37 的 `learning_practice` 候选可参与本地行为竞争。自动启动必须同时满足服务器 `learning.enabled`/`max_tasks_daily`、autonomy 总开关和个人 profile 类别授权；任务需处于 proposed，且符合可用预算与当日上限。启动事务内会复核个人策略 revision；选中任务只转为 active 并记录精确学习任务 ID，不会自动调用模型或工具。`POST /v1/learning/tasks/{id}/pause` 可暂停待选或进行中的任务；`/resume` 仅恢复用户主动暂停且未达到尝试上限的任务，待选任务回到 proposed，已启动任务回到 active。学习关闭时仍可暂停，不能恢复。三次失败和证据删除导致的暂停不可恢复。生活跟进候选使用 `world_followup` 决策并关联确切 intention ID；有效事件日期与两个类别授权均满足才进入 ready，策略撤权会暂停新选择，后续授权只恢复仍有效来源。`POST /v1/learning/tasks/{id}/attempts` 只能引用已完成工具运行，三次失败暂停；经验默认不用于训练。`POST /v1/skills` 只接受受限摘录 DSL；固定 10 条样例评估后可请求人工批准，批准绑定哈希、范围和到期时间。版本支持状态激活及回滚；任何生产执行请求均被拒绝，技能运行和任意代码执行保持关闭。
 

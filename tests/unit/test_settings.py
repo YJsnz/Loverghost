@@ -17,6 +17,9 @@ def test_default_settings_keep_external_actions_off() -> None:
     assert settings.learning.enabled is False
     assert settings.learning.code_execution_enabled is False
     assert settings.web_read.enabled is False
+    assert settings.web_search.enabled is False
+    assert settings.web_search.max_queries_daily == 1
+    assert settings.web_search.max_queries_monthly == 20
     assert settings.channels.wechat_enabled is False
 
 
@@ -113,3 +116,27 @@ def test_public_web_read_limits_are_bounded_and_disabled_by_default() -> None:
     values["web_read"]["max_response_bytes"] = 10_000_000
     with pytest.raises(ValidationError):
         Settings.model_validate(values)
+
+
+def test_public_web_search_limits_are_bounded() -> None:
+    values = load_settings().model_dump()
+    values["web_search"]["max_queries_daily"] = 2
+    with pytest.raises(ValidationError):
+        Settings.model_validate(values)
+
+    values = load_settings().model_dump()
+    values["web_search"]["estimated_cost_micro_cny_per_query"] = 0
+    with pytest.raises(ValidationError):
+        Settings.model_validate(values)
+
+
+def test_web_search_requires_an_explicit_boolean_environment_override(monkeypatch) -> None:
+    monkeypatch.delenv("LIFEAGENT_WEB_SEARCH_ENABLED", raising=False)
+    assert load_settings().web_search.enabled is False
+
+    monkeypatch.setenv("LIFEAGENT_WEB_SEARCH_ENABLED", "true")
+    assert load_settings().web_search.enabled is True
+
+    monkeypatch.setenv("LIFEAGENT_WEB_SEARCH_ENABLED", "yes")
+    with pytest.raises(ValueError, match="LIFEAGENT_WEB_SEARCH_ENABLED"):
+        load_settings()

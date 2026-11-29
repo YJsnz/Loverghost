@@ -81,6 +81,60 @@ def mobile_server(tmp_path, monkeypatch) -> Iterator[str]:
         assert not thread.is_alive(), "temporary mobile E2E server did not stop"
 
 
+@pytest.fixture
+def mobile_search_server(tmp_path, monkeypatch) -> Iterator[str]:
+    monkeypatch.setenv("LIFEAGENT_PROVIDER", "mock")
+    monkeypatch.setenv("LIFEAGENT_WECHAT_ENABLED", "false")
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "synthetic-key")
+    settings = load_settings()
+    settings = settings.model_copy(update={
+        "autonomy": settings.autonomy.model_copy(update={
+            "enabled": True, "allowed_categories": ["cognitive_research"],
+        }),
+        "learning": settings.learning.model_copy(update={"enabled": True}),
+        "web_read": settings.web_read.model_copy(update={"enabled": True}),
+        "web_search": settings.web_search.model_copy(update={"enabled": True}),
+        "channels": settings.channels.model_copy(update={
+            "wechat_enabled": False, "wechat_proactive_enabled": False,
+        }),
+    })
+
+    database = tmp_path / "mobile-search-workbench.db"
+    connection = open_database(database)
+    try:
+        migrate(connection)
+        initialize_admin(connection, ADMIN_PASSWORD)
+    finally:
+        connection.close()
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+
+    server = uvicorn.Server(uvicorn.Config(
+        create_app(settings=settings, db_path=database), host="127.0.0.1", port=port,
+        log_level="critical", access_log=False,
+    ))
+    thread = threading.Thread(target=server.run, name="loverghost-search-e2e", daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started and thread.is_alive() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if not server.started:
+        server.should_exit = True
+        thread.join(timeout=5)
+        raise RuntimeError("temporary source-search E2E server did not become ready")
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+        if thread.is_alive():
+            server.force_exit = True
+            thread.join(timeout=5)
+        assert not thread.is_alive(), "temporary source-search E2E server did not stop"
+
+
 @contextmanager
 def mobile_page(base_url: str):
     with sync_playwright() as playwright:
@@ -241,6 +295,28 @@ def test_mobile_growth_panel_can_preview_only_manually_approved_skill(
         expect(output).to_have_text("<img src=x onerror=alert(1)> Hello <b>world</b>")
         expect(output.locator("img, b")).to_have_count(0)
         expect(skill).to_contain_text("输入和结果不会保存")
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+        assert page_errors == []
+        assert resource_failures == []
+
+
+@pytest.mark.browser_e2e
+def test_mobile_research_discovery_discloses_query_and_cost(mobile_search_server: str) -> None:
+    with mobile_page(mobile_search_server) as (page, page_errors, resource_failures):
+        page.locator("#cognition-tab").click()
+        discovery = page.locator('#research-source-mode option[value="discover"]')
+        expect(discovery).to_be_enabled()
+        page.locator("#research-source-mode").select_option("discover")
+        expect(page.locator("#research-urls-wrap")).to_be_hidden()
+        disclosure = page.locator("#research-search-disclosure")
+        expect(disclosure).to_contain_text("只会把上方研究问题发送给 Brave Search")
+        expect(disclosure).to_contain_text("不会发送聊天记录或个人记忆")
+        expect(disclosure).to_contain_text("¥0.10")
+        expect(page.locator("#research-confirm-label")).to_contain_text("理解搜索可能计费")
+        confirmation = page.locator("#research-confirm")
+        confirmation.check()
+        page.locator("#research-question").fill("另一个合成研究问题")
+        expect(confirmation).not_to_be_checked()
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
         assert page_errors == []
         assert resource_failures == []

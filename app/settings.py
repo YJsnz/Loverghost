@@ -144,6 +144,17 @@ class WebReadConfig(StrictConfig):
     max_reads_daily: int = Field(default=20, ge=0, le=100)
 
 
+class WebSearchConfig(StrictConfig):
+    enabled: bool = False
+    provider: Literal["brave"] = "brave"
+    timeout_seconds: int = Field(default=8, ge=1, le=30)
+    max_response_bytes: int = Field(default=131_072, ge=1_024, le=524_288)
+    max_queries_daily: int = Field(default=1, ge=0, le=1)
+    max_queries_monthly: int = Field(default=20, ge=0, le=20)
+    max_results: int = Field(default=3, ge=1, le=3)
+    estimated_cost_micro_cny_per_query: int = Field(default=100_000, ge=1, le=500_000)
+
+
 class MemoryConfig(StrictConfig):
     max_hits: int = Field(ge=1, le=100)
     max_context_tokens: int = Field(gt=0)
@@ -169,6 +180,7 @@ class Settings(StrictConfig):
     autonomy: AutonomyConfig
     learning: LearningConfig
     web_read: WebReadConfig
+    web_search: WebSearchConfig
     memory: MemoryConfig
     retention: RetentionConfig
     channels: ChannelConfig
@@ -238,4 +250,15 @@ def load_settings(path: str | Path = DEFAULT_SETTINGS_PATH) -> Settings:
             **channel_values,
             "wechat_enabled": enabled_values[normalized],
         }
+    web_search_enabled = os.environ.get("LIFEAGENT_WEB_SEARCH_ENABLED")
+    if web_search_enabled is not None:
+        enabled_values = {"1": True, "true": True, "0": False, "false": False}
+        normalized = web_search_enabled.strip().lower()
+        if normalized not in enabled_values:
+            raise ValueError("LIFEAGENT_WEB_SEARCH_ENABLED must be true or false")
+        values = dict(values)
+        search_values = values.get("web_search")
+        if not isinstance(search_values, dict):
+            raise ValueError("settings file must contain a web_search mapping")
+        values["web_search"] = {**search_values, "enabled": enabled_values[normalized]}
     return Settings.model_validate(values)

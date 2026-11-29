@@ -51,6 +51,10 @@ def test_cognition_api_requires_session_and_returns_private_uncached_state(tmp_p
     result = response.json()
     assert result["capabilities"] == {
         "research_enabled": False,
+        "source_discovery_enabled": False,
+        "search_estimated_cost_micro_cny": 100000,
+        "search_max_queries_daily": 1,
+        "search_max_queries_monthly": 20,
         "share_policy_enabled": False,
         "wechat_share_enabled": False,
         "consolidation_enabled": False,
@@ -62,10 +66,11 @@ def test_cognition_api_requires_session_and_returns_private_uncached_state(tmp_p
     assert result["latest_consolidation"] is None
 
 
-def test_cognition_ui_workflow_queues_and_cancels_only_operator_approved_urls(tmp_path) -> None:
+def test_cognition_ui_workflow_queues_and_cancels_only_operator_approved_urls(tmp_path, monkeypatch) -> None:
     database = tmp_path / "cognition-research-api.db"
     _prepare_database(database)
     settings = load_settings()
+    monkeypatch.delenv("BRAVE_SEARCH_API_KEY", raising=False)
     settings = settings.model_copy(update={
         "autonomy": settings.autonomy.model_copy(update={
             "enabled": True,
@@ -89,6 +94,14 @@ def test_cognition_ui_workflow_queues_and_cancels_only_operator_approved_urls(tm
     }
     headers = {"Idempotency-Key": "cognition-ui-test-001", "X-CSRF-Token": csrf}
 
+    unavailable_discovery = client.post(
+        "/v1/cognition/research",
+        json={"thought_id": thought_id, "question": "合成研究问题", "source_mode": "discover", "urls": []},
+        headers={"Idempotency-Key": "cognition-discovery-unavailable", "X-CSRF-Token": csrf},
+    )
+    assert unavailable_discovery.status_code == 409
+    assert unavailable_discovery.json()["error"]["code"] == "web_search_disabled"
+
     forbidden = client.post("/v1/cognition/research", json=payload,
                             headers={"Idempotency-Key": headers["Idempotency-Key"]})
     assert forbidden.status_code == 403
@@ -107,3 +120,48 @@ def test_cognition_ui_workflow_queues_and_cancels_only_operator_approved_urls(tm
     assert cancelled.status_code == 200
     assert cancelled.json()["status"] == "cancelled"
     assert client.get("/v1/cognition").json()["research"][0]["status"] == "cancelled"
+
+
+def test_discovery_api_requires_opt_in_and_queues_question_only(tmp_path, monkeypatch) -> None:
+    database = tmp_path / "cognition-discovery-api.db"
+    _prepare_database(database)
+    settings = load_settings()
+    settings = settings.model_copy(update={
+        "autonomy": settings.autonomy.model_copy(update={
+            "enabled": True,
+            "allowed_categories": ["cognitive_research"],
+        }),
+        "learning": settings.learning.model_copy(update={"enabled": True}),
+        "web_read": settings.web_read.model_copy(update={"enabled": True}),
+        "web_search": settings.web_search.model_copy(update={"enabled": True}),
+    })
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "synthetic-key")
+    client = TestClient(create_app(db_path=database, settings=settings))
+    csrf = _login(client)
+    thought_id = client.get("/v1/cognition").json()["thoughts"][0]["id"]
+    payload = {
+        "thought_id": thought_id,
+        "question": "合成问题，不含个人资料",
+        "source_mode": "discover",
+        "urls": [],
+    }
+    headers = {"Idempotency-Key": "cognition-discovery-001", "X-CSRF-Token": csrf}
+
+    assert client.get("/v1/cognition").json()["capabilities"]["source_discovery_enabled"] is True
+    queued = client.post("/v1/cognition/research", json=payload, headers=headers)
+    assert queued.status_code == 201
+    assert queued.json()["source_mode"] == "discover"
+    assert client.post("/v1/cognition/research", json=payload, headers=headers).json()["id"] == queued.json()["id"]
+
+    connection = open_database(database)
+    try:
+        row = connection.execute(
+            "SELECT question,urls_json,source_mode,status FROM cognitive_research WHERE id=?",
+            (queued.json()["id"],),
+        ).fetchone()
+        assert tuple(row) == ("合成问题，不含个人资料", "[]", "discover", "queued")
+        assert connection.execute(
+            "SELECT count(*) FROM audit_log WHERE operation='cognition.research.approved'"
+        ).fetchone()[0] == 2
+    finally:
+        connection.close()
