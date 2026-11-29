@@ -43,6 +43,18 @@ uv sync --locked --extra test --no-install-project
 
 启动后在浏览器打开 `http://127.0.0.1:8000`，使用初始化的管理员密码登录；本机页面只用于管理/开发调试，Mock 回复不代表已绑定个人微信。完整产品验收须通过个人微信真实通道 T19。
 
+### 手机工作台浏览器回归
+
+默认 `pytest` 运行 `tests/unit` 中的单元/集成测试。要执行本地移动端浏览器回归，需安装独立的 browser extra 和 Chromium；测试只使用临时 SQLite、Mock 模型与合成数据：
+
+```powershell
+uv sync --locked --extra test --extra browser --no-install-project
+uv run playwright install chromium
+uv run pytest tests/e2e/test_mobile_workbench.py -m browser_e2e
+```
+
+当前浏览器回归覆盖 390×844 移动端仿真视口下的生活记录新建/更正、默认聊天授权关闭、修订号更新，以及日程新建后从总览确认完成；这不替代真实手机触控、服务器网络或微信验收。
+
 `scripts/start-project.ps1` 会自动切换到仓库根目录、检查项目 Python 3.12 环境并显示有效模型路由；`-CheckOnly` 只核对配置，不启动服务、不迁移数据库、不调用模型 API。从 `scripts` 子目录运行配置脚本后，也可直接运行 `.\start-project.ps1` 启动。配置和密钥从当前 PowerShell 进程环境读取；旧终端缺少的 `LIFEAGENT_*` / `DEEPSEEK_*` 值会从当前 Windows 用户环境导入进程，不会显示密钥。
 
 ### 连接个人微信 AI Bot
@@ -71,7 +83,7 @@ $env:LIFEAGENT_WECHAT_CREDENTIALS = '.\data\weixin-account.json'
 
 恢复目标必须是新路径。恢复会验证认证标签、SQLite 完整性并重放删除日志，清除旧会话、撤销待决审批、取消待发送队列、把发送中的结果标为未知，然后进入恢复隔离。检查隔离库和审计结果后，管理员在本机显式运行 `.\.venv\Scripts\python.exe -m app.cli restore-ack --db <恢复数据库>` 并输入确认短语；该命令要求交互终端，清除隔离后需重启应用，主动功能仍只按当前配置运行。备份口令需另行妥善保管；遗失无法恢复。本版本不自动安排定时任务或上传备份。
 
-项目命令入口为 `loverghost`，旧 `lifeagent` 命令保留兼容。默认仍使用 Mock。DeepSeek provider 虽已接入，但真实模型调用、真实渠道发送与远程部署均未验收。预算以整数微元在 SQLite 中按用户时区原子预留和结算；Mock 调用记录零费用。聊天中明确使用“记住：我喜欢/目标/计划……”可提出候选，确认后才进入后续上下文；“记住：我的考试日期还没定”会保存为未知日期，不会猜测具体时间。“记忆”页支持搜索、更正与双步预览删除；“生活状态”页展示能力边界、持久意图、已核实活动和生活安排，并支持安排状态维护。来源删除会清理关联消息和生活事件更正链。运行 `\.venv\Scripts\python.exe -m pytest` 可复现本机测试；完整测试报告与阶段状态见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)。真实外部能力仍标记为 `BLOCKED_EXTERNAL`。
+项目命令入口为 `loverghost`，旧 `lifeagent` 命令保留兼容。默认仍使用 Mock。DeepSeek provider 虽已接入，但真实模型调用、真实渠道发送与远程部署均未验收。预算以整数微元在 SQLite 中按用户时区原子预留和结算；Mock 调用记录零费用。聊天中明确使用“记住：我喜欢/目标/计划……”可提出候选，确认后才进入后续上下文；“记住：我的考试日期还没定”会保存为未知日期，不会猜测具体时间。“记忆”页支持搜索、更正与双步预览删除；“生活状态”页展示能力边界、持久意图、已核实活动和生活安排，并支持安排状态维护。来源删除会清理关联消息和生活事件更正链。运行 `.\.venv\Scripts\python.exe -m pytest` 可复现本机测试；完整测试报告与阶段状态见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)。真实外部能力仍标记为 `BLOCKED_EXTERNAL`。
 
 ### 导入初始记忆
 
