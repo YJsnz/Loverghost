@@ -120,6 +120,10 @@ def build_life_review(
     status_timeline: dict[str, dict[str, Any]] = {}
     verified_activity_ids: list[str] = []
     life_record_ids: list[str] = []
+    intention_created_ids: set[str] = set()
+    intention_open_ids: set[str] = set()
+    intention_changed_ids: set[str] = set()
+    intention_marked_complete_ids: set[str] = set()
 
     if "world_events" in request.sources:
         rows = connection.execute(
@@ -220,6 +224,10 @@ def build_life_review(
                 }
             )
             intention_status_sources.setdefault(row["status"], []).append(row["id"])
+            if created_date is not None and start <= created_date <= end:
+                intention_created_ids.add(row["id"])
+            if row["status"] in _ACTIVE_INTENTIONS:
+                intention_open_ids.add(row["id"])
             if (
                 row["status"] in _ACTIVE_INTENTIONS
                 and due_date is not None
@@ -281,7 +289,8 @@ def build_life_review(
         rows = connection.execute(
             "SELECT history.id,history.subject_type,history.subject_id,history.previous_status,"
             "history.status,history.revision,history.record_kind,history.recorded_at,"
-            "world_event.title AS world_event_title,intention.title AS intention_title "
+            "world_event.title AS world_event_title,intention.title AS intention_title,"
+            "intention.evidence_json AS intention_evidence_json "
             "FROM life_status_history AS history "
             "LEFT JOIN world_events AS world_event ON history.subject_type='world_event' "
             "AND history.subject_id=world_event.id "
@@ -337,6 +346,19 @@ def build_life_review(
                     f"「{title}」的状态记录于 {recorded_at} 从 {previous_label} 变为 "
                     f"{current_label}（修订 {row['revision']}）。"
                 )
+                if subject_type == "intention":
+                    intention_changed_ids.add(row["subject_id"])
+                    if row["status"] == "succeeded" and row["intention_evidence_json"]:
+                        try:
+                            intention_evidence = json.loads(row["intention_evidence_json"])
+                        except (TypeError, json.JSONDecodeError):
+                            intention_evidence = []
+                        if any(
+                            isinstance(item, dict)
+                            and item.get("kind") == "explicit_user_completion"
+                            for item in intention_evidence
+                        ):
+                            intention_marked_complete_ids.add(row["subject_id"])
             facts.append(
                 {
                     "fact_id": f"status-history:{row['id']}",
@@ -447,6 +469,24 @@ def build_life_review(
         }
         for day, details in sorted(status_timeline.items())
     ]
+    intention_progress = None
+    if "intentions" in request.sources:
+        intention_progress = {
+            "created_count": len(intention_created_ids),
+            "created_source_ids": sorted(intention_created_ids),
+            "status_changed_count": (
+                len(intention_changed_ids) if "status_history" in request.sources else None
+            ),
+            "status_changed_source_ids": sorted(intention_changed_ids),
+            "marked_complete_count": (
+                len(intention_marked_complete_ids)
+                if "status_history" in request.sources
+                else None
+            ),
+            "marked_complete_source_ids": sorted(intention_marked_complete_ids),
+            "currently_open_count": len(intention_open_ids),
+            "currently_open_source_ids": sorted(intention_open_ids),
+        }
     if overdue_events:
         suggestions.append(
             {
@@ -483,6 +523,7 @@ def build_life_review(
             "sources": request.sources,
             "metrics": overview_metrics,
             "status_timeline": status_timeline_rows,
+            "intention_progress": intention_progress,
         },
         "facts": facts,
         "suggestions": suggestions,
@@ -490,6 +531,7 @@ def build_life_review(
             "仅汇总你在本次明确勾选的资料来源；日常记录正文只有在勾选“我的日常记录”后才会返回。不会读取完整聊天正文，也不会调用语言模型。",
             "事件按其保存的本地日期归入范围；状态概览显示生成时的当前状态。状态历史从 schema v15 安装观察点开始，既有记录更早状态未知；状态记录变化不证明现实活动已完成。",
             "日常记录按录入日期归档，不随本次回顾时区重新换算；回顾结果仅在本次响应返回，不会自动写入记忆。",
+            "待办/目标进展只统计所选范围内建立或关联的事项；标记完成代表系统记录了用户确认状态，不独立核验现实结果。未选择状态历史时，本期变更与完成数保持未知。",
             "建议只依据列出的记录生成，用于核对和安排；不代表对你的情绪、心理或健康状况作出判断。",
             "报告仅在本次页面响应中生成，不另存副本；更正或删除来源后重新生成即可看到更新。",
         ],

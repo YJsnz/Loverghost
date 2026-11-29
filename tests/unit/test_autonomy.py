@@ -57,6 +57,7 @@ def test_intention_api_is_protected_idempotent_and_revision_guarded(tmp_path) ->
     _database(database)
     with TestClient(create_app(db_path=database, clock=FakeClock(NOW))) as client:
         assert client.get("/v1/intentions").status_code == 401
+        assert client.get("/v1/intentions/unknown").status_code == 401
         csrf = _login(client)
         headers = {"X-CSRF-Token": csrf, "Idempotency-Key": "create-intention-1"}
         payload = {
@@ -117,6 +118,11 @@ def test_intention_api_is_protected_idempotent_and_revision_guarded(tmp_path) ->
         )
         assert completed.json()["status"] == "succeeded"
         assert completed.json()["evidence"][0]["kind"] == "explicit_user_completion"
+        archived = client.get(f"/v1/intentions/{created.json()['id']}")
+        assert archived.status_code == 200
+        assert archived.headers["cache-control"] == "no-store"
+        assert archived.json()["status"] == "succeeded"
+        assert client.get("/v1/intentions/missing-intention").status_code == 404
         connection = open_database(database)
         try:
             history = list(

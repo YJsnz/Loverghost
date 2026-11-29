@@ -10,6 +10,7 @@ from app.autonomy.intentions import (
     IntentionConflict,
     IntentionNotFound,
     create_intention,
+    get_intention,
     list_intentions,
     record_feedback,
     transition_intention,
@@ -50,6 +51,29 @@ def register_autonomy_routes(app: FastAPI, db_path: str | Path, clock: Clock) ->
             connection.close()
         response.headers["Cache-Control"] = "no-store"
         return IntentionListResponse(intentions=result)
+
+    @app.get(
+        "/v1/intentions/{id}",
+        response_model=IntentionRecord,
+        summary="读取单项待办或目标，包括已结束事项",
+    )
+    def get_one(
+        request: Request,
+        response: Response,
+        id: str = PathParameter(..., min_length=1, max_length=120),
+    ) -> IntentionRecord | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            result = get_intention(connection, intention_id=id)
+        except IntentionNotFound:
+            return error_response(404, "not_found", "未找到待办或目标")
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return IntentionRecord(**result)
 
     @app.post(
         "/v1/intentions",

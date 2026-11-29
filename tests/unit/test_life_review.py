@@ -233,6 +233,83 @@ def test_life_review_uses_selected_evidenced_records_and_rule_based_suggestions(
         connection.close()
 
 
+def test_life_review_reports_source_linked_intention_progress_without_inventing_history(tmp_path) -> None:
+    from app.autonomy.intentions import transition_intention
+
+    database = tmp_path / "life-review-intention-progress.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        completed = _create_intention(
+            connection,
+            key="life-review-progress-completed",
+            due_at="2026-05-01T23:00:00+08:00",
+        )
+        transition_intention(
+            connection,
+            intention_id=completed["id"],
+            revision=1,
+            action="start",
+            idempotency_key="life-review-progress-start",
+            now=NOW + timedelta(minutes=1),
+        )
+        transition_intention(
+            connection,
+            intention_id=completed["id"],
+            revision=2,
+            action="complete",
+            idempotency_key="life-review-progress-complete",
+            now=NOW + timedelta(minutes=2),
+        )
+        still_open = _create_intention(
+            connection,
+            key="life-review-progress-open",
+            due_at="2026-04-30T23:00:00+08:00",
+            created_at=NOW - timedelta(days=10),
+        )
+
+        report_without_history = build_life_review(
+            connection,
+            request=_request(sources=("intentions",)),
+            now=NOW + timedelta(minutes=10),
+        )
+        progress_without_history = report_without_history["overview"]["intention_progress"]
+        assert progress_without_history == {
+            "created_count": 1,
+            "created_source_ids": [completed["id"]],
+            "status_changed_count": None,
+            "status_changed_source_ids": [],
+            "marked_complete_count": None,
+            "marked_complete_source_ids": [],
+            "currently_open_count": 1,
+            "currently_open_source_ids": [still_open["id"]],
+        }
+
+        report_with_history = build_life_review(
+            connection,
+            request=_request(sources=("intentions", "status_history")),
+            now=NOW + timedelta(minutes=10),
+        )
+        progress_with_history = report_with_history["overview"]["intention_progress"]
+        assert progress_with_history == {
+            "created_count": 1,
+            "created_source_ids": [completed["id"]],
+            "status_changed_count": 1,
+            "status_changed_source_ids": [completed["id"]],
+            "marked_complete_count": 1,
+            "marked_complete_source_ids": [completed["id"]],
+            "currently_open_count": 1,
+            "currently_open_source_ids": [still_open["id"]],
+        }
+        assert any(
+            "确认状态" in limitation
+            for limitation in report_with_history["limitations"]
+        )
+        assert still_open["id"] not in progress_with_history["marked_complete_source_ids"]
+    finally:
+        connection.close()
+
+
 def test_life_review_observes_selected_timezone_and_excludes_unverified_tool_runs(tmp_path) -> None:
     database = tmp_path / "life-review-timezone.db"
     _database(database)
@@ -518,6 +595,7 @@ def test_life_review_api_requires_session_csrf_and_rejects_future_period(tmp_pat
             "sources": ["world_events"],
             "metrics": [],
             "status_timeline": [],
+            "intention_progress": None,
         }
         future = client.post(
             "/v1/life-review",

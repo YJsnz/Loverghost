@@ -57,6 +57,7 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/life-records/{record_id}", "delete"),
         ("/v1/intentions", "get"),
         ("/v1/intentions", "post"),
+        ("/v1/intentions/{id}", "get"),
         ("/v1/intentions/{id}", "put"),
         ("/v1/intentions/{id}/transition", "post"),
         ("/v1/feedback", "post"),
@@ -122,6 +123,8 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "LifeReviewResponse" in contract["components"]["schemas"]
     assert "LifeReviewOverview" in contract["components"]["schemas"]
     assert "LifeReviewOverviewMetric" in contract["components"]["schemas"]
+    assert "LifeReviewIntentionProgress" in contract["components"]["schemas"]
+    assert "intention_progress" in contract["components"]["schemas"]["LifeReviewOverview"]["properties"]
     assert "LifeRecordRecord" in contract["components"]["schemas"]
     assert "LifeRecordListResponse" in contract["components"]["schemas"]
     assert "LifeRecordDeleteResponse" in contract["components"]["schemas"]

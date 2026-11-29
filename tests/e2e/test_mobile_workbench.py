@@ -361,6 +361,46 @@ def test_mobile_life_review_shows_source_linked_local_status_timeline(
 
 
 @pytest.mark.browser_e2e
+def test_mobile_life_review_shows_and_opens_intention_progress_sources(
+    mobile_server: str,
+) -> None:
+    with mobile_page(mobile_server) as (page, page_errors, resource_failures):
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+        title = "自动化合成目标进展"
+        page.locator("#state-tab").click()
+        page.get_by_text("创建持久意图", exact=True).click()
+        page.locator("#intention-title").fill(title)
+        page.locator("#intention-goal").fill("验证本期目标进度回顾与来源打开。")
+        page.locator("#intention-form button[type='submit']").click()
+
+        intention = page.locator(".intention-record").filter(has_text=title)
+        expect(intention).to_contain_text("待确认")
+        intention.get_by_role("button", name="确认并启用").click()
+        expect(intention).to_contain_text("待执行")
+        intention.get_by_role("button", name="我已完成").click()
+        expect(page.locator("#state-intentions")).not_to_contain_text(title)
+
+        page.locator("#life-review-start").fill(today)
+        page.locator("#life-review-end").fill(today)
+        page.locator('input[name="source"][value="status_history"]').check()
+        page.locator("#life-review-submit").click()
+
+        progress = page.locator(".life-review-overview-group").filter(
+            has_text="待办与目标进展"
+        )
+        expect(progress).to_contain_text("本期新建：1 项")
+        expect(progress).to_contain_text("本期状态有变化：1 项")
+        expect(progress).to_contain_text("本期标记完成：1 项")
+        expect(progress).to_contain_text("范围涉及且当前未结束：0 项")
+        progress.locator("button.life-review-source").first.click()
+        archived = page.locator("#state-intentions .intention-record").filter(has_text=title)
+        expect(archived).to_contain_text("已完成")
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+        assert page_errors == []
+        assert resource_failures == []
+
+
+@pytest.mark.browser_e2e
 def test_mobile_growth_panel_can_preview_only_manually_approved_skill(
     mobile_server: str,
 ) -> None:

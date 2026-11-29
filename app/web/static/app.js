@@ -743,7 +743,7 @@ function renderIntention(intention) {
   item.className = "intention-record";
   item.dataset.lifeReviewSourceType = "intention";
   item.dataset.lifeReviewSourceId = intention.id;
-  const status = ({ proposed: "待确认", ready: "待执行", running: "执行中", waiting: "等待你处理", blocked: "受阻", paused: "已暂停" })[intention.status] || intention.status;
+  const status = ({ proposed: "待确认", ready: "待执行", running: "执行中", waiting: "等待你处理", blocked: "受阻", paused: "已暂停", succeeded: "已完成", failed: "失败", cancelled: "已取消", expired: "已过期" })[intention.status] || intention.status;
   const owner = document.createElement("p");
   owner.className = "intention-record-origin";
   owner.textContent = intention.origin === "user" ? "我的待办 / 目标" : "LoverGhost 自主跟进";
@@ -799,6 +799,7 @@ function renderIntention(intention) {
   }
   if (actions.childElementCount) item.append(actions);
   stateIntentions.append(item);
+  return item;
 }
 
 function localDateTimeValue(value) {
@@ -2569,6 +2570,15 @@ async function focusLifeReviewSource(sourceType, sourceId) {
       return;
     }
   }
+  if (!target && sourceType === "intention") {
+    try {
+      const intention = await memoryRequest(`/v1/intentions/${encodeURIComponent(sourceId)}`);
+      target = renderIntention(intention);
+    } catch (error) {
+      setLifeReviewNotice(error.message || `无法读取待办/目标来源 ${sourceId}。`, "error");
+      return;
+    }
+  }
   if (!target) {
     setLifeReviewNotice(`来源记录 ${sourceId} 当前不在可见列表中；请刷新页面后核对记录编号。`, "error");
     return;
@@ -2688,6 +2698,60 @@ function renderLifeReview(review) {
       }
       section.append(item);
     }
+    lifeReviewOverview.append(section);
+  }
+  const intentionProgress = review.overview.intention_progress;
+  if (intentionProgress) {
+    const section = document.createElement("section");
+    section.className = "life-review-overview-group";
+    const heading = document.createElement("h5");
+    heading.textContent = "待办与目标进展";
+    section.append(heading);
+    const summaries = [
+      {
+        label: "本期新建",
+        count: intentionProgress.created_count,
+        sourceIds: intentionProgress.created_source_ids,
+      },
+      {
+        label: "本期状态有变化",
+        count: intentionProgress.status_changed_count,
+        sourceIds: intentionProgress.status_changed_source_ids,
+      },
+      {
+        label: "本期标记完成",
+        count: intentionProgress.marked_complete_count,
+        sourceIds: intentionProgress.marked_complete_source_ids,
+      },
+      {
+        label: "范围涉及且当前未结束",
+        count: intentionProgress.currently_open_count,
+        sourceIds: intentionProgress.currently_open_source_ids,
+      },
+    ];
+    for (const summary of summaries) {
+      const item = document.createElement("div");
+      item.className = "life-review-overview-metric";
+      const count = document.createElement("p");
+      count.textContent = summary.count === null
+        ? `${summary.label}：未知（未选择状态历史）`
+        : `${summary.label}：${summary.count} 项`;
+      item.append(count);
+      for (const sourceId of summary.sourceIds.slice(0, 8)) {
+        appendLifeReviewSource(item, "intention", sourceId);
+      }
+      if (summary.sourceIds.length > 8) {
+        const more = document.createElement("p");
+        more.className = "life-review-method";
+        more.textContent = `另有 ${summary.sourceIds.length - 8} 项来源，见下方事实列表。`;
+        item.append(more);
+      }
+      section.append(item);
+    }
+    const note = document.createElement("p");
+    note.className = "life-review-method";
+    note.textContent = "完成数只表示你在系统里确认了事项完成，不代表系统独立核实了现实结果。";
+    section.append(note);
     lifeReviewOverview.append(section);
   }
   lifeReviewFacts.replaceChildren();

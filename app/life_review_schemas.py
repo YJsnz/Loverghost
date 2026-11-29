@@ -93,10 +93,22 @@ class LifeReviewStatusTimelineDay(StrictModel):
     sources: list[LifeReviewTimelineSource] = Field(min_length=1, max_length=300)
 
 
+class LifeReviewIntentionProgress(StrictModel):
+    created_count: int = Field(ge=0, le=300)
+    created_source_ids: list[str] = Field(max_length=300)
+    status_changed_count: int | None = Field(default=None, ge=0, le=300)
+    status_changed_source_ids: list[str] = Field(default_factory=list, max_length=300)
+    marked_complete_count: int | None = Field(default=None, ge=0, le=300)
+    marked_complete_source_ids: list[str] = Field(default_factory=list, max_length=300)
+    currently_open_count: int = Field(ge=0, le=300)
+    currently_open_source_ids: list[str] = Field(max_length=300)
+
+
 class LifeReviewOverview(StrictModel):
     sources: list[LifeReviewSource] = Field(min_length=1, max_length=5)
     metrics: list[LifeReviewOverviewMetric] = Field(max_length=20)
     status_timeline: list[LifeReviewStatusTimelineDay] = Field(default_factory=list, max_length=31)
+    intention_progress: LifeReviewIntentionProgress | None
 
 
 class LifeReviewResponse(StrictModel):

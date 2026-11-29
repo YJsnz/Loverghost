@@ -82,6 +82,13 @@ def list_intentions(
     return [_public(row) for row in rows]
 
 
+def get_intention(connection: sqlite3.Connection, *, intention_id: str) -> dict[str, Any]:
+    row = connection.execute("SELECT * FROM intentions WHERE id=?", (intention_id,)).fetchone()
+    if row is None:
+        raise IntentionNotFound(intention_id)
+    return _public(row)
+
+
 def _replay_request(
     connection: sqlite3.Connection, *, key_hash: bytes, request_hash: str
 ) -> dict[str, Any] | None:
