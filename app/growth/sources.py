@@ -247,6 +247,41 @@ def delete_public_source(
             "WHERE id=?",
             (row["tool_run_id"],),
         )
+        dependent_tasks = connection.execute(
+            "SELECT DISTINCT task.id,task.evidence_json FROM learning_tasks AS task "
+            "JOIN learning_task_attempts AS attempt ON attempt.task_id=task.id "
+            "WHERE attempt.tool_run_id=? AND attempt.outcome='succeeded' AND task.status='completed'",
+            (row["tool_run_id"],),
+        ).fetchall()
+        for task in dependent_tasks:
+            try:
+                evidence = json.loads(task["evidence_json"])
+            except (TypeError, json.JSONDecodeError):
+                evidence = []
+            if not isinstance(evidence, list):
+                evidence = []
+            retained = [
+                item for item in evidence
+                if not (isinstance(item, dict) and item.get("id") == row["tool_run_id"])
+            ]
+            connection.execute(
+                "UPDATE learning_tasks SET status='paused',paused_reason='source_evidence_deleted',"
+                "evidence_json=?,updated_at=? WHERE id=? AND status='completed'",
+                (_json(retained), now_text, task["id"]),
+            )
+            connection.execute(
+                "DELETE FROM experiences WHERE json_extract(features_json,'$.learning_task_id')=? "
+                "AND json_extract(outcome_json,'$.tool_run_id')=?",
+                (task["id"], row["tool_run_id"]),
+            )
+            connection.execute(
+                "INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,created_at) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    str(uuid4()), "system", "learning.evidence_invalidated", "learning_task",
+                    task["id"], row["tool_run_id"], "paused_source_deleted", now_text,
+                ),
+            )
         connection.execute(
             "INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,created_at) "
             "VALUES (?,?,?,?,?,?,?,?)",

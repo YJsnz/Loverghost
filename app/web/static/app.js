@@ -1159,7 +1159,9 @@ function renderLearningTask(task, toolRuns, learningEnabled) {
   if (task.paused_reason) {
     const paused = document.createElement("p");
     paused.className = "growth-meta";
-    paused.textContent = "连续三次失败，任务已暂停；不会自动重试。";
+    paused.textContent = task.paused_reason === "source_evidence_deleted"
+      ? "关联资料已删除，原学习证据已撤销；请基于新资料重新登记任务。"
+      : "连续三次失败，任务已暂停；不会自动重试。";
     item.append(paused);
   }
   const actions = document.createElement("div");

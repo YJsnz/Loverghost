@@ -6,8 +6,10 @@ from fastapi.testclient import TestClient
 
 from app.auth.admin import initialize_admin
 from app.clock import FakeClock
+from app.growth import sources
+from app.growth.web_read import ReadResult
 from app.main import create_app
-from app.settings import LearningConfig, load_settings
+from app.settings import LearningConfig, WebReadConfig, load_settings
 from app.storage.db import migrate, open_database
 
 
@@ -24,7 +26,7 @@ def _database(path) -> None:
         connection.close()
 
 
-def _client(path, *, enabled: bool) -> TestClient:
+def _client(path, *, enabled: bool, web_enabled: bool = False) -> TestClient:
     settings = load_settings()
     settings = settings.model_copy(update={
         "budget": settings.budget.model_copy(update={"daily_micro": 100})
@@ -39,6 +41,9 @@ def _client(path, *, enabled: bool) -> TestClient:
                 consolidation_local_time="02:00",
             )
         })
+    settings = settings.model_copy(update={
+        "web_read": WebReadConfig(enabled=web_enabled, max_reads_daily=2)
+    })
     return TestClient(create_app(settings=settings, db_path=path, clock=FakeClock(NOW)))
 
 
@@ -232,3 +237,66 @@ def test_learning_success_requires_result_reference_and_evidence(tmp_path) -> No
         assert accepted.status_code == 200
         assert accepted.json()["status"] == "completed"
         assert accepted.json()["attempts"] == 1
+
+
+def test_deleting_source_withdraws_completed_learning_evidence(tmp_path, monkeypatch) -> None:
+    database = tmp_path / "learning-source-delete.db"
+    _database(database)
+    monkeypatch.setattr(
+        sources,
+        "read_public_url",
+        lambda url, **_limits: ReadResult(
+            url=url,
+            title="合成学习资料",
+            excerpt="用于测试学习证据删除传播。",
+            content_sha256="c" * 64,
+        ),
+    )
+    with _client(database, enabled=True, web_enabled=True) as client:
+        csrf = client.post("/v1/auth/login", json={"password": PASSWORD}).json()["csrf_token"]
+        source = client.post(
+            "/v1/sources/read",
+            json={"url": "https://public.example/learning"},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "read-learning-source"},
+        )
+        assert source.status_code == 201, source.text
+        task = _make_task(client, csrf, "task-source-evidence", _task_payload("总结指定来源"))
+        started = client.post(
+            f"/v1/learning/tasks/{task['id']}/start",
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "start-source-evidence"},
+        )
+        assert started.status_code == 200
+        completed = client.post(
+            f"/v1/learning/tasks/{task['id']}/attempts",
+            json={"tool_run_id": source.json()["evidence_id"]},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "attempt-source-evidence"},
+        )
+        assert completed.status_code == 200
+        assert completed.json()["status"] == "completed"
+
+        deleted = client.delete(
+            f"/v1/sources/{source.json()['id']}",
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert deleted.status_code == 200
+        current = client.get("/v1/learning/tasks").json()["tasks"][0]
+        assert current["status"] == "paused"
+        assert current["paused_reason"] == "source_evidence_deleted"
+
+    connection = open_database(database)
+    try:
+        assert connection.execute(
+            "SELECT evidence_json FROM learning_tasks WHERE id=?", (task["id"],)
+        ).fetchone()[0] == "[]"
+        assert connection.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 0
+        run = connection.execute(
+            "SELECT status,result_ref,evidence_json FROM tool_runs WHERE id=?",
+            (source.json()["evidence_id"],),
+        ).fetchone()
+        assert tuple(run) == ("redacted", None, "[]")
+        assert connection.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE operation='learning.evidence_invalidated' AND object_id=?",
+            (task["id"],),
+        ).fetchone()[0] == 1
+    finally:
+        connection.close()
