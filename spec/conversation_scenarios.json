@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "scope": "合成中文多轮场景，用于验证上下文与表达规则；不作为模型自然度评分结果。",
   "human_review": {
     "status": "not_performed",
@@ -17,6 +17,16 @@
       ],
       "user_message": "我准备先躺十分钟。",
       "required_system_fragments": ["日常短消息优先简短自然回应", "固定的反问收尾"]
+    },
+    {
+      "id": "simple_greeting",
+      "quality_dimensions": ["greeting_naturalness", "brief_natural", "no_unprompted_self_intro"],
+      "history": [
+        {"role": "user", "content": "我先去忙一会儿。"},
+        {"role": "assistant", "content": "好，你先忙，回来我们再接着聊。"}
+      ],
+      "user_message": "你好",
+      "required_system_fragments": ["用户只问候时，先用一句自然简短的问候回应", "不主动介绍身份、能力、模型模式或限制"]
     },
     {
       "id": "continue_study_context",

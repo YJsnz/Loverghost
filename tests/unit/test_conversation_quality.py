@@ -50,7 +50,7 @@ def test_scenario_corpus_is_versioned_and_covers_required_dialogue_modes() -> No
         for dimension in scenario["quality_dimensions"]
     }
 
-    assert corpus["version"] == 1
+    assert corpus["version"] == 2
     assert len(scenarios) >= 8
     assert len(ids) == len(set(ids))
     assert {
@@ -62,6 +62,8 @@ def test_scenario_corpus_is_versioned_and_covers_required_dialogue_modes() -> No
         "preserve_uncertainty",
         "technical_clarity",
         "honest_memory_use",
+        "greeting_naturalness",
+        "no_unprompted_self_intro",
     } <= dimensions
     assert corpus["human_review"]["status"] == "not_performed"
 
