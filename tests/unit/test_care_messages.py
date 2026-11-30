@@ -62,7 +62,12 @@ def _settings(*, budget_micro: int | None = None) -> Settings:
     return Settings.model_validate(values)
 
 
-def _seed_care_followup(path, settings: Settings, title: str = "持续记忆和主动关心") -> str:
+def _seed_care_followup(
+    path,
+    settings: Settings,
+    title: str = "持续记忆和主动关心",
+    day_offset: int = 1,
+) -> str:
     connection = open_database(path)
     try:
         migrate(connection)
@@ -87,11 +92,11 @@ def _seed_care_followup(path, settings: Settings, title: str = "持续记忆和�
             settings=settings,
             now=NOW,
         )
-        tomorrow = NOW.date() + timedelta(days=1)
+        event_day = NOW.date() + timedelta(days=day_offset)
         event = create_world_event(
             connection,
             title=title,
-            start_at=tomorrow.isoformat(),
+            start_at=event_day.isoformat(),
             end_at=None,
             time_precision="date",
             timezone_name="Asia/Shanghai",
@@ -225,6 +230,7 @@ def test_deepseek_care_loop_uses_explicit_event_and_owner_only_outbox(tmp_path) 
     assert "持续记忆和主动关心" in message.text
     request_json = provider.requests[0].messages[1].content
     assert json.loads(request_json) == {
+        "phase": "before",
         "event_title": "持续记忆和主动关心",
         "event_date": "2026-11-30",
         "event_status": "planned",
@@ -243,6 +249,101 @@ def test_deepseek_care_loop_uses_explicit_event_and_owner_only_outbox(tmp_path) 
         assert ledger["actual_micro"] > 0
         assert ledger["actual_micro"] < 50_000
         assert connection.execute("SELECT count(*) FROM feedback").fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
+def test_next_day_care_followup_asks_without_assuming_event_outcome(tmp_path) -> None:
+    path = tmp_path / "care-after.db"
+    settings = _settings()
+    _seed_care_followup(path, settings, day_offset=-1)
+    provider = FakeDeepSeek()
+    stop = asyncio.Event()
+    adapter = FakeOwnerWeChat(stop)
+
+    asyncio.run(_serve_one(_worker(path, settings, provider, adapter), stop))
+
+    assert len(provider.requests) == 1
+    payload = json.loads(provider.requests[0].messages[1].content)
+    assert payload == {
+        "phase": "after",
+        "event_title": "持续记忆和主动关心",
+        "event_date": (NOW.date() - timedelta(days=1)).isoformat(),
+        "event_status": "planned",
+        "test_record": True,
+    }
+    prompt = provider.requests[0].messages[0].content
+    assert "不确定事情是否发生或结果如何" in prompt
+    assert "不因未回复表达担心" in prompt
+    assert len(adapter.messages) == 1
+    assert "持续记忆和主动关心" in adapter.messages[0][0].text
+
+
+def test_care_intention_has_distinct_idempotent_before_and_after_phases(tmp_path) -> None:
+    from app.autonomy.motivation import refresh_motivated_intentions
+
+    path = tmp_path / "care-phases.db"
+    settings = _settings()
+    before_id = _seed_care_followup(path, settings)
+    connection = open_database(path)
+    try:
+        profile_revision = get_autonomy_profile(connection, settings=settings).revision
+        event_day = NOW.date() + timedelta(days=1)
+        next_day_late_morning = datetime.combine(
+            event_day + timedelta(days=1), datetime.min.time(), ZoneInfo("Asia/Shanghai")
+        ) + timedelta(hours=10, minutes=30)
+
+        assert refresh_motivated_intentions(
+            connection, now=NOW, enabled=True, allowed_categories=tuple(CATEGORIES),
+            expected_profile_revision=profile_revision,
+        ) == 0
+        assert refresh_motivated_intentions(
+            connection, now=next_day_late_morning, enabled=True,
+            allowed_categories=tuple(CATEGORIES), expected_profile_revision=profile_revision,
+        ) == 1
+        assert refresh_motivated_intentions(
+            connection, now=next_day_late_morning, enabled=True,
+            allowed_categories=tuple(CATEGORIES), expected_profile_revision=profile_revision,
+        ) == 0
+
+        intentions = list(connection.execute(
+            "SELECT id,scope_json FROM intentions WHERE origin='motivation.care' ORDER BY id"
+        ))
+        by_phase = {json.loads(row["scope_json"]).get("phase"): row["id"] for row in intentions}
+        assert by_phase["before"] == before_id
+        assert by_phase["after"] != before_id
+        assert len(intentions) == 2
+    finally:
+        connection.close()
+
+
+def test_completed_event_cancels_pending_next_day_followup(tmp_path) -> None:
+    from app.autonomy.motivation import refresh_motivated_intentions
+
+    path = tmp_path / "care-after-completed.db"
+    settings = _settings()
+    intention_id = _seed_care_followup(path, settings, day_offset=-1)
+    connection = open_database(path)
+    try:
+        event_id = json.loads(
+            connection.execute(
+                "SELECT scope_json FROM intentions WHERE id=?", (intention_id,)
+            ).fetchone()[0]
+        )["world_event_id"]
+        connection.execute(
+            "UPDATE world_events SET status='completed',revision=revision+1 WHERE id=?",
+            (event_id,),
+        )
+        assert refresh_motivated_intentions(
+            connection,
+            now=NOW,
+            enabled=True,
+            allowed_categories=tuple(CATEGORIES),
+            expected_profile_revision=get_autonomy_profile(connection, settings=settings).revision,
+        ) == 0
+        assert connection.execute(
+            "SELECT status FROM intentions WHERE id=?", (intention_id,)
+        ).fetchone()[0] == "cancelled"
     finally:
         connection.close()
 

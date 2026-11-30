@@ -9,18 +9,24 @@ from app.memory.store import utc_text
 from app.autonomy.preferences import current_profile_revision
 
 
-def _care_followup_times(event, now: datetime) -> tuple[str, str] | None:
+def _care_followup_schedules(event, now: datetime) -> tuple[tuple[str, str, str], ...]:
     if event['status'] not in ('planned', 'ongoing') or event['time_precision'] != 'date' or not event['start_at']:
-        return None
+        return ()
     local_now = now.astimezone(ZoneInfo(event['timezone']))
     day = datetime.fromisoformat(event['start_at']).date()
-    if not 0 <= (day - local_now.date()).days <= 2:
-        return None
-    due = datetime.combine(day, datetime.min.time(), ZoneInfo(event['timezone'])) + timedelta(hours=9)
-    expiry = due + timedelta(hours=13)
-    if expiry <= now:
-        return None
-    return utc_text(due), utc_text(expiry)
+    day_delta = (day - local_now.date()).days
+    schedules: list[tuple[str, str, str]] = []
+    if 0 <= day_delta <= 2:
+        due = datetime.combine(day, datetime.min.time(), ZoneInfo(event['timezone'])) + timedelta(hours=9)
+        expiry = due + timedelta(hours=13)
+        if expiry > now:
+            schedules.append(('before', utc_text(due), utc_text(expiry)))
+    elif day_delta == -1:
+        due = datetime.combine(local_now.date(), datetime.min.time(), ZoneInfo(event['timezone'])) + timedelta(hours=10)
+        expiry = due + timedelta(hours=12)
+        if expiry > now:
+            schedules.append(('after', utc_text(due), utc_text(expiry)))
+    return tuple(schedules)
 
 
 def refresh_motivated_intentions(connection, *, now: datetime, enabled: bool,
@@ -59,7 +65,12 @@ def refresh_motivated_intentions(connection, *, now: datetime, enabled: bool,
                     (timestamp, intention['id']),
                 )
             elif intention['status'] == 'proposed' and followup_authorized:
-                schedule = _care_followup_times(event, now)
+                phase = scope.get('phase', 'before')
+                schedule = next(
+                    ((due_at, expires_at) for scheduled_phase, due_at, expires_at
+                     in _care_followup_schedules(event, now) if scheduled_phase == phase),
+                    None,
+                )
                 if schedule is not None:
                     due_at, expires_at = schedule
                     connection.execute(
@@ -69,24 +80,40 @@ def refresh_motivated_intentions(connection, *, now: datetime, enabled: bool,
                     )
         created = 0
         for event in events:
-            schedule = _care_followup_times(event, now)
-            if schedule is None:
-                continue
-            identity = str(uuid5(NAMESPACE_URL, f"loverghost:care:{event['id']}:{event['revision']}"))
-            due_at, expires_at = schedule
-            scope = {'kind':'local_reminder','drive':'care','world_event_id':event['id'],
-                     'world_revision':event['revision'],'reason_code':'upcoming_explicit_event'}
-            ready = followup_authorized
-            cursor = connection.execute(
-                "INSERT OR IGNORE INTO intentions(id,title,origin,goal,scope_json,priority,status,due_at,"
-                "next_run_at,expires_at,evidence_json,created_at,updated_at) VALUES (?,?, 'motivation.care',?,?,?,?,?,?,?,?,?,?)",
-                (identity,'关心近期安排','询问已登记安排是否需要准备，不推断完成或情绪',
-                 json.dumps(scope,ensure_ascii=False),2,'ready' if ready else 'proposed',due_at,
-                 due_at,expires_at,json.dumps([event['id']]),timestamp,timestamp))
-            if cursor.rowcount:
-                created += 1
-                connection.execute("INSERT OR IGNORE INTO dependencies(parent_type,parent_id,child_type,child_id) "
-                                   "VALUES ('world_event',?,'intention',?)", (event['id'],identity))
+            for phase, due_at, expires_at in _care_followup_schedules(event, now):
+                identity = str(uuid5(
+                    NAMESPACE_URL,
+                    f"loverghost:care:{event['id']}:{event['revision']}:{phase}",
+                ))
+                reason_code = "upcoming_explicit_event" if phase == "before" else "unconfirmed_past_event"
+                scope = {
+                    'kind': 'local_reminder', 'drive': 'care', 'phase': phase,
+                    'world_event_id': event['id'], 'world_revision': event['revision'],
+                    'reason_code': reason_code,
+                }
+                ready = followup_authorized
+                cursor = connection.execute(
+                    "INSERT OR IGNORE INTO intentions(id,title,origin,goal,scope_json,priority,status,due_at,"
+                    "next_run_at,expires_at,evidence_json,created_at,updated_at) "
+                    "VALUES (?,?, 'motivation.care',?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        identity,
+                        '关心近期安排',
+                        '询问已登记安排是否需要准备，不推断完成或情绪'
+                        if phase == 'before'
+                        else '对已登记日期的安排做一次轻量回访，不推断发生或结果',
+                        json.dumps(scope, ensure_ascii=False), 2,
+                        'ready' if ready else 'proposed', due_at, due_at, expires_at,
+                        json.dumps([event['id']]), timestamp, timestamp,
+                    ),
+                )
+                if cursor.rowcount:
+                    created += 1
+                    connection.execute(
+                        "INSERT OR IGNORE INTO dependencies(parent_type,parent_id,child_type,child_id) "
+                        "VALUES ('world_event',?,'intention',?)",
+                        (event['id'], identity),
+                    )
         connection.commit()
         return created
     except Exception:
