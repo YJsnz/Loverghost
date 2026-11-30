@@ -10,7 +10,8 @@ from app.autonomy.preferences import current_profile_revision
 
 
 def _care_followup_schedules(event, now: datetime) -> tuple[tuple[str, str, str], ...]:
-    if event['status'] not in ('planned', 'ongoing') or event['time_precision'] != 'date' or not event['start_at']:
+    # An ongoing event has not ended; do not turn its start date into an after-event check-in.
+    if event['status'] != 'planned' or event['time_precision'] != 'date' or not event['start_at']:
         return ()
     local_now = now.astimezone(ZoneInfo(event['timezone']))
     day = datetime.fromisoformat(event['start_at']).date()

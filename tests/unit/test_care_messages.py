@@ -317,6 +317,19 @@ def test_care_intention_has_distinct_idempotent_before_and_after_phases(tmp_path
         connection.close()
 
 
+def test_ongoing_event_does_not_create_after_event_checkin() -> None:
+    from app.autonomy.motivation import _care_followup_schedules
+
+    event = {
+        "status": "ongoing",
+        "time_precision": "date",
+        "start_at": (NOW.date() - timedelta(days=1)).isoformat(),
+        "timezone": "Asia/Shanghai",
+    }
+
+    assert _care_followup_schedules(event, NOW) == ()
+
+
 def test_completed_event_cancels_pending_next_day_followup(tmp_path) -> None:
     from app.autonomy.motivation import refresh_motivated_intentions
 

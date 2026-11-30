@@ -11,6 +11,11 @@
 - **验证：** 主动关心/认知/日程定向 **36 passed**；Python 全量 **296 passed in 138.25s**；`compileall`、`node --check app/web/static/app.js`、`git diff --check` 通过。中文单独提交已按仓库约定创建。
 - **外部验收待办：** DeepSeek 真实文案自然度、微信手机端实际送达、长时间运行后是否合适仍未验证。本地 Fake provider/adapter 只证明本地生成、门控和投递状态链路，不代表真实服务商或微信已通过验收。
 
+## ACTIVE-CARE-03 进行中日程回访边界（本地修正完成）
+
+- **实现：** 次日回访只由仍标记“计划中”的明确日程产生；“进行中”日程不基于开始日期触发结束后问询。
+- **验证：** 主动关心定向 **14 passed**；全量 **297 passed in 120.49s**；`git diff --check` 通过。使用合成数据，无真实模型调用或外发。
+
 ## MOBILE-CHAT-RECOVERY-01 DeepSeek 空回复与聊天恢复（改动待本机重启部署）
 
 - **最新诊断：** 用户已重启到 v19，随后两条 Web 消息都以 `provider_empty_response` 结束、每条只调用一次。返回用量已准确结算：1,370/50 tokens 为 ¥0.00471，1,370/39 tokens 为 ¥0.004578；未读取正文。说明小写 `json` 提示修复仍不足以让真实聊天稳定工作。
