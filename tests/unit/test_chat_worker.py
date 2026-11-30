@@ -107,7 +107,7 @@ class CountingDeepSeekProvider:
         )
 
 
-class EmptyOnceDeepSeekProvider:
+class EmptyDeepSeekProvider:
     provider = "deepseek"
     model_id = "deepseek-flash"
     price_version = "deepseek-test-v1"
@@ -123,16 +123,16 @@ class EmptyOnceDeepSeekProvider:
 
     async def generate(self, _request):
         self.calls += 1
-        if self.calls == 1:
-            raise DeepSeekCallError(
-                "provider_empty_response", uncertain=True, retryable=True
-            )
-        return ModelResult(
-            text='{"reply":"已恢复正常回复。","affect":{"tone":"warm"}}',
-            provider=self.provider,
-            model=self.model_id,
-            status="ok",
-            usage={"prompt_tokens": 20, "completion_tokens": 8},
+        raise DeepSeekCallError(
+            "provider_empty_response",
+            uncertain=False,
+            usage={
+                "prompt_tokens": 20,
+                "completion_tokens": 8,
+                "prompt_cache_hit_tokens": 0,
+                "prompt_cache_miss_tokens": 20,
+            },
+            provider_request_id="synthetic-empty-response-id",
         )
 
 
@@ -292,6 +292,8 @@ def test_structured_tone_is_persisted_and_guides_the_next_reply(tmp_path) -> Non
     first_provider = StructuredToneProvider("warm")
     assert asyncio.run(ChatWorker(database, FakeClock(now), first_provider).run_once())
     assert first_provider.request.response_format == "json_object"
+    assert "json" in first_provider.request.messages[0].content
+    assert '{"reply":"给用户的自然中文回复"' in first_provider.request.messages[0].content
 
     connection = open_database(database)
     try:
@@ -618,57 +620,43 @@ def test_deepseek_worker_does_not_retry_uncertain_paid_call(tmp_path) -> None:
         connection.close()
 
 
-def test_deepseek_empty_reply_retries_with_budget_reservation_then_completes(tmp_path) -> None:
-    database = tmp_path / "deepseek-empty-retry.db"
+def test_deepseek_empty_reply_fails_once_and_settles_reported_usage(tmp_path) -> None:
+    database = tmp_path / "deepseek-empty-response.db"
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    event = _enqueue(database, now, key="deepseek-empty-retry")
-    clock = FakeClock(now)
-    provider = EmptyOnceDeepSeekProvider()
-    worker = ChatWorker(database, clock, provider=provider, max_retries=2)
+    event = _enqueue(database, now, key="deepseek-empty-response")
+    provider = EmptyDeepSeekProvider()
+    worker = ChatWorker(database, FakeClock(now), provider=provider, max_retries=2)
 
     assert asyncio.run(worker.run_once()) is True
     connection = open_database(database)
     try:
         assert get_event_status(connection, event.event_id) == {
             "event_id": event.event_id,
-            "status": "pending",
+            "status": "dead",
             "error_code": "provider_empty_response",
         }
         call = connection.execute(
-            "SELECT status,reserved_micro FROM model_calls WHERE event_id=?",
+            "SELECT status,reserved_micro,actual_micro,provider_request_id,usage_json "
+            "FROM model_calls WHERE event_id=?",
             (event.event_id,),
         ).fetchone()
-        assert (call["status"], call["reserved_micro"]) == ("uncertain", 1_000)
+        assert call["status"] == "settled"
+        assert call["reserved_micro"] == 1_000
+        assert call["actual_micro"] == 120
+        assert call["provider_request_id"] == "synthetic-empty-response-id"
+        assert '"completion_tokens":8' in call["usage_json"]
+        budget = connection.execute(
+            "SELECT used_micro,uncertain_micro FROM budget_periods WHERE period_type='day'"
+        ).fetchone()
+        assert (budget["used_micro"], budget["uncertain_micro"]) == (120, 0)
+        assert connection.execute(
+            "SELECT attempts FROM events WHERE id=?", (event.event_id,)
+        ).fetchone()[0] == 1
         assert provider.calls == 1
     finally:
         connection.close()
 
     assert asyncio.run(worker.run_once()) is False
-    clock.advance(seconds=1)
-    assert asyncio.run(worker.run_once()) is True
-
-    connection = open_database(database)
-    try:
-        assert get_event_status(connection, event.event_id) == {
-            "event_id": event.event_id,
-            "status": "done",
-            "error_code": None,
-        }
-        calls = {
-            (row["status"], row["reserved_micro"], row["actual_micro"])
-            for row in connection.execute(
-                "SELECT status,reserved_micro,actual_micro FROM model_calls "
-                "WHERE event_id=?",
-                (event.event_id,),
-            )
-        }
-        assert calls == {
-            ("uncertain", 1_000, None),
-            ("settled", 1_000, 120),
-        }
-        assert provider.calls == 2
-    finally:
-        connection.close()
 
 
 def test_mock_worker_processes_personal_wechat_events_and_keeps_channel(tmp_path) -> None:

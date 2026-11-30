@@ -179,7 +179,7 @@ def test_deepseek_provider_retries_rate_limit_and_rejects_incomplete_or_unmetere
         assert error.value.uncertain is True
 
 
-def test_deepseek_provider_marks_empty_completed_response_retryable() -> None:
+def test_deepseek_provider_preserves_usage_for_empty_completed_response() -> None:
     payload = {
         "choices": [
             {
@@ -187,7 +187,8 @@ def test_deepseek_provider_marks_empty_completed_response_retryable() -> None:
                 "finish_reason": "stop",
             }
         ],
-        "usage": {"prompt_tokens": 20, "completion_tokens": 0},
+        "id": "synthetic-empty-response-id",
+        "usage": {"prompt_tokens": 20, "completion_tokens": 8},
     }
 
     def transport(_request, _timeout):
@@ -197,8 +198,15 @@ def test_deepseek_provider_marks_empty_completed_response_retryable() -> None:
         asyncio.run(_deepseek_provider(transport).generate(_model_request()))
 
     assert error.value.code == "provider_empty_response"
-    assert error.value.uncertain is True
-    assert error.value.retryable is True
+    assert error.value.uncertain is False
+    assert error.value.retryable is False
+    assert error.value.provider_request_id == "synthetic-empty-response-id"
+    assert error.value.usage == {
+        "prompt_tokens": 20,
+        "completion_tokens": 8,
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 20,
+    }
 
 
 def test_deepseek_provider_blocks_oversized_context_before_network() -> None:

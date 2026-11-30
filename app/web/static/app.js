@@ -3476,7 +3476,7 @@ async function loadHistory({ older = false } = {}) {
 
 function chatFailureMessage(errorCode) {
   const messages = {
-    provider_empty_response: "DeepSeek 暂时没有返回可用回复。可以重新发送这条消息；失败调用的费用仍受预算上限约束。",
+    provider_empty_response: "DeepSeek 返回内容为空，可能未识别出有效的 JSON。已关闭自动重试以避免重复调用；可以手动重新发送这条消息。",
     provider_incomplete_response: "DeepSeek 没有完整生成回复。可以重新发送这条消息；失败调用的费用仍受预算上限约束。",
     budget_exhausted: "模型预算已达到当前上限。检查服务器和个人日/月预算后再重试。",
     budget_policy_changed: "权限刚刚更新，消息没有完成。请重新发送这条消息。",

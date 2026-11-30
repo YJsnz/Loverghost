@@ -17,11 +17,21 @@ MICRO_CNY_PER_MILLION = 1_000_000
 class DeepSeekCallError(RuntimeError):
     """A sanitized provider failure; never includes request, response, or key data."""
 
-    def __init__(self, code: str, *, uncertain: bool, retryable: bool = False) -> None:
+    def __init__(
+        self,
+        code: str,
+        *,
+        uncertain: bool,
+        retryable: bool = False,
+        usage: dict[str, int] | None = None,
+        provider_request_id: str | None = None,
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.uncertain = uncertain
         self.retryable = retryable
+        self.usage = usage
+        self.provider_request_id = provider_request_id
 
 
 HttpTransport = Callable[[Request, float], bytes]
@@ -174,11 +184,6 @@ class DeepSeekProvider:
             raise DeepSeekCallError("provider_invalid_response", uncertain=True)
         if choice.get("finish_reason") != "stop":
             raise DeepSeekCallError("provider_incomplete_response", uncertain=True)
-        content = message.get("content")
-        if not isinstance(content, str) or not content.strip():
-            raise DeepSeekCallError(
-                "provider_empty_response", uncertain=True, retryable=True
-            )
         usage = response.get("usage")
         if not isinstance(usage, dict):
             raise DeepSeekCallError("provider_usage_missing", uncertain=True)
@@ -207,15 +212,24 @@ class DeepSeekProvider:
             not isinstance(request_id, str) or len(request_id) > 200
         ):
             raise DeepSeekCallError("provider_invalid_response", uncertain=True)
+        result_usage = {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            **cache_usage,
+        }
+        content = message.get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise DeepSeekCallError(
+                "provider_empty_response",
+                uncertain=False,
+                usage=result_usage,
+                provider_request_id=request_id,
+            )
         return ModelResult(
             text=content,
             provider=self.provider,
             model=self.model_id,
             status="ok",
-            usage={
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens,
-                **cache_usage,
-            },
+            usage=result_usage,
             provider_request_id=request_id,
         )

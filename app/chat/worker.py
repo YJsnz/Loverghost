@@ -435,7 +435,9 @@ class ChatWorker:
                 self_system_instruction(self_state, persona=self.settings.identity.persona),
                 tone_guidance(affective_state),
                 (
-                    "请只输出符合要求的 JSON 对象，格式为："
+                    "请把最终答复输出为一个有效的 json 对象（JSON object），"
+                    "不得使用 Markdown 代码块或在 JSON 前后添加文字。"
+                    "输出必须符合此 JSON 示例："
                     '{"reply":"给用户的自然中文回复","affect":{"tone":"neutral"}}。'
                     "affect.tone 只能取 neutral、warm、calm、serious、playful、boundary。"
                     "它只记录本轮回复适合延续的表达语气，不判断或描述用户的真实情绪；"
@@ -586,12 +588,31 @@ class ChatWorker:
             else:
                 self._fail(job, "provider_timeout")
         except DeepSeekCallError as exc:
-            self._finish_reservation(reservation, uncertain=exc.uncertain)
-            reservation = None
-            if exc.retryable:
-                self._fail(job, exc.code)
+            cost_for_usage = getattr(self.provider, "cost_for_usage_micro", None)
+            if reservation is not None and exc.usage is not None and callable(cost_for_usage):
+                actual_micro = cost_for_usage(exc.usage)
+                over_budget = settle_model_call(
+                    self.db_path,
+                    reservation,
+                    actual_micro=actual_micro,
+                    usage={
+                        **exc.usage,
+                        "cost_micro": actual_micro,
+                        "mode": "external",
+                        "cost_basis": "configured_price_ceiling",
+                    },
+                    provider_request_id=exc.provider_request_id,
+                    finished_at=self.clock.now(),
+                )
+                reservation = None
+                self._dead(job, "budget_overrun" if over_budget else exc.code)
             else:
-                self._dead(job, exc.code)
+                self._finish_reservation(reservation, uncertain=exc.uncertain)
+                reservation = None
+                if exc.retryable:
+                    self._fail(job, exc.code)
+                else:
+                    self._dead(job, exc.code)
         except ValidationError:
             self._finish_reservation(
                 reservation,

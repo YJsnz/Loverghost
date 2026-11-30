@@ -1,16 +1,17 @@
 # LoverGhost 实施状态与 V4.0 发展目标
 
-评估日期：2026-11-29
+评估日期：2026-11-30
 范围：仓库文档、接口/事件/数据库契约、验收样例及当前本机环境。阶段状态只依据本机代码和可复现测试更新；外部能力单独标为 `BLOCKED_EXTERNAL`。本文件顶部是当前结论，下面带日期的实现记录保留历史过程；历史描述与最新状态冲突时以顶部为准。
 
-## MOBILE-CHAT-RECOVERY-01 聊天失败恢复（代码和本地验收完成；等待本机服务重启）
+## MOBILE-CHAT-RECOVERY-01 DeepSeek 空回复与聊天恢复（提示词/账本修复完成；待重启部署）
 
-- **诊断：** 最近失败的聊天事件只读元数据表明错误码为 `provider_empty_response`；当日和当月预算仍有可用额度，未发现预算耗尽证据。现有证据不支持“权限保存关闭了聊天”；更符合 DeepSeek 返回空内容后被直接判为终止失败。未读取聊天正文。
-- **后端恢复：** DeepSeek 返回 `finish_reason=stop` 但内容为空时，标记为可有限重试；保留未知调用的预算预留，并继续使用现有退避、最大尝试次数和日/月预算校验。超时等结果不确定的付费调用仍不自动重试。
-- **手机端恢复：** 失败提示说明具体原因和下一步；对已经终止的消息提供“重新发送这条消息”，沿用原内容但创建新的幂等请求键，避免服务端把它识别为旧失败事件。网络提交结果未知时仍使用同一请求键安全重试。Service Worker 缓存版本更新至 v18。
-- **代码与验收：** 后端 `app/providers/deepseek.py`、`app/chat/worker.py`；手机端 `app/web/static/app.js`、`app/web/service-worker.js`；回归 `tests/unit/test_provider.py`、`tests/unit/test_chat_worker.py`、`tests/e2e/test_mobile_workbench.py`、`tests/unit/test_web.py`。
-- **验证：** Python 单元/集成全量 **293 passed in 73.08s**；移动浏览器 E2E **10 passed in 46.44s**；聊天/provider 定向 **26 passed in 2.82s**；失败消息重发 E2E **1 passed in 6.95s**。测试使用合成响应、临时数据库和 Mock/路由拦截，没有调用 DeepSeek，也没有发送微信测试消息；无需数据库迁移。
-- **部署状态：** 当前本机 8000 端口仍有服务监听，但该进程尚未加载本次代码。请在运行 LoverGhost 的 PowerShell 窗口按 `Ctrl+C`，再从 `D:\Code\loverghost-publish` 执行 `scripts\start-project.ps1 -Lan`；手机端关闭并重新打开或刷新后，失败消息下方会出现新的重发入口。本轮拟另发一条已获用户授权的微信状态通知，不包含聊天内容。
+- **诊断证据：** 当前运行进程已经加载上次修复（聊天页包含重发入口、Service Worker 为 v18）。11 月 30 日最近的 Web 与微信事件均为 `provider_empty_response`，每条事件尝试 3 次；对应 6 次调用都被旧实现记为 `uncertain`，共占用预算账本 ¥0.1512，真实账单金额未知。当天仍有预算余量，故不是预算耗尽或权限关闭导致。未读取聊天正文。
+- **根因：** 项目启用了 `response_format=json_object`，提示词此前只出现大写 `JSON`。DeepSeek 官方 JSON Output 文档要求提示中包含小写 `json` 并提供 JSON 示例；若返回内容无法识别为 JSON，API 会把正文替换为空格，即使 `finish_reason=stop`。[JSON Output 文档](https://api-docs.deepseek.com/guides/json_mode/)
+- **后端修复：** 提示词显式加入小写 `json`、完整输出示例及不带代码块/额外文字的约束。空回复不再自动重试；若响应包含有效 token 用量，则以配置的最高单价结算后将事件标记失败；缺少用量时仍保守标记费用未知。超时等结果不确定的付费调用仍不自动重试。
+- **手机端恢复：** 保留失败消息的手动重发入口和新幂等键；提示明确指出 JSON 识别问题和已关闭空回复自动重试。Service Worker 缓存版本提升至 v19。
+- **真实模型验证：** 按此前授权，以临时数据库和单次调用预算 ¥0.01 对合成问题运行真实 DeepSeek；事件完成、格式校验通过，858 输入 token、38 输出 token，按配置价格记录 ¥0.00303；临时数据库已清理，没有使用聊天或记忆正文，也没有发微信消息。
+- **回归结果：** Python 全量 **293 passed in 51.83s**；移动浏览器 E2E **10 passed in 42.83s**；`node --check`、`compileall`、`git diff --check` 通过。真实模型合成探测单独计费，不纳入自动化测试；无需数据库迁移。
+- **部署与账本边界：** 当前 8000 端口仍运行旧版本（含每条空回复最多 3 次尝试）；请暂停重复发送，在服务窗口按 `Ctrl+C` 后从 `D:\Code\loverghost-publish` 执行 `scripts\start-project.ps1 -Lan`，再重开/刷新手机页面。历史 6 次调用缺少可核对的 provider usage/request ID，无法由本地账本补算，仍按未知费用保留；新版本只能准确结算后续带有效 usage 的空回复。
 
 ## MOBILE-SERVER-CAPS-01 手机管理服务器总上限（实现完成；等待本机服务重启）
 
