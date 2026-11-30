@@ -7,6 +7,7 @@ from pathlib import Path
 from app.autonomy.intentions import deliver_pending_web_outbox, deliver_pending_wechat_outbox, process_due_intentions
 from app.cognition.policy import learn_explicit_feedback
 from app.cognition.sharing import prepare_research_shares
+from app.cognition.topics import prepare_explicit_profile_topic_shares
 from app.autonomy.motivation import refresh_motivated_intentions
 from app.cognition.loop import cognitive_tick
 from app.autonomy.preferences import get_autonomy_profile
@@ -121,6 +122,13 @@ class AutonomyWorker:
                     runtime["allowed_categories"]
                 )
             )
+            topic_share_allowed = (
+                bool(runtime["autonomy_enabled"])
+                and bool(runtime["wechat_proactive_enabled"])
+                and self.wechat_adapter is not None
+                and self.share_channel == "personal_wechat"
+                and "cognitive_share" in runtime["allowed_categories"]
+            )
             self._cognitive_choice_revision = int(runtime["policy_revision"])
             refresh_motivated_intentions(
                 connection,
@@ -144,6 +152,7 @@ class AutonomyWorker:
                 learning_max_tasks_daily=int(runtime["max_learning_tasks_daily"]),
                 learning_budget_micro=self.settings.budget.daily_micro,
                 world_followup_allowed=world_followup_allowed,
+                topic_share_allowed=topic_share_allowed,
                 timezone_name=self.timezone_name,
             )
             consolidate_due_days(
@@ -285,6 +294,19 @@ class AutonomyWorker:
                             ),
                             expected_profile_revision=int(runtime["policy_revision"]),
                         )
+                    prepare_explicit_profile_topic_shares(
+                        connection,
+                        now=self.clock.now(),
+                        enabled=bool(runtime["autonomy_enabled"]),
+                        allowed_categories=runtime["allowed_categories"],
+                        channel=(
+                            self.share_channel
+                            if runtime["wechat_proactive_enabled"]
+                            else None
+                        ),
+                        timezone_name=self.timezone_name,
+                        expected_profile_revision=int(runtime["policy_revision"]),
+                    )
                 finally:
                     connection.close()
                 connection = open_database(self.db_path)

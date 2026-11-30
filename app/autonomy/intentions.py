@@ -12,6 +12,7 @@ from app.channels.base import OutboundMessage
 from app.memory.store import utc_text
 from app.autonomy.policy import NotificationContext, notification_gate
 from app.autonomy.preferences import current_profile_revision
+from app.cognition.topic_rules import explicit_profile_topic
 
 
 INTENTION_NAMESPACE = UUID("7a8dafd0-5ac8-47b8-a717-f9de8bf7c06d")
@@ -907,7 +908,8 @@ async def deliver_pending_wechat_outbox(
             connection.rollback()
             return 0
         pending=list(connection.execute(
-            "SELECT o.id,o.action_id,o.target_ref,a.intention_id,o.payload_json,o.expires_at,"
+            "SELECT o.id,o.action_id,o.target_ref,a.intention_id,a.reason_code,a.decision_json,"
+            "o.payload_json,o.expires_at,"
             "i.origin AS intention_origin,i.scope_json,i.status AS intention_status "
             "FROM outbox o JOIN actions a ON a.id=o.action_id "
             "LEFT JOIN intentions i ON i.id=a.intention_id "
@@ -966,6 +968,20 @@ async def deliver_pending_wechat_outbox(
                                         break
                     except (TypeError,ValueError,sqlite3.Error):
                         reason='care_source_invalid'
+            elif row['reason_code'] == 'explicit_profile_topic':
+                try:
+                    source = json.loads(row['decision_json'])
+                    memory_id = source.get('source_memory_id')
+                    memory_revision = source.get('source_memory_revision')
+                    memory = connection.execute(
+                        "SELECT id,type,predicate,object_json,explicit,sensitivity,status,revision,"
+                        "valid_from,expires_at,valid_to FROM memories WHERE id=? AND revision=?",
+                        (memory_id, memory_revision),
+                    ).fetchone() if isinstance(memory_id, str) and type(memory_revision) is int else None
+                    if memory is None or explicit_profile_topic(memory, now=now) is None:
+                        reason = 'proactive_topic_source_changed'
+                except (TypeError,ValueError,sqlite3.Error):
+                    reason = 'proactive_topic_source_invalid'
             adjustment=feedback_score_adjustment(connection,category=category,time_segment=_time_segment(now,timezone_name)) if isinstance(category,str) else 0
             if reason=='allowed' and max(0.0,min(1.0,0.5+adjustment))<notify_threshold: reason='score_below_threshold'
             if reason!='allowed':

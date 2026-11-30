@@ -16,6 +16,13 @@
 - **实现：** 次日回访只由仍标记“计划中”的明确日程产生；“进行中”日程不基于开始日期触发结束后问询。
 - **验证：** 主动关心定向 **14 passed**；全量 **297 passed in 120.49s**；`git diff --check` 通过。使用合成数据，无真实模型调用或外发。
 
+## ACTIVE-TOPIC-01 从已确认兴趣产生主动话题（本地实现完成；真实送达待验收）
+
+- **实现：** 持续认知现在可以把明确兴趣记忆作为讨论候选，和反思、研究、学习、提醒等行为竞争。仅处理 `profile` 类型、用户明确记录、普通敏感级别、谓词含兴趣/关注/学习、当前有效的记忆；生成一次简短中文话题。未调用 DeepSeek，不读取聊天全文，也不推断近期生活状态。
+- **外发门控：** 仅在自主循环、个人微信主动发送和 `cognitive_share` 都获准时排队；只发给 owner。通过确定性决策/消息 ID 保证幂等。发送前复核记忆状态、敏感级别和修订，记忆更正、过期或撤回后取消。沿用现有静默时段、每日频率、反馈门控及审计路径。
+- **实现路径：** `app/cognition/topic_rules.py`、`app/cognition/topics.py`、`app/cognition/loop.py`、`app/autonomy/worker.py`、`app/autonomy/intentions.py`；测试 `tests/unit/test_profile_topic_shares.py`。无需 schema 迁移；没有访问生产数据库或真实微信。
+- **验证：** 主动话题/关心/认知定向 **37 passed**；Python 全量 **305 passed in 97.20s**；`compileall`、`git diff --check` 通过。真实 DeepSeek 文案质量、手机微信实际送达和长时间主动性效果仍 `BLOCKED_EXTERNAL`，尚未验收。
+
 ## MOBILE-CHAT-RECOVERY-01 DeepSeek 空回复与聊天恢复（改动待本机重启部署）
 
 - **最新诊断：** 用户已重启到 v19，随后两条 Web 消息都以 `provider_empty_response` 结束、每条只调用一次。返回用量已准确结算：1,370/50 tokens 为 ¥0.00471，1,370/39 tokens 为 ¥0.004578；未读取正文。说明小写 `json` 提示修复仍不足以让真实聊天稳定工作。

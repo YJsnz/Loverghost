@@ -11,6 +11,7 @@ from app.cognition.thought_pool import list_thoughts, synchronize_thoughts
 from app.autonomy.preferences import current_profile_revision
 from app.growth.learning import select_learning_task
 from app.memory.store import _search_tokens, utc_text
+from app.cognition.topics import profile_topic_for_thought
 
 
 def cognitive_tick(
@@ -24,6 +25,7 @@ def cognitive_tick(
     learning_max_tasks_daily: int = 0,
     learning_budget_micro: int = 0,
     world_followup_allowed: bool = False,
+    topic_share_allowed: bool = False,
     timezone_name: str = "Asia/Shanghai",
 ) -> dict:
     """Choose one authorized local cognitive, learning, research, share, or reminder action."""
@@ -103,6 +105,22 @@ def cognitive_tick(
                 share_job = dict(row)
                 break
 
+        topic_job = None
+        if topic_share_allowed and drives.energy >= 0.1:
+            for candidate_thought in actionable_thoughts:
+                already_selected = connection.execute(
+                    "SELECT 1 FROM cognitive_decisions WHERE thought_id=? AND action='share' "
+                    "AND reason_code='explicit_profile_topic_selected' LIMIT 1",
+                    (candidate_thought['id'],),
+                ).fetchone()
+                if already_selected:
+                    continue
+                topic_job = profile_topic_for_thought(
+                    connection, thought=candidate_thought, now=now
+                )
+                if topic_job is not None:
+                    break
+
         due_intentions = list(connection.execute(
             "SELECT id,priority,next_run_at,origin FROM intentions WHERE status='ready' "
             "AND next_run_at IS NOT NULL AND next_run_at<=? "
@@ -158,6 +176,15 @@ def cognitive_tick(
                 0.43 + 0.22 * drives.social + 0.18 * drives.goal
                 + 0.10 * float(share_job['priority']) + 0.08 * drives.energy
             )
+        selected_topic_share = False
+        if topic_job is not None:
+            topic_score = (
+                0.40 + 0.22 * drives.social + 0.16 * drives.curiosity
+                + 0.12 * float(topic_job['priority']) + 0.08 * drives.energy
+            )
+            if topic_score > candidate_scores.get('cognitive_share', -1.0):
+                candidate_scores['cognitive_share'] = topic_score
+                selected_topic_share = True
         if due_intention is not None and drives.energy >= 0.1:
             overdue_hours = max(
                 0.0,
@@ -206,6 +233,30 @@ def cognitive_tick(
                 'research_id': research_job['id'],
             }
             drives.learning = max(0.0, drives.learning - 0.03)
+        elif selected == 'cognitive_share' and selected_topic_share and topic_job is not None:
+            decision_id = str(uuid5(
+                NAMESPACE_URL,
+                f"loverghost:cognitive-decision:profile-topic:{topic_job['thought_id']}",
+            ))
+            connection.execute(
+                "INSERT OR IGNORE INTO cognitive_decisions(id,thought_id,action,reason_code,created_at) "
+                "VALUES (?,?, 'share','explicit_profile_topic_selected',?)",
+                (decision_id, topic_job['thought_id'], utc_text(now)),
+            )
+            connection.execute(
+                "UPDATE thought_pool SET status='prepared',note=?,updated_at=? WHERE id=? AND status='open'",
+                (
+                    '已基于明确确认的普通兴趣准备一次讨论话题；不会读取敏感记忆或猜测近期状态。',
+                    utc_text(now), topic_job['thought_id'],
+                ),
+            )
+            result = {
+                'action': 'share',
+                'reason_code': 'explicit_profile_topic_selected',
+                'thought_id': topic_job['thought_id'],
+                'memory_id': topic_job['memory_id'],
+            }
+            drives.social = max(0.0, drives.social - 0.05)
         elif selected == 'cognitive_share' and share_job is not None:
             decision_id = str(uuid5(
                 NAMESPACE_URL, f"loverghost:cognitive-decision:share:{share_job['id']}"
