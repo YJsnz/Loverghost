@@ -435,13 +435,12 @@ class ChatWorker:
                 self_system_instruction(self_state, persona=self.settings.identity.persona),
                 tone_guidance(affective_state),
                 (
-                    "请把最终答复输出为一个有效的 json 对象（JSON object），"
-                    "不得使用 Markdown 代码块或在 JSON 前后添加文字。"
-                    "输出必须符合此 JSON 示例："
+                    "请优先按以下 json 示例输出，生成自然、完整的中文回复和语气标签："
                     '{"reply":"给用户的自然中文回复","affect":{"tone":"neutral"}}。'
                     "affect.tone 只能取 neutral、warm、calm、serious、playful、boundary。"
                     "它只记录本轮回复适合延续的表达语气，不判断或描述用户的真实情绪；"
-                    "不要在 JSON 之外输出文字，不要输出解释、思维过程或其他字段。"
+                    "如果无法按示例生成有效 JSON，就直接给出自然中文最终答复。"
+                    "不要使用 Markdown 代码块、输出思维过程或其他解释。"
                 ),
             ]
             system_message = "\n\n".join(part for part in system_parts if part)
@@ -465,7 +464,9 @@ class ChatWorker:
                 ),
                 max_output_tokens=self.max_output_tokens,
                 deadline=started_at + timedelta(seconds=self.timeout_seconds),
-                response_format="json_object",
+                response_format=(
+                    "text" if self.provider_name == "deepseek" else "json_object"
+                ),
             )
             model_call_id = str(uuid5(MODEL_CALL_NAMESPACE, f"{job.event_id}:{job.attempts}"))
             estimate_cost = getattr(self.provider, "estimate_cost_micro", None)
@@ -535,11 +536,12 @@ class ChatWorker:
                     tone_update = structured.affect
                 except ValidationError:
                     invalid_structured_output = result.provider == "deepseek"
-            elif result.provider == "deepseek":
+            elif result.provider == "deepseek" and isinstance(decoded, (dict, list)):
                 invalid_structured_output = True
+            elif isinstance(decoded, str):
+                reply = ChatReply(text=decoded)
             else:
-                # Lightweight custom Mock providers used by local integrations may still
-                # return plain text; they do not update affect state.
+                # Plain final text remains usable when a model does not follow the JSON example.
                 reply = ChatReply(text=result.text)
             cost_for_usage = getattr(self.provider, "cost_for_usage_micro", None)
             actual_micro = cost_for_usage(result.usage) if callable(cost_for_usage) else 0

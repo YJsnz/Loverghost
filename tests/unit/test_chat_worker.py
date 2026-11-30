@@ -427,7 +427,7 @@ def test_chat_worker_refreshes_profile_when_budget_changes_before_reservation(tm
         connection.close()
 
 
-def test_deepseek_worker_reserves_ceiling_and_settles_usage_without_live_network(tmp_path) -> None:
+def test_deepseek_worker_accepts_plain_text_and_settles_usage_without_json_mode(tmp_path) -> None:
     database = tmp_path / "lifeagent.db"
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     event = _enqueue(database, now, key="deepseek-synthetic")
@@ -437,13 +437,7 @@ def test_deepseek_worker_reserves_ceiling_and_settles_usage_without_live_network
             {
                 "message": {
                     "role": "assistant",
-                    "content": json.dumps(
-                        {
-                            "reply": "合成的 DeepSeek 回复。",
-                            "affect": {"tone": "warm"},
-                        },
-                        ensure_ascii=False,
-                    ),
+                    "content": "合成的 DeepSeek 回复。",
                 },
                 "finish_reason": "stop",
             }
@@ -485,7 +479,7 @@ def test_deepseek_worker_reserves_ceiling_and_settles_usage_without_live_network
     assert len(sent) == 1
     assert sent[0][0] == CHAT_COMPLETIONS_URL
     assert sent[0][1]["reasoning_effort"] == "low"
-    assert sent[0][1]["response_format"] == {"type": "json_object"}
+    assert "response_format" not in sent[0][1]
     system_prompt = sent[0][1]["messages"][0]["content"]
     assert "本轮聊天由 DeepSeek API 处理" in system_prompt
     assert "当前仅使用本地 Mock 模型。" not in system_prompt

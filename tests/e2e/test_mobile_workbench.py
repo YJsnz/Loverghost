@@ -366,7 +366,7 @@ def test_mobile_can_resend_chat_after_terminal_empty_provider_reply(mobile_serve
         page.locator("#send-button").click()
 
         expect(page.locator("#activity-text")).to_contain_text(
-            "可能未识别出有效的 JSON"
+            "本次已停止且不会自动重试"
         )
         retry_button = page.locator("#retry-button")
         expect(retry_button).to_be_visible()
