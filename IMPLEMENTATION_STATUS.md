@@ -24,6 +24,13 @@
 - **代码/测试映射：** `app/memory/store.py`、`app/memory/deletion.py`、`app/memory/schemas.py`、`app/web/static/app.js`、`spec/openapi.yaml`；`tests/unit/test_memory.py` 覆盖重复来源、冲突保留、两种删除范围和 API；`tests/e2e/test_mobile_workbench.py::test_mobile_memory_card_shows_consolidated_source_count` 验证手机展示。
 - **验证：** 定向记忆/API/OpenAPI/Web 测试 **37 passed in 8.21s**；Python 全量单测 **356 passed in 59.31s**；移动端 E2E 串行复跑 **13 passed in 52.28s**，新记忆卡片测试 **1 passed in 4.14s**。一次并行全套浏览器运行出现既有临时服务器 teardown 超时，单项和串行全套复跑通过，未确认根因。`compileall`、JS `node --check`、`git diff --check` 通过。测试使用合成事件与隔离 SQLite；无模型/网络、迁移或微信外发。
 
+## DEPLOYMENT-SYSTEMD-01 Linux 服务模板（本地模板完成；目标主机验收受阻，2026-12-01）
+
+- **实现：** 新增 `deployment/loverghost.service`、无密钥且 Mock/微信/主动外发/自主/搜索均默认关闭的 `deployment/loverghost.env.example`，以及安装、手动迁移与管理员初始化、HTTPS 反向代理、升级备份/恢复说明 `deployment/README.md`。systemd 服务使用专用非 root 用户、单 worker、loopback bind、仅信任来自 loopback 的代理头、systemd 文件系统/内核隔离及 `/var/lib/loverghost` 写白名单；不会启动时自动迁移。
+- **测试映射：** `tests/unit/test_deployment_contract.py` 校验服务用户、路径、loopback、worker 数、文件系统权限及安全默认环境。
+- **验证：** 部署契约单测 **2 passed**；Python 全量单测 **358 passed in 57.89s**；Python `compileall` 与 `git diff --check` 通过。当前 Windows 环境没有 `systemd-analyze`，因此没有执行 Linux unit 语法验证，也没有启动目标服务。
+- **外部状态：** systemd 兼容性、实际文件权限、TLS/Session Cookie 行为、Linux 2 GiB/72h soak、生产备份/恢复、手机 HTTPS 访问均 `BLOCKED_EXTERNAL`，需在用户控制的 Debian/Ubuntu 主机验证。此提交只是部署材料，不代表已上线。
+
 
 ## SELF-LEARNING-02 研究资料读取失败可诊断（本地完成；公网读取受环境阻断，2026-12-01）
 
