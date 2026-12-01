@@ -1,7 +1,15 @@
 # LoverGhost 实施状态与 V4.0 发展目标
 
-评估日期：2026-11-30
+评估日期：2026-12-01
 范围：仓库文档、接口/事件/数据库契约、验收样例及当前本机环境。阶段状态只依据本机代码和可复现测试更新；外部能力单独标为 `BLOCKED_EXTERNAL`。本文件顶部是当前结论，下面带日期的实现记录保留历史过程；历史描述与最新状态冲突时以顶部为准。
+
+## SELF-LEARNING-02 研究资料读取失败可诊断（本地完成；公网读取受环境阻断，2026-12-01）
+
+- **实现：** `ResearchWorker` 现在持久化公开资料读取器提供的固定 `PublicReadError.code`，让 DNS、网络和内容策略失败可以区分；错误记录不包含 URL 查询内容、页面正文或密钥。失败研究不会自动重试，资料读取失败时不调用模型。
+- **代码/测试映射：** `app/cognition/research.py`；`tests/unit/test_research.py::test_public_source_read_failure_preserves_safe_error_and_does_not_retry`。
+- **本地验证：** 自主学习/研究/记忆来源/分享定向 **73 passed in 6.55s**（含 `tests/e2e/test_autonomous_interest_share.py`）；全量 Python 单测 **335 passed in 54.52s**；Python `compileall` 与 `git diff --check` 通过。所有本地测试使用合成数据、隔离数据库和 Fake provider/channel。
+- **真实来源试跑：** 只使用合成兴趣和临时数据库读取公开论文页；安全读取器拒绝了当前环境解析出的非公网地址，记录 `non_public_address` 并阻止后续模型调用。DeepSeek 预留/实际费用均为 **¥0**，微信发送 **0**。没有绕过 SSRF 地址限制，也没有重试该失败研究。
+- **外部限制：** 真实公网读取与 DeepSeek 研究仍 `BLOCKED_EXTERNAL`；联网搜索未启用/未配置搜索密钥。Mock E2E 验证了有证据结论到 owner 微信适配器的完整本地路径，但未证明本机真实联网或本次真实手机送达。iLink 外发仍需有效的新鲜 owner 上下文。
 
 ## SELF-LEARNING-01 兴趣驱动的自主资料探索（本地实现完成；真实闭环待运行验收，2026-12-01）
 
@@ -9,6 +17,7 @@
 - **后续链路：** 研究仍需先在行为竞争中获选；结论可在同一次模型调用中产生自然微信草稿，必须通过结构化校验并与结论关键词对应，随后仍需赢得分享竞争。无搜索配置、无证据、来源变更、预算/权限不足时不会产生分享；最终发送沿用授权、频率、静默和微信上下文限制。
 - **代码/测试映射：** `app/cognition/discovery.py`、`app/cognition/loop.py`、`app/cognition/research.py`、`app/cognition/sharing.py`、`app/autonomy/worker.py`、`app/autonomy/intentions.py`、`app/channels/weixin.py`、`app/main.py`；综合闭环测试 `tests/e2e/test_autonomous_interest_share.py`。
 - **验证：** 认知种子定向 **17 passed in 1.26s**；研究与认知定向 **48 passed in 5.41s**；全量 Python 单元套件 **329 passed in 54.30s**；端到端 Mock 闭环 **1 passed in 0.30s**；Python compileall 与 `git diff --check` 通过。
+- **最新复验（2026-12-01）：** 包含资料错误诊断回归的自主学习/研究/来源/分享定向 **73 passed in 6.55s**；全量 Python 单测 **335 passed in 54.52s**，compileall 和 diff 检查通过。
 - **外部状态：** 本轮只用临时 SQLite 与合成数据，没有实际联网搜索、DeepSeek API 调用、微信发送或生产配置更改。用户确认已看到之前的一条微信联调消息；这只验收该次消息，不证明未来无新入站时 iLink 允许自主开新会话。iLink 上下文可复用仍受近期 owner 入站限制。
 
 ## WEIXIN-AUTONOMOUS-DELIVERY-02 待发消息等待新鲜会话上下文（本地实现完成；冷启动能力待外部协议验收，2026-12-01）

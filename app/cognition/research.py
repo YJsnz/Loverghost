@@ -390,7 +390,7 @@ class ResearchWorker:
             if reservation:
                 (mark_model_call_uncertain if uncertain else cancel_model_call)(self.db_path,reservation,finished_at=self.clock.now())
             if job:
-                error_code=(exc.code if isinstance(exc,(WebSearchError,DeepSeekCallError)) else
+                error_code=(exc.code if isinstance(exc,(PublicReadError,WebSearchError,DeepSeekCallError)) else
                             'research_outcome_unknown' if uncertain else 'research_step_failed')
                 connection.execute("UPDATE cognitive_research SET status=?,error_code=?,updated_at=? WHERE id=?",
                     ('unknown' if uncertain else 'blocked', error_code,utc_text(self.clock.now()),job['id']))

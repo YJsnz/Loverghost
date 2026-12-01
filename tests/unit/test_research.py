@@ -20,7 +20,7 @@ from app.providers.deepseek import DeepSeekCallError
 from app.cognition.web_search import SearchHit, WebSearchError
 from app.cognition.sharing import prepare_research_shares
 from app.providers.base import ModelResult
-from app.growth.web_read import ReadResult
+from app.growth.web_read import PublicReadError, ReadResult
 from app.growth.sources import delete_public_source
 
 NOW=datetime(2026,5,1,10,tzinfo=timezone.utc)
@@ -125,6 +125,41 @@ def test_discovery_search_is_budgeted_then_read_by_existing_evidence_pipeline(tm
     assert json.loads(followups[0]['evidence_ids_json'])==[followups[0]['tool_run_id']]
     assert followups[0]['status']=='succeeded'
     connection.close()
+
+
+def test_public_source_read_failure_preserves_safe_error_and_does_not_retry(
+    tmp_path, monkeypatch,
+):
+    import app.growth.sources as sources
+
+    path, identity, settings = setup(tmp_path, monkeypatch)
+    read_calls = []
+
+    def fail_read(*_args, **_kwargs):
+        read_calls.append(True)
+        raise PublicReadError("network_error")
+
+    monkeypatch.setattr(sources, "read_public_url", fail_read)
+    provider = Provider()
+    worker = ResearchWorker(path, FakeClock(NOW), settings, provider)
+
+    assert asyncio.run(worker.run_once(research_id=identity)) == "blocked"
+    assert asyncio.run(worker.run_once(research_id=identity)) == "wait"
+    assert len(read_calls) == 1
+    assert provider.calls == 0
+
+    connection = open_database(path)
+    try:
+        research = connection.execute(
+            "SELECT status,error_code FROM cognitive_research WHERE id=?", (identity,)
+        ).fetchone()
+        tool_run = connection.execute(
+            "SELECT status,error_code FROM tool_runs WHERE tool_name='public_https_read'"
+        ).fetchone()
+        assert tuple(research) == ("blocked", "network_error")
+        assert tuple(tool_run) == ("failed", "network_error")
+    finally:
+        connection.close()
 
 
 def test_discovery_search_counts_attempts_and_never_retries_unknown_calls(tmp_path,monkeypatch):
