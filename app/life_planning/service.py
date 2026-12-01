@@ -60,6 +60,63 @@ def get_pending_proposal(
     }
 
 
+def retrieve_confirmed_items(
+    connection: sqlite3.Connection,
+    *,
+    conversation_id: str,
+    now: datetime,
+    timezone_name: str,
+    include_locations: bool = False,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Return bounded, owner-conversation schedule facts for planning questions."""
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("planning timestamp must be timezone-aware")
+    if not 1 <= limit <= 50:
+        raise ValueError("schedule context limit is invalid")
+    zone = ZoneInfo(timezone_name)
+    local_now = now.astimezone(zone)
+    range_start = datetime.combine(local_now.date(), datetime.min.time(), tzinfo=zone)
+    range_end = range_start + timedelta(days=15)
+    start_text = utc_text(range_start)
+    end_text = utc_text(range_end)
+    rows = connection.execute(
+        "SELECT id,title,entry_type,starts_at,due_at,timezone_name,location,duration_minutes,"
+        "reminder_before_minutes,status FROM planned_life_items "
+        "WHERE conversation_id=? AND status='confirmed' AND ("
+        "(starts_at IS NOT NULL AND starts_at>=? AND starts_at<?) OR "
+        "(due_at IS NOT NULL AND due_at>=? AND due_at<?) OR "
+        "(entry_type='task' AND starts_at IS NULL AND due_at IS NULL)) "
+        "ORDER BY coalesce(starts_at,due_at,'9999') LIMIT ?",
+        (conversation_id, start_text, end_text, start_text, end_text, limit),
+    )
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        item = {
+            "title": row["title"],
+            "entry_type": row["entry_type"],
+            "when_local": (
+                datetime.fromisoformat(row["starts_at"] or row["due_at"])
+                .astimezone(ZoneInfo(row["timezone_name"]))
+                .isoformat(timespec="minutes")
+                if row["starts_at"] or row["due_at"]
+                else None
+            ),
+            "timezone_name": row["timezone_name"],
+            "duration_minutes": row["duration_minutes"],
+            "reminder_before_minutes": row["reminder_before_minutes"],
+        }
+        if include_locations:
+            item["location"] = row["location"]
+        items.append(item)
+    return {
+        "timezone_name": timezone_name,
+        "range_start_local": range_start.isoformat(timespec="minutes"),
+        "range_end_local": range_end.isoformat(timespec="minutes"),
+        "items": items,
+    }
+
+
 def _timestamp_utc(value: str | None, timezone_name: str, now: datetime) -> str | None:
     if value is None:
         return None

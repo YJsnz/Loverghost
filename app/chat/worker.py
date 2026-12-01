@@ -32,6 +32,7 @@ from app.life_records import retrieve_conversation_life_records
 from app.life_planning.schemas import PlanningCandidate
 from app.life_planning.service import (
     get_pending_proposal,
+    retrieve_confirmed_items,
     render_proposal,
     resolve_pending_command,
     save_candidate,
@@ -55,6 +56,13 @@ _PLANNING_REQUEST = re.compile(
     r"(?:今天|明天|后天|大后天|下周[一二三四五六日天]?|周[一二三四五六日天]|星期[一二三四五六日天]|"
     r"\d{1,2}月\d{1,2}日).{0,16}(?:去|要|得|有|开会|参加|处理|办理|见|看|吃|考试|上课|出发|复习)"
 )
+_AGENDA_QUERY = re.compile(
+    r"(?:今天|明天|后天|大后天|本周|这周|下周|周[一二三四五六日天]|星期[一二三四五六日天])"
+    r".{0,12}(?:有什么|有哪些|的)?(?:安排|日程|行程|待办)|"
+    r"(?:查看|查一下|列一下|告诉我).{0,8}(?:日程|行程|安排|待办)|"
+    r"(?:我的)?(?:日程|行程|待办)(?:是什么|有哪些|呢)?"
+)
+_LOCATION_PLANNING_REQUEST = re.compile(r"地点|位置|在哪|怎么去|导航|路线|通勤")
 
 
 def _chat_input_bytes(messages: list[ChatMessage]) -> int:
@@ -115,6 +123,7 @@ def _fit_chat_messages(
         "active_intentions",
         "memories",
         "conversation_archive",
+        "planned_life_items",
     )
     while _chat_input_bytes(messages := build_messages()) > max_input_bytes:
         if drop_context_item(lower_priority, keep_one=True):
@@ -509,10 +518,54 @@ class ChatWorker:
                     conversation_id=payload.conversation_id,
                     now=started_at,
                 )
-                planning_mode = (
-                    pending_life_planning is not None
-                    or _PLANNING_REQUEST.search(payload.text) is not None
+                agenda_query = _AGENDA_QUERY.search(payload.text) is not None
+                location_query = _LOCATION_PLANNING_REQUEST.search(payload.text) is not None
+                planning_extraction_mode = pending_life_planning is not None or (
+                    _PLANNING_REQUEST.search(payload.text) is not None and not agenda_query
                 )
+                planning_mode = (
+                    planning_extraction_mode
+                    or agenda_query
+                    or location_query
+                )
+                confirmed_life_items = (
+                    retrieve_confirmed_items(
+                        connection,
+                        conversation_id=payload.conversation_id,
+                        now=started_at,
+                        timezone_name=self.user_timezone,
+                        include_locations=location_query,
+                        limit=5,
+                    )["items"]
+                    if planning_mode
+                    else []
+                )
+                if location_query:
+                    title_matches = [
+                        item for item in confirmed_life_items
+                        if item.get("location") and item["title"] in payload.text
+                    ]
+                    confirmed_life_items = title_matches or [
+                        next(
+                            (item for item in confirmed_life_items if item.get("location")),
+                            None,
+                        )
+                    ]
+                    confirmed_life_items = [item for item in confirmed_life_items if item]
+                planned_life_items = [
+                    {
+                        "title": item["title"],
+                        "entry_type": item["entry_type"],
+                        "time_local": item["when_local"],
+                        "timezone_name": item["timezone_name"],
+                        **(
+                            {"location": item["location"]}
+                            if item.get("location") is not None
+                            else {}
+                        ),
+                    }
+                    for item in confirmed_life_items
+                ] if planning_mode else None
                 history = recent_conversation(connection, conversation_id=payload.conversation_id,
                                               event_id=job.event_id, now=started_at,
                                               retention_days=self.history_retention_days)
@@ -520,16 +573,19 @@ class ChatWorker:
                 connection.close()
             self_state["runtime_model_provider"] = self.provider_name
             self_state["runtime_model_id"] = self.provider_model
-            planning_prompt = (
-                f"现在是 {started_at.astimezone(ZoneInfo(self.user_timezone)).isoformat()}，"
-                f"时区 {self.user_timezone}。只按本轮真实安排或 pending_life_planning 补充提取，不从记忆推断。"
-                "输出 json；schedule_candidate 仅安排事项时非 null，字段 entry_type,title,starts_at,due_at,"
-                "timezone_name,location,duration_minutes,reminder_before_minutes,time_unspecified,"
-                "clarification_question。appointment 用 starts_at，task 用 due_at；时间含偏移且匹配 IANA 时区。"
-                "未提可选信息填 null；日期时间含糊就提问不猜。不得声称已保存，只有用户明确确认后才写入。"
-                "明确说不设时间才设 time_unspecified=true。"
-                if planning_mode else ""
-            )
+            planning_prompt = ""
+            if planning_mode:
+                planning_prompt = (
+                    f"时间 {started_at.astimezone(ZoneInfo(self.user_timezone)).isoformat()} ({self.user_timezone})。"
+                    "日程问答仅据已确认的 planned_life_items；无匹配项时说未查到，不推断没有其他安排。"
+                )
+            if planning_extraction_mode:
+                planning_prompt += (
+                    "事项仅按本轮明示或 pending_life_planning 提取，不从记忆猜。JSON 必含 reply,affect,schedule_candidate。"
+                    "候选字段 entry_type,title,starts_at,due_at,timezone_name,location,duration_minutes,"
+                    "reminder_before_minutes,time_unspecified,clarification_question；appointment 用 starts_at，task 用 due_at。"
+                    "时间含偏移并匹配 IANA 时区；选填用 null，时间含糊则追问；明确确认前不得说已保存。"
+                )
             system_parts = [
                 self_system_instruction(self_state, persona=self.settings.identity.persona),
                 tone_guidance(affective_state),
@@ -555,6 +611,7 @@ class ChatWorker:
                 "conversation_archive": conversation_archive,
                 "internal_tasks": cognitive_tasks,
                 "planned_events": world_context,
+                "planned_life_items": planned_life_items,
                 "pending_life_planning": pending_life_planning,
                 "active_intentions": self_state["active_intentions"],
                 "verified_activities": self_state["recent_verified_activities"],
