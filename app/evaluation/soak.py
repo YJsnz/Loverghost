@@ -72,10 +72,40 @@ def _process_rss() -> tuple[int | None, str]:
 def _memory_limit() -> tuple[int | None, str | None]:
     if platform.system() != "Linux":
         return None, None
-    for path in (
-        Path("/sys/fs/cgroup/memory.max"),
-        Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
-    ):
+    return _cgroup_memory_limit(
+        cgroup_root=Path("/sys/fs/cgroup"),
+        cgroup_membership=Path("/proc/self/cgroup"),
+    ) or _proc_memory_limit()
+
+
+def _cgroup_memory_limit(
+    *, cgroup_root: Path, cgroup_membership: Path
+) -> tuple[int, str] | None:
+    paths: list[Path] = []
+    try:
+        membership = cgroup_membership.read_text(encoding="ascii")
+    except OSError:
+        membership = ""
+    for line in membership.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) != 3:
+            continue
+        _, controllers, relative_path = parts
+        relative = Path(relative_path.lstrip("/"))
+        if ".." in relative.parts:
+            continue
+        if not controllers:
+            paths.append(cgroup_root / relative / "memory.max")
+        elif "memory" in controllers.split(","):
+            paths.append(cgroup_root / "memory" / relative / "memory.limit_in_bytes")
+
+    paths.extend(
+        (
+            cgroup_root / "memory.max",
+            cgroup_root / "memory" / "memory.limit_in_bytes",
+        )
+    )
+    for path in dict.fromkeys(paths):
         try:
             value = path.read_text(encoding="ascii").strip()
         except OSError:
@@ -88,6 +118,11 @@ def _memory_limit() -> tuple[int | None, str | None]:
             continue
         if 0 < limit < 1 << 60:
             return limit, str(path)
+
+    return None
+
+
+def _proc_memory_limit() -> tuple[int | None, str | None]:
     try:
         for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
             if line.startswith("MemTotal:"):
