@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4, uuid5
 
+from app.growth.idempotency import GrowthConflict, replay_request, save_request
+
 
 MEMORY_NAMESPACE = UUID("4d31ae12-9bdf-4c48-bd5c-fc90406eacb9")
 _WORD = re.compile(r"[\w]+", re.UNICODE)
@@ -220,19 +222,212 @@ def propose_memory(
 
 
 def _memory_evidence(connection: sqlite3.Connection, row: sqlite3.Row) -> tuple[list[str], int]:
-    source_ids = {
-        item[0]
-        for item in connection.execute(
-            "SELECT parent_id FROM dependencies WHERE parent_type='event' "
-            "AND child_type='memory' AND child_id=? ORDER BY parent_id",
-            (row["id"],),
+    memory_ids: set[str] = set()
+    pending = [row["id"]]
+    source_ids: set[str] = set()
+    while pending:
+        memory_id = pending.pop()
+        if memory_id in memory_ids:
+            continue
+        memory_ids.add(memory_id)
+        source = connection.execute(
+            "SELECT source_event_id FROM memories WHERE id=?", (memory_id,)
+        ).fetchone()
+        if source is None:
+            continue
+        if source["source_event_id"]:
+            source_ids.add(source["source_event_id"])
+        source_ids.update(
+            item[0]
+            for item in connection.execute(
+                "SELECT parent_id FROM dependencies WHERE parent_type='event' "
+                "AND child_type='memory' AND child_id=?",
+                (memory_id,),
+            )
         )
-    }
-    if row["source_event_id"]:
-        source_ids.add(row["source_event_id"])
+        pending.extend(
+            item[0]
+            for item in connection.execute(
+                "SELECT child_id FROM dependencies WHERE parent_type='memory' "
+                "AND parent_id=? AND child_type='memory'",
+                (memory_id,),
+            )
+        )
     primary = row["source_event_id"]
-    ordered = ([primary] if primary else []) + sorted(source_ids - ({primary} if primary else set()))
+    ordered = ([primary] if primary in source_ids else []) + sorted(
+        source_ids - ({primary} if primary else set())
+    )
     return ordered[:50], len(source_ids)
+
+
+def list_consolidation_candidates(
+    connection: sqlite3.Connection, *, limit: int = 50
+) -> list[dict[str, Any]]:
+    """List same-field explicit memories for human review; never infer equivalence."""
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be between 1 and 100")
+    rows = list(connection.execute(
+        "SELECT * FROM memories WHERE explicit=1 AND status IN ('active','proposed') "
+        "ORDER BY type,subject,predicate,created_at,id LIMIT 500"
+    ))
+    groups: dict[tuple[Any, ...], list[sqlite3.Row]] = {}
+    for row in rows:
+        identity = (
+            row["type"],
+            unicodedata.normalize("NFKC", row["subject"]).casefold().strip(),
+            unicodedata.normalize("NFKC", row["predicate"]).casefold().strip(),
+            row["valid_from"],
+            row["valid_to"],
+            row["expires_at"],
+        )
+        groups.setdefault(identity, []).append(row)
+
+    candidates: list[dict[str, Any]] = []
+    for group in groups.values():
+        for index, first in enumerate(group):
+            for second in group[index + 1 :]:
+                if first["object_json"] == second["object_json"]:
+                    continue
+                primary, duplicate = sorted(
+                    (first, second),
+                    key=lambda item: (
+                        item["status"] != "active",
+                        item["created_at"],
+                        item["id"],
+                    ),
+                )
+                candidates.append({
+                    "primary": _row_to_memory(connection, primary),
+                    "candidate": _row_to_memory(connection, duplicate),
+                    "review_reason": "同一主体和字段存在不同表述；请判断是同义事实、多值偏好还是事实冲突。系统未判定二者等价。",
+                })
+    candidates.sort(key=lambda item: (
+        item["primary"]["subject"],
+        item["primary"]["predicate"],
+        item["primary"]["created_at"],
+        item["candidate"]["created_at"],
+    ))
+    return candidates[:limit]
+
+
+def merge_equivalent_memories(
+    connection: sqlite3.Connection,
+    *,
+    primary_id: str,
+    primary_revision: int,
+    duplicate_id: str,
+    duplicate_revision: int,
+    confirm_same_meaning: bool,
+    idempotency_key: str,
+    now: datetime,
+) -> dict[str, Any]:
+    if primary_id == duplicate_id or confirm_same_meaning is not True:
+        raise MemoryConflict("explicit confirmation of two distinct memories is required")
+    payload = {
+        "primary_id": primary_id,
+        "primary_revision": primary_revision,
+        "duplicate_id": duplicate_id,
+        "duplicate_revision": duplicate_revision,
+        "confirm_same_meaning": confirm_same_meaning,
+    }
+    timestamp = utc_text(now)
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        try:
+            replay = replay_request(
+                connection,
+                operation="memory.merge",
+                idempotency_key=idempotency_key,
+                payload=payload,
+            )
+        except GrowthConflict as error:
+            raise MemoryConflict("idempotency key was reused for another memory merge") from error
+        if replay is not None:
+            connection.commit()
+            return replay
+
+        primary = connection.execute(
+            "SELECT * FROM memories WHERE id=?", (primary_id,)
+        ).fetchone()
+        duplicate = connection.execute(
+            "SELECT * FROM memories WHERE id=?", (duplicate_id,)
+        ).fetchone()
+        if primary is None or duplicate is None:
+            raise MemoryNotFound(primary_id if primary is None else duplicate_id)
+        if (
+            primary["revision"] != primary_revision
+            or duplicate["revision"] != duplicate_revision
+            or primary["status"] not in {"active", "proposed"}
+            or duplicate["status"] not in {"active", "proposed"}
+        ):
+            raise MemoryConflict("memory changed since candidate review")
+        identity_fields = (
+            "type", "valid_from", "valid_to", "expires_at"
+        )
+        same_identity = all(primary[field] == duplicate[field] for field in identity_fields)
+        same_identity = same_identity and (
+            unicodedata.normalize("NFKC", primary["subject"]).casefold().strip()
+            == unicodedata.normalize("NFKC", duplicate["subject"]).casefold().strip()
+        ) and (
+            unicodedata.normalize("NFKC", primary["predicate"]).casefold().strip()
+            == unicodedata.normalize("NFKC", duplicate["predicate"]).casefold().strip()
+        )
+        if (
+            not same_identity
+            or not primary["explicit"]
+            or not duplicate["explicit"]
+            or primary["object_json"] == duplicate["object_json"]
+        ):
+            raise MemoryConflict("only distinct explicit memories with the same field and validity can be consolidated")
+        descendants = connection.execute(
+            "WITH RECURSIVE descendants(id) AS ("
+            "SELECT child_id FROM dependencies WHERE parent_type='memory' AND parent_id=? AND child_type='memory' "
+            "UNION SELECT dependency.child_id FROM dependencies AS dependency "
+            "JOIN descendants ON dependency.parent_id=descendants.id "
+            "WHERE dependency.parent_type='memory' AND dependency.child_type='memory') "
+            "SELECT 1 FROM descendants WHERE id=? LIMIT 1",
+            (duplicate_id, primary_id),
+        ).fetchone()
+        if descendants is not None:
+            raise MemoryConflict("memory merge would create a dependency cycle")
+
+        connection.execute(
+            "UPDATE memories SET importance=max(importance,?),revision=revision+1,updated_at=? "
+            "WHERE id=? AND revision=?",
+            (duplicate["importance"], timestamp, primary_id, primary_revision),
+        )
+        connection.execute(
+            "UPDATE memories SET status='superseded',supersedes=?,revision=revision+1,updated_at=? "
+            "WHERE id=? AND revision=?",
+            (primary_id, timestamp, duplicate_id, duplicate_revision),
+        )
+        connection.execute(
+            "INSERT OR IGNORE INTO dependencies(parent_type,parent_id,child_type,child_id) "
+            "VALUES ('memory',?,'memory',?)",
+            (primary_id, duplicate_id),
+        )
+        for memory_id in (primary_id, duplicate_id):
+            connection.execute(
+                "INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,created_at) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (str(uuid4()), "admin", "memory.merge", "memory", memory_id,
+                 str(uuid4()), "success", timestamp),
+            )
+        result = get_memory(connection, primary_id)
+        assert result is not None
+        save_request(
+            connection,
+            operation="memory.merge",
+            idempotency_key=idempotency_key,
+            payload=payload,
+            result=result,
+            now_text=timestamp,
+        )
+        connection.commit()
+        return result
+    except Exception:
+        connection.rollback()
+        raise
 
 
 def _row_to_memory(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:

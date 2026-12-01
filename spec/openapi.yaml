@@ -655,6 +655,20 @@ paths:
         '401': {description: Unauthorized}
         '403': {description: CSRF check failed}
         '409': {description: Source is suppressed}
+  /v1/memories/consolidation-candidates:
+    get:
+      summary: List same-field explicit memories that need human review
+      parameters:
+      - name: limit
+        in: query
+        schema: {type: integer, minimum: 1, maximum: 100, default: 30}
+      responses:
+        '200':
+          description: Candidate pairs; system does not assert semantic equivalence
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MemoryConsolidationCandidateList'}
+        '401': {description: Unauthorized}
   /v1/intentions:
     get:
       summary: Intentions
@@ -931,6 +945,45 @@ paths:
         '403': {description: CSRF check failed}
         '404': {description: Memory not found}
         '409': {description: Revision conflict}
+  /v1/memories/{memory_id}/merge:
+    post:
+      summary: Merge two explicitly confirmed equivalent memories while retaining evidence
+      parameters:
+      - name: memory_id
+        in: path
+        required: true
+        schema: {type: string}
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                primary_revision: {type: integer, minimum: 1}
+                duplicate_memory_id: {type: string, minLength: 1, maxLength: 80}
+                duplicate_revision: {type: integer, minimum: 1}
+                confirm_same_meaning: {type: boolean, const: true}
+              required: [primary_revision, duplicate_memory_id, duplicate_revision, confirm_same_meaning]
+      responses:
+        '200':
+          description: Consolidated primary and superseded source memory
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MemoryMergeResponse'}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF check failed}
+        '404': {description: Memory not found}
+        '409': {description: Revision, identity, or confirmation conflict}
   /v1/deletions/preview:
     post:
       summary: Preview memory deletion and source scope
@@ -1938,6 +1991,29 @@ components:
         updated_at: {type: string, format: date-time}
         revision: {type: integer, minimum: 1}
       required: [id, type, subject, predicate, object, source_event_id, evidence_event_ids, evidence_count, explicit, confidence, importance, valid_from, valid_to, expires_at, status, supersedes, created_at, updated_at, revision]
+    MemoryConsolidationCandidateList:
+      type: object
+      additionalProperties: false
+      properties:
+        candidates:
+          type: array
+          items: {$ref: '#/components/schemas/MemoryConsolidationCandidate'}
+      required: [candidates]
+    MemoryConsolidationCandidate:
+      type: object
+      additionalProperties: false
+      properties:
+        primary: {$ref: '#/components/schemas/MemoryRecord'}
+        candidate: {$ref: '#/components/schemas/MemoryRecord'}
+        review_reason: {type: string}
+      required: [primary, candidate, review_reason]
+    MemoryMergeResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        primary: {$ref: '#/components/schemas/MemoryRecord'}
+        absorbed: {$ref: '#/components/schemas/MemoryRecord'}
+      required: [primary, absorbed]
     DeletionPreviewResponse:
       type: object
       additionalProperties: false

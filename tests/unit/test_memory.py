@@ -21,7 +21,9 @@ from app.memory.store import (
     MemoryConflict,
     correct_memory,
     get_memory,
+    list_consolidation_candidates,
     list_memories,
+    merge_equivalent_memories,
     propose_memory,
     review_memory,
 )
@@ -154,6 +156,112 @@ def test_explicit_memory_deduplication_does_not_merge_conflicting_values(tmp_pat
             "青绿色的清晨",
             "深蓝色的夜晚",
         }
+    finally:
+        connection.close()
+
+
+def test_manual_same_field_merge_keeps_both_values_and_all_evidence(tmp_path) -> None:
+    database = tmp_path / "memory-merge.db"
+    _database(database)
+    first_event = _add_explicit_memory_event(
+        database,
+        text="记住：我喜欢青绿色的清晨",
+        idempotency_key="semantic-merge-a",
+    )
+    second_event = _add_explicit_memory_event(
+        database,
+        text="记住：我喜欢深蓝色的夜晚",
+        idempotency_key="semantic-merge-b",
+    )
+    connection = open_database(database)
+    try:
+        candidates = list_consolidation_candidates(connection)
+        assert len(candidates) == 1
+        assert "系统未判定二者等价" in candidates[0]["review_reason"]
+        primary = candidates[0]["primary"]
+        duplicate = candidates[0]["candidate"]
+        connection.execute(
+            "UPDATE memories SET status='active',revision=revision+1 WHERE id=?",
+            (primary["id"],),
+        )
+        primary = get_memory(connection, primary["id"])
+        assert primary is not None
+
+        merged = merge_equivalent_memories(
+            connection,
+            primary_id=primary["id"],
+            primary_revision=primary["revision"],
+            duplicate_id=duplicate["id"],
+            duplicate_revision=duplicate["revision"],
+            confirm_same_meaning=True,
+            idempotency_key="manual-semantic-merge",
+            now=NOW,
+        )
+        absorbed = get_memory(connection, duplicate["id"])
+        assert absorbed is not None
+        assert absorbed["status"] == "superseded"
+        assert absorbed["supersedes"] == primary["id"]
+        assert merged["status"] == "active"
+        assert merged["object"] == primary["object"]
+        assert merged["evidence_count"] == 2
+        assert set(merged["evidence_event_ids"]) == {first_event, second_event}
+        assert get_memory(connection, primary["id"])["evidence_count"] == 2
+
+        preview = preview_deletion(
+            connection, memory_id=primary["id"], include_sources=True, now=NOW
+        )
+        assert preview["counts"]["memories"] == 2
+        assert preview["counts"]["source_events"] == 2
+        replay = merge_equivalent_memories(
+            connection,
+            primary_id=primary["id"],
+            primary_revision=primary["revision"],
+            duplicate_id=duplicate["id"],
+            duplicate_revision=duplicate["revision"],
+            confirm_same_meaning=True,
+            idempotency_key="manual-semantic-merge",
+            now=NOW,
+        )
+        assert replay["revision"] == merged["revision"]
+    finally:
+        connection.close()
+
+
+def test_manual_memory_merge_rejects_nonidentical_fields_and_missing_confirmation(tmp_path) -> None:
+    database = tmp_path / "memory-merge-conflict.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        first_id = propose_memory(
+            connection, memory_type="profile", subject="user", predicate="preference",
+            object_value={"value": "喜欢散步"}, source_event_id=None, explicit=True,
+            confidence=1, importance=.5, now=NOW,
+        )
+        second_id = propose_memory(
+            connection, memory_type="profile", subject="user", predicate="preference",
+            object_value={"value": "喜欢阅读"}, source_event_id=None, explicit=True,
+            confidence=1, importance=.5, now=NOW,
+        )
+        third_id = propose_memory(
+            connection, memory_type="profile", subject="user", predicate="goal",
+            object_value={"value": "喜欢阅读"}, source_event_id=None, explicit=True,
+            confidence=1, importance=.5, now=NOW,
+        )
+        with pytest.raises(MemoryConflict):
+            merge_equivalent_memories(
+                connection, primary_id=first_id, primary_revision=1,
+                duplicate_id=third_id, duplicate_revision=1,
+                confirm_same_meaning=True, idempotency_key="different-field", now=NOW,
+            )
+        with pytest.raises(MemoryConflict):
+            merge_equivalent_memories(
+                connection, primary_id=first_id, primary_revision=1,
+                duplicate_id=second_id, duplicate_revision=1,
+                confirm_same_meaning=False, idempotency_key="no-confirmation", now=NOW,
+            )
+        assert connection.execute(
+            "SELECT COUNT(*) FROM memories WHERE status='proposed'"
+        ).fetchone()[0] == 3
     finally:
         connection.close()
 
@@ -446,6 +554,59 @@ def test_memory_only_deletion_erases_memory_and_suppresses_reextraction(tmp_path
             )
     finally:
         connection.close()
+
+
+def test_memory_consolidation_api_requires_login_csrf_and_human_confirmation(tmp_path) -> None:
+    database = tmp_path / "memory-merge-api.db"
+    _database(database)
+    _add_explicit_memory_event(
+        database, text="记住：我喜欢青绿色的清晨", idempotency_key="merge-api-a"
+    )
+    _add_explicit_memory_event(
+        database, text="记住：我喜欢深蓝色的夜晚", idempotency_key="merge-api-b"
+    )
+    with TestClient(create_app(db_path=database, clock=FakeClock(NOW))) as client:
+        assert client.get("/v1/memories/consolidation-candidates").status_code == 401
+        csrf = _login(client)
+        listed = client.get("/v1/memories/consolidation-candidates")
+        assert listed.status_code == 200
+        assert listed.headers["cache-control"] == "no-store"
+        candidate = listed.json()["candidates"][0]
+        primary = candidate["primary"]
+        duplicate = candidate["candidate"]
+        payload = {
+            "primary_revision": primary["revision"],
+            "duplicate_memory_id": duplicate["id"],
+            "duplicate_revision": duplicate["revision"],
+            "confirm_same_meaning": True,
+        }
+        forbidden = client.post(
+            f"/v1/memories/{primary['id']}/merge",
+            json=payload,
+            headers={"Idempotency-Key": "api-merge-key"},
+        )
+        assert forbidden.status_code == 403
+        response = client.post(
+            f"/v1/memories/{primary['id']}/merge",
+            json=payload,
+            headers={
+                "X-CSRF-Token": csrf,
+                "Idempotency-Key": "api-merge-key",
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["primary"]["evidence_count"] == 2
+        assert response.json()["absorbed"]["status"] == "superseded"
+        replay = client.post(
+            f"/v1/memories/{primary['id']}/merge",
+            json=payload,
+            headers={
+                "X-CSRF-Token": csrf,
+                "Idempotency-Key": "api-merge-key",
+            },
+        )
+        assert replay.status_code == 200
+        assert replay.json() == response.json()
 
 
 def test_deletion_with_sources_redacts_original_chat_and_survives_reopen(tmp_path) -> None:

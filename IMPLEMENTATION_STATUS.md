@@ -20,6 +20,12 @@
 - 场景集升为 v3，增加不复述、尊重停顿、单一相关追问；新增人工盲评协议和“真人评价未进行”标记。
 - 验证：`tests/unit/test_conversation_quality.py` **5 passed in 1.13s**；该测试只检查提示词和 worker 输入历史，不把 Mock 输出计为质量得分。未调用 DeepSeek；仍需在实际微信完整链路做多轮真人盲评。
 
+### MEMORY-CONSOLIDATION-02 同字段候选与人工确认归并（本地实现完成，2026-12-01）
+
+- 同 type/主体/谓词/有效期的明确记忆若值不同，只列入“需核对”候选，并说明系统没有判断语义等价。手机记忆页由用户确认前先弹出确认；归并保留主记录原值，另一条变为 superseded，依赖关系汇总两边来源、审计记录，幂等键与 revision 防止重复/过期写入。删除预览能沿归并关系包含两条记录与来源。没有 LLM/embedding 自动判断。
+- 代码：`app/memory/store.py`、`app/memory/api.py`、`app/memory/schemas.py`、`app/web/index.html`、`app/web/static/app.js`、`app/web/static/app.css`、`app/web/service-worker.js`、`spec/openapi.yaml`。测试：`tests/unit/test_memory.py`、`tests/unit/test_openapi.py`、`tests/unit/test_web.py`、`tests/e2e/test_mobile_workbench.py::test_mobile_requires_explicit_confirmation_before_merging_memory_candidates`。
+- 验证：记忆/API/OpenAPI/Web 定向 **19 passed in 5.85s**；手机浏览器 E2E **1 passed in 4.42s**；JS 与 Service Worker 语法及 `git diff --check` 通过。全量回归待本轮最后执行。合成 SQLite，无真实库迁移、模型调用或外发。
+
 
 ## AUTONOMY-OBS-01 后台自主循环故障可观测性（本地实现完成；运行时待验收，2026-12-01）
 

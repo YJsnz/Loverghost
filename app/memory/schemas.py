@@ -114,6 +114,28 @@ class MemoryListResponse(StrictModel):
     memories: list[MemoryRecord]
 
 
+class MemoryConsolidationCandidate(StrictModel):
+    primary: MemoryRecord
+    candidate: MemoryRecord
+    review_reason: str
+
+
+class MemoryConsolidationCandidateList(StrictModel):
+    candidates: list[MemoryConsolidationCandidate]
+
+
+class MemoryMergeRequest(StrictModel):
+    primary_revision: int = Field(ge=1)
+    duplicate_memory_id: str = Field(min_length=1, max_length=80)
+    duplicate_revision: int = Field(ge=1)
+    confirm_same_meaning: Literal[True]
+
+
+class MemoryMergeResponse(StrictModel):
+    primary: MemoryRecord
+    absorbed: MemoryRecord
+
+
 class DeletionPreviewRequest(StrictModel):
     object_type: Literal["memory"]
     object_id: str = Field(min_length=1, max_length=80)

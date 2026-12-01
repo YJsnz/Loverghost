@@ -50,6 +50,8 @@ const growthPanel = document.querySelector("#growth-panel");
 const adminPanel = document.querySelector("#admin-panel");
 const memoryList = document.querySelector("#memory-list");
 const memoryEmpty = document.querySelector("#memory-empty");
+const memoryConsolidationList = document.querySelector("#memory-consolidation-list");
+const memoryConsolidationEmpty = document.querySelector("#memory-consolidation-empty");
 const memoryCount = document.querySelector("#memory-count");
 const memorySearch = document.querySelector("#memory-search");
 const memoryNotice = document.querySelector("#memory-notice");
@@ -419,9 +421,59 @@ async function loadMemories() {
     setMemoryNotice("");
   } catch (error) {
     if (csrfToken !== null) setMemoryNotice(error.message || "无法读取记忆。", "error");
+  }
+  try {
+    const review = await memoryRequest("/v1/memories/consolidation-candidates?limit=30");
+    memoryConsolidationList.replaceChildren();
+    for (const candidate of review.candidates) renderMemoryConsolidationCandidate(candidate);
+    memoryConsolidationEmpty.hidden = review.candidates.length > 0;
+  } catch (error) {
+    memoryConsolidationList.replaceChildren();
+    memoryConsolidationEmpty.hidden = false;
+    memoryConsolidationEmpty.textContent = error.message || "暂时无法读取待核对项。";
   } finally {
     refreshMemoriesButton.disabled = false;
   }
+}
+
+function renderMemoryConsolidationCandidate(candidate) {
+  const item = document.createElement("li");
+  item.className = "memory-consolidation-card";
+  const first = document.createElement("p");
+  first.textContent = `保留：${memoryText(candidate.primary)}`;
+  const second = document.createElement("p");
+  second.textContent = `待归并：${memoryText(candidate.candidate)}`;
+  const reason = document.createElement("p");
+  reason.textContent = candidate.review_reason;
+  const merge = addMemoryButton(item, "确认是同一事实并归并", async () => {
+    const accepted = window.confirm(
+      "你确认这两条表达的是同一个事实吗？归并后第一条保留为主记录，第二条标为历史；双方的来源会一起保留，可在删除预览中查看。"
+    );
+    if (!accepted) return;
+    merge.disabled = true;
+    try {
+      await memoryRequest(`/v1/memories/${encodeURIComponent(candidate.primary.id)}/merge`, {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey() },
+        body: JSON.stringify({
+          primary_revision: candidate.primary.revision,
+          duplicate_memory_id: candidate.candidate.id,
+          duplicate_revision: candidate.candidate.revision,
+          confirm_same_meaning: true,
+        }),
+      });
+      await loadMemories();
+      setMemoryNotice("已按你的确认归并，主记录和原始来源都保留了。 ");
+    } catch (error) {
+      merge.disabled = false;
+      setMemoryNotice(error.message || "记忆归并失败，请刷新后重新核对。", "error");
+    }
+  });
+  first.className = "memory-statement";
+  second.className = "memory-statement";
+  reason.className = "memory-meta";
+  item.prepend(first, second, reason);
+  memoryConsolidationList.append(item);
 }
 
 function setStateNotice(message, kind = "normal") {

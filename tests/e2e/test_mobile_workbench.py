@@ -706,6 +706,55 @@ def test_mobile_memory_card_shows_consolidated_source_count(mobile_server: str) 
 
 
 @pytest.mark.browser_e2e
+def test_mobile_requires_explicit_confirmation_before_merging_memory_candidates(
+    mobile_server: str,
+) -> None:
+    now = datetime.now(timezone.utc)
+    timestamp = now.isoformat()
+    connection = open_database(mobile_server.database)
+    try:
+        memory_ids = []
+        for index, value in enumerate(("喜欢青绿色的清晨", "偏爱深蓝色的夜晚")):
+            event_id = str(uuid4())
+            connection.execute(
+                "INSERT INTO events(id,kind,source,dedupe_key,occurred_at,received_at,"
+                "correlation_id,payload_json,status) "
+                "VALUES (?,'message.received','test',?,?,?,?,?,'done')",
+                (event_id, f"merge-candidate-{index}", timestamp, timestamp, str(uuid4()), '{"synthetic":true}'),
+            )
+            memory_ids.append(propose_memory(
+                connection,
+                memory_type="profile",
+                subject="user",
+                predicate="preference",
+                object_value={"value": value},
+                source_event_id=event_id,
+                explicit=True,
+                confidence=1.0,
+                importance=0.5,
+                now=now,
+            ))
+        connection.execute("UPDATE memories SET status='active' WHERE id=?", (memory_ids[0],))
+        connection.commit()
+    finally:
+        connection.close()
+
+    with mobile_page(mobile_server) as (page, page_errors, resource_failures):
+        page.locator("#memory-tab").click()
+        candidate = page.locator("#memory-consolidation-list .memory-consolidation-card")
+        expect(candidate).to_have_count(1)
+        expect(candidate).to_contain_text("系统未判定二者等价")
+        page.once("dialog", lambda dialog: dialog.accept())
+        candidate.get_by_role("button", name="确认是同一事实并归并").click()
+        expect(page.locator("#memory-consolidation-list .memory-consolidation-card")).to_have_count(0)
+        expect(page.locator("#memory-list .memory-card")).to_have_count(1)
+        expect(page.locator("#memory-list .memory-card")).to_contain_text("有 2 个来源事件")
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+        assert page_errors == []
+        assert resource_failures == []
+
+
+@pytest.mark.browser_e2e
 def test_mobile_research_discovery_discloses_query_and_cost(mobile_search_server: str) -> None:
     with mobile_page(mobile_search_server) as (page, page_errors, resource_failures):
         page.locator("#cognition-tab").click()

@@ -13,8 +13,11 @@ from app.memory.schemas import (
     DeletionPreviewResponse,
     DeletionResultResponse,
     MemoryChangeRequest,
+    MemoryConsolidationCandidateList,
     MemoryCreateRequest,
     MemoryListResponse,
+    MemoryMergeRequest,
+    MemoryMergeResponse,
     MemoryRecord,
 )
 from app.memory.deletion import (
@@ -28,7 +31,9 @@ from app.memory.store import (
     MemoryNotFound,
     correct_memory,
     get_memory,
+    list_consolidation_candidates,
     list_memories,
+    merge_equivalent_memories,
     propose_memory,
     review_memory,
 )
@@ -37,6 +42,27 @@ from app.storage.deletion_journal import journal_path as database_journal_path
 
 
 def register_memory_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> None:
+    @app.get(
+        "/v1/memories/consolidation-candidates",
+        response_model=MemoryConsolidationCandidateList,
+        summary="列出需要人工判断的同字段记忆候选",
+    )
+    def memory_consolidation_candidates(
+        request: Request,
+        response: Response,
+        limit: int = Query(30, ge=1, le=100),
+    ) -> MemoryConsolidationCandidateList | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            candidates = list_consolidation_candidates(connection, limit=limit)
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return MemoryConsolidationCandidateList(candidates=candidates)
+
     @app.get("/v1/memories", response_model=MemoryListResponse, summary="搜索与查看记忆")
     def memories(
         request: Request,
@@ -109,6 +135,49 @@ def register_memory_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> N
             connection.close()
         response.headers["Cache-Control"] = "no-store"
         return MemoryRecord(**result)
+
+    @app.post(
+        "/v1/memories/{memory_id}/merge",
+        response_model=MemoryMergeResponse,
+        summary="经用户确认后归并同义记忆并保留双方证据",
+    )
+    def merge_memory_candidate(
+        payload: MemoryMergeRequest,
+        request: Request,
+        response: Response,
+        memory_id: str,
+        idempotency_key: str = Header(
+            ..., alias="Idempotency-Key", min_length=1, max_length=128
+        ),
+    ) -> MemoryMergeResponse | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            if not request_csrf_is_valid(session, request):
+                return error_response(403, "csrf_invalid", "CSRF 令牌无效")
+            primary = merge_equivalent_memories(
+                connection,
+                primary_id=memory_id,
+                primary_revision=payload.primary_revision,
+                duplicate_id=payload.duplicate_memory_id,
+                duplicate_revision=payload.duplicate_revision,
+                confirm_same_meaning=payload.confirm_same_meaning,
+                idempotency_key=idempotency_key,
+                now=clock.now(),
+            )
+            absorbed = get_memory(connection, payload.duplicate_memory_id)
+            if absorbed is None:
+                return error_response(404, "memory_not_found", "没有找到待归并的记忆")
+        except MemoryNotFound:
+            return error_response(404, "memory_not_found", "没有找到待归并的记忆")
+        except MemoryConflict:
+            return error_response(409, "memory_merge_conflict", "记忆已变化或归并条件不成立，请刷新后核对")
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return MemoryMergeResponse(primary=primary, absorbed=absorbed)
 
     @app.post(
         "/v1/deletions/preview",

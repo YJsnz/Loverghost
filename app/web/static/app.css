@@ -172,6 +172,13 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 .memory-empty > span:first-child { color: var(--ochre); font: 28px/1 var(--display); }
 .memory-empty p { margin: 10px 0 4px; color: var(--ink); font: 500 17px/1.5 var(--display); }
 .memory-empty span:last-child { font-size: 11px; }
+.memory-consolidation { border-top: 1px solid var(--line); padding-top: 17px; }
+.memory-consolidation h3 { margin: 0; font: 500 17px/1.5 var(--display); }
+.memory-consolidation > p { color: var(--muted); font-size: 11px; line-height: 1.7; }
+.memory-consolidation-list { display: grid; gap: 10px; margin: 12px 0 22px; padding: 0; list-style: none; }
+.memory-consolidation-card { border: 1px solid var(--line); border-radius: 4px; padding: 12px; background: rgba(251, 252, 249, .8); }
+.memory-consolidation-card .memory-meta { display: block; }
+.memory-consolidation-card button { min-height: 36px; }
 .memory-add { border-top: 1px solid var(--line); padding-top: 14px; color: var(--muted); font-size: 12px; }
 .memory-add summary { cursor: pointer; color: var(--pine); }
 .memory-add form { display: grid; gap: 8px; margin-top: 13px; }
