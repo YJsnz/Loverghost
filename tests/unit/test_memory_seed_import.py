@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timezone
 
 import pytest
 
 from app import cli
+from app.chat.store import enqueue_message
+from app.chat.worker import ChatWorker
+from app.clock import FakeClock
 from app.memory.seed_import import (
     SeedImportError,
     import_memory_seed,
@@ -13,6 +17,7 @@ from app.memory.seed_import import (
     preview_memory_seed_import,
 )
 from app.memory.store import _insert_memory, predicate_hash, retrieve_active_context
+from app.providers.base import ModelResult
 from app.storage.db import migrate, open_database
 
 
@@ -163,6 +168,50 @@ def test_import_is_idempotent_keeps_proposals_and_expired_out_of_retrieval_after
         ).fetchone()[0] == 1
     finally:
         connection.close()
+
+
+def test_imported_seed_memory_reaches_cross_session_chat_context(tmp_path) -> None:
+    class CapturingProvider:
+        provider = "mock"
+        model_id = "mock-v1"
+
+        def __init__(self) -> None:
+            self.request = None
+
+        async def generate(self, request):
+            self.request = request
+            return ModelResult(
+                text="我找到了你保存的历史摘要。",
+                provider=self.provider,
+                model=self.model_id,
+                status="ok",
+                usage={},
+            )
+
+    database = tmp_path / "memory-chat-context.db"
+    connection = _database(database)
+    seed = _seed(
+        tmp_path,
+        [_record("synthetic-school-memory", predicate="school", text="合成示例大学")],
+    )
+    import_memory_seed(connection, seed, now=NOW)
+    event = enqueue_message(
+        connection,
+        conversation_id="primary",
+        text="你记得我之前说在哪读书吗？",
+        idempotency_key="memory-recall-question",
+        now=NOW,
+    )
+    connection.close()
+
+    provider = CapturingProvider()
+    assert asyncio.run(ChatWorker(database, FakeClock(NOW), provider=provider).run_once()) is True
+    assert provider.request is not None
+    context = "\n".join(message.content for message in provider.request.messages)
+    assert "合成示例大学" in context
+    assert "synthetic-school-memory" in context
+    assert '"recorded_at"' in context
+    assert event.event_id not in context
 
 
 def test_import_respects_deletion_tombstones_and_suppression_hashes(tmp_path) -> None:

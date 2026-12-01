@@ -562,8 +562,8 @@ def retrieve_active_context(
             now=now,
             query="",
             status=None if include_all_types else "active",
-            memory_types=None if include_all_types else ("profile", "relationship"),
-            limit=max_hits if include_all_types else min(max_hits, 4),
+            memory_types=None,
+            limit=max_hits,
             all_matches=include_all_types,
         )
     else:
@@ -588,8 +588,11 @@ def retrieve_active_context(
             "status": item["status"],
             "explicit": item["explicit"],
             "confidence": item["confidence"],
+            "recorded_at": item["created_at"],
+            "last_updated_at": item["updated_at"],
             "valid_from": item["valid_from"],
             "valid_to": item["valid_to"],
+            "expires_at": item["expires_at"],
         }
         encoded = _json_object(context_item)
         if used + len(encoded) > max_characters:

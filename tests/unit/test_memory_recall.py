@@ -46,7 +46,7 @@ def _database(path):
     return connection
 
 
-def test_memory_recall_question_returns_active_profile_not_unrelated_or_unreviewed_records(tmp_path) -> None:
+def test_memory_recall_question_returns_active_memory_types_not_unreviewed_records(tmp_path) -> None:
     connection = _database(tmp_path / "lifeagent.db")
     _add_memory(connection, memory_id="profile-fact", memory_type="profile", importance=0.9)
     _add_memory(connection, memory_id="profile-fact-2", memory_type="profile", importance=0.85)
@@ -70,16 +70,20 @@ def test_memory_recall_question_returns_active_profile_not_unrelated_or_unreview
     )
 
     result = retrieve_active_context(connection, query="你记得我吗", now=NOW)
-    assert len(result) == 4
     assert [item["evidence_id"] for item in result] == [
+        "episodic-fact",
         "profile-fact",
         "profile-fact-2",
         "relationship-fact",
         "profile-fact-3",
+        "profile-fact-4",
     ]
-    assert not {"episodic-fact", "proposed-profile", "expired-profile"} & {
+    assert not {"proposed-profile", "expired-profile"} & {
         item["evidence_id"] for item in result
     }
+    expected_timestamp = NOW.isoformat(timespec="microseconds")
+    assert result[0]["recorded_at"] == expected_timestamp
+    assert result[0]["last_updated_at"] == expected_timestamp
     assert retrieve_active_context(
         connection,
         query="你不能获取我给你的记忆吗",
@@ -95,7 +99,7 @@ def test_unrelated_query_does_not_expand_to_personal_profile_context(tmp_path) -
     connection.close()
 
 
-def test_profile_recall_filters_types_before_limiting_large_memory_tables(tmp_path) -> None:
+def test_memory_recall_searches_active_types_within_the_requested_limit(tmp_path) -> None:
     connection = _database(tmp_path / "lifeagent.db")
     _add_memory(
         connection,
@@ -103,16 +107,19 @@ def test_profile_recall_filters_types_before_limiting_large_memory_tables(tmp_pa
         memory_type="profile",
         importance=0.1,
     )
-    for index in range(105):
+    for index in range(2):
         _add_memory(
             connection,
             memory_id=f"episodic-{index:03d}",
             memory_type="episodic",
             importance=1.0,
         )
+    _add_memory(connection, memory_id="semantic-fact", memory_type="semantic", importance=0.8)
 
-    result = retrieve_active_context(connection, query="你记得我吗", now=NOW)
-    assert [item["evidence_id"] for item in result] == ["low-priority-profile"]
+    result = retrieve_active_context(connection, query="你记得我吗", now=NOW, max_hits=3)
+    assert {item["evidence_id"] for item in result} == {
+        "episodic-000", "episodic-001", "semantic-fact"
+    }
     connection.close()
 
 
@@ -163,6 +170,8 @@ def test_system_prompt_explains_stored_history_without_claiming_verified_facts()
     assert "说明你能读取已保存的摘要" in prompt
     assert "active 仅表示可检索" in prompt
     assert "proposed 表示未审核候选" in prompt
+    assert "recorded_at/last_updated_at" in prompt
+    assert "历史记录说成当前状态" in prompt
     assert "不要输出内部 evidence_id" in prompt
 
 

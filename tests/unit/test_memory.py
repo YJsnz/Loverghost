@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -11,7 +12,7 @@ from app.chat.store import enqueue_message
 from app.chat.worker import ChatWorker
 from app.clock import FakeClock
 from app.main import create_app
-from app.memory.extraction import extract_explicit_candidate
+from app.memory.extraction import extract_conversational_candidate, extract_explicit_candidate
 from app.memory.deletion import (
     DeletionConflict,
     confirm_deletion,
@@ -26,6 +27,7 @@ from app.memory.store import (
     merge_equivalent_memories,
     propose_memory,
     review_memory,
+    retrieve_active_context,
 )
 from app.providers.base import ModelResult
 from app.storage.db import migrate, open_database
@@ -78,6 +80,28 @@ def test_extractor_only_accepts_explicit_non_sensitive_memory_requests() -> None
         "preference",
         {"value": "青绿色的清晨"},
     )
+
+
+def test_conversational_memory_extractor_accepts_only_clear_low_sensitivity_self_disclosures() -> None:
+    assert extract_conversational_candidate("我最近在准备考研。") == (
+        "episodic",
+        "current_activity",
+        {"value": "准备考研"},
+    )
+    assert extract_conversational_candidate("我平时的习惯是早上跑步") == (
+        "profile",
+        "routine",
+        {"value": "早上跑步"},
+    )
+    assert extract_conversational_candidate("我喜欢青绿色") == (
+        "profile",
+        "preference",
+        {"value": "青绿色"},
+    )
+    assert extract_conversational_candidate("我可能喜欢青绿色") is None
+    assert extract_conversational_candidate("我喜欢海边，也许吧") is None
+    assert extract_conversational_candidate("我习惯用密码abc123456") is None
+    assert extract_conversational_candidate("他说：我喜欢青绿色") is None
 
 
 def _add_explicit_memory_event(database, *, text: str, idempotency_key: str) -> str:
@@ -335,6 +359,67 @@ def test_worker_saves_proposed_memory_with_event_evidence_and_chinese_search(tmp
         assert list_memories(connection, now=NOW, query="青绿清晨")[0]["id"] == memory_id
         assert list_memories(connection, now=NOW, status="active") == []
         assert len(list_memories(connection, now=NOW, status="proposed")) == 1
+    finally:
+        connection.close()
+
+
+def test_worker_records_natural_self_disclosure_as_unconfirmed_memory(tmp_path) -> None:
+    database = tmp_path / "natural-memory-candidate.db"
+    _database(database)
+    connection = open_database(database)
+    event = enqueue_message(
+        connection,
+        conversation_id="primary",
+        text="我最近在准备考研。",
+        idempotency_key="natural-memory-candidate",
+        now=NOW,
+    )
+    connection.close()
+
+    assert asyncio.run(ChatWorker(database, FakeClock(NOW)).run_once()) is True
+    connection = open_database(database)
+    second_event = enqueue_message(
+        connection,
+        conversation_id="primary",
+        text="我最近在准备考研。",
+        idempotency_key="natural-memory-candidate-repeat",
+        now=NOW + timedelta(minutes=1),
+    )
+    connection.close()
+    assert asyncio.run(
+        ChatWorker(database, FakeClock(NOW + timedelta(minutes=1))).run_once()
+    ) is True
+
+    connection = open_database(database)
+    try:
+        row = connection.execute(
+            "SELECT type,predicate,object_json,status,explicit,confidence,source_event_id "
+            "FROM memories WHERE source_event_id=?",
+            (event.event_id,),
+        ).fetchone()
+        assert row["type"] == "episodic"
+        assert row["predicate"] == "current_activity"
+        assert json.loads(row["object_json"]) == {"value": "准备考研"}
+        assert row["status"] == "proposed"
+        assert row["explicit"] == 0
+        assert row["confidence"] == 0.72
+        assert row["source_event_id"] == event.event_id
+        assert connection.execute(
+            "SELECT COUNT(*) FROM memories WHERE type='episodic' AND predicate='current_activity'"
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT COUNT(*) FROM dependencies WHERE parent_type='event' AND parent_id IN (?,?) "
+            "AND child_type='memory'",
+            (event.event_id, second_event.event_id),
+        ).fetchone()[0] == 2
+        assert retrieve_active_context(
+            connection, query="你记得我在忙什么", now=NOW
+        ) == []
+        proposed_context = retrieve_active_context(
+            connection, query="你记得我在忙什么", now=NOW, include_all_types=True
+        )
+        assert len(proposed_context) == 1
+        assert proposed_context[0]["status"] == "proposed"
     finally:
         connection.close()
 
