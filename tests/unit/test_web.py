@@ -65,7 +65,7 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
 
     service_worker = client.get("/sw.js")
     assert service_worker.status_code == 200
-    assert 'const CACHE_NAME = "loverghost-shell-v25"' in service_worker.text
+    assert 'const CACHE_NAME = "loverghost-shell-v26"' in service_worker.text
     assert service_worker.headers["service-worker-allowed"] == "/"
     assert "url.pathname.startsWith(\"/v1/\")" in service_worker.text
     assert '"/v1/admin/overview"' not in service_worker.text
@@ -101,6 +101,8 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert '"DELETE"' in script.text
     assert '"/v1/memories/consolidation-candidates?limit=30"' in script.text
     assert "confirm_same_meaning: true" in script.text
+    assert "autonomy_worker_last_success_at" in script.text
+    assert "autonomy_worker_total_ticks" in script.text
     assert '"/v1/world/events?limit=100"' in script.text
     assert '"/v1/intentions?limit=100"' in script.text
     assert "function renderDashboardToday(events, intentions)" in script.text

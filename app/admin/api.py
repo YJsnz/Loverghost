@@ -31,6 +31,7 @@ from app.autonomy.preferences import (
     get_autonomy_profile,
     update_autonomy_profile,
 )
+from app.autonomy.health import read_autonomy_health
 from app.auth.guards import error_response, request_csrf_is_valid, require_session
 from app.clock import Clock
 from app.storage.db import open_database
@@ -198,7 +199,12 @@ def register_admin_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> No
             autonomy_task = getattr(request.app.state, "autonomy_worker_task", None)
             autonomy_worker = request.app.state.autonomy_worker
             autonomy_required = autonomy_worker.enabled
-            autonomy_failures = int(autonomy_worker.autonomy_consecutive_failures)
+            autonomy_health = read_autonomy_health(connection)
+            autonomy_failures = int(
+                autonomy_health["consecutive_failures"]
+                if autonomy_health is not None
+                else autonomy_worker.autonomy_consecutive_failures
+            )
             worker_status = {
                 "chat": bool(chat_task is not None and not chat_task.done()),
                 "autonomy": bool(
@@ -228,9 +234,34 @@ def register_admin_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> No
                 "autonomy_worker_running": bool(
                     autonomy_required and autonomy_task is not None and not autonomy_task.done()
                 ),
-                "autonomy_worker_last_error_code": autonomy_worker.autonomy_last_error_code,
-                "autonomy_worker_last_error_at": autonomy_worker.autonomy_last_error_at,
+                "autonomy_worker_state": (
+                    autonomy_health["state"] if autonomy_health is not None
+                    else autonomy_worker.autonomy_worker_state
+                ),
+                "autonomy_worker_last_error_code": (
+                    autonomy_health["last_error_code"] if autonomy_health is not None
+                    else autonomy_worker.autonomy_last_error_code
+                ),
+                "autonomy_worker_last_error_at": (
+                    autonomy_health["last_error_at"] if autonomy_health is not None
+                    else autonomy_worker.autonomy_last_error_at
+                ),
                 "autonomy_worker_consecutive_failures": autonomy_failures,
+                "autonomy_worker_last_success_at": (
+                    autonomy_health["last_tick_succeeded_at"] if autonomy_health is not None
+                    else autonomy_worker.autonomy_last_success_at
+                ),
+                "autonomy_worker_start_count": (
+                    autonomy_health["start_count"] if autonomy_health is not None
+                    else autonomy_worker.autonomy_worker_start_count
+                ),
+                "autonomy_worker_total_ticks": (
+                    autonomy_health["total_ticks"] if autonomy_health is not None
+                    else autonomy_worker.autonomy_worker_total_ticks
+                ),
+                "autonomy_worker_tick_in_progress": bool(
+                    autonomy_health["tick_in_progress"] if autonomy_health is not None else False
+                ),
                 "autonomy_quarantined": bool(request.app.state.restore_quarantined),
                 "learning_enabled": settings.learning.enabled,
                 "wechat_enabled": settings.channels.wechat_enabled,

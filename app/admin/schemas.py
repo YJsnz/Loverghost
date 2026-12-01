@@ -28,6 +28,7 @@ class ManagementSnapshot(AdminSchema):
     autonomy_configured: bool
     autonomy_enabled: bool
     autonomy_worker_running: bool
+    autonomy_worker_state: Literal["running", "stopped", "degraded"]
     autonomy_worker_last_error_code: Literal[
         "storage_error",
         "timeout",
@@ -38,6 +39,10 @@ class ManagementSnapshot(AdminSchema):
     ] | None
     autonomy_worker_last_error_at: str | None
     autonomy_worker_consecutive_failures: int = Field(ge=0)
+    autonomy_worker_last_success_at: str | None
+    autonomy_worker_start_count: int = Field(ge=0)
+    autonomy_worker_total_ticks: int = Field(ge=0)
+    autonomy_worker_tick_in_progress: bool
     autonomy_quarantined: bool
     learning_enabled: bool
     wechat_enabled: bool

@@ -32,6 +32,14 @@
 - 代码：`migrations/0025_skill_practice_records.sql`、`app/storage/db.py`、`app/growth/skills.py`、`app/growth/api.py`、`app/growth/schemas.py`、`app/web/static/app.js`、`app/web/static/app.css`、`app/web/service-worker.js`、`spec/openapi.yaml`；测试：`tests/unit/test_growth_skills.py`、`tests/unit/test_openapi.py`、`tests/unit/test_storage.py`、`tests/e2e/test_mobile_workbench.py::test_mobile_growth_panel_can_preview_only_manually_approved_skill`。
 - 验证：技能/学习/OpenAPI/Web/迁移定向 **30 passed in 9.73s**；手机浏览器 E2E **1 passed in 4.75s**；JS/Service Worker 语法与差异空白检查通过。迁移只作用于临时测试库。用户提供的预期结果可自行定义，所以通过率只是该固定变换与用户标签逐项一致的比例，不等于独立能力评估；没有模型训练，也未证明任务迁移或自主学习。
 
+## AUTONOMY-RUNTIME-02 自主循环持久运行与重启检测（本地实现完成；目标服务器长测未验收，2026-12-01）
+
+- **实现：** schema v26 新增 `autonomy_worker_health`，持久化启动次数、tick 总数、当前 tick、最近成功时间、连续失败次数和固定脱敏错误类别。正常关闭记录 `stopped`；重启发现上次状态仍 `running`、tick 中断或失败尚未恢复时标记 `degraded`，首次成功 tick 后清零连续失败数。手机总览显示最近成功 tick、启动次数和运行轮数。权限、聊天、外发行为没有因持久运行状态而扩大。
+- **代码/测试映射：** `migrations/0026_autonomy_worker_health.sql`、`app/autonomy/health.py`、`app/autonomy/worker.py`、`app/admin/api.py`、`app/admin/schemas.py`、`spec/openapi.yaml`、`app/web/static/app.js`；`tests/unit/test_autonomy_worker_health.py` 验证故障恢复、跨 worker 重启、tick 中断、空闲期异常退出与 readiness；`tests/e2e/test_mobile_workbench.py::test_mobile_dashboard_explains_sanitized_autonomy_worker_failures` 验证手机显示。
+- **验证：** 自主 worker 健康定向 **17 passed in 2.77s**；Python 全量单测 **369 passed in 61.34s**；手机端完整浏览器套件 **15 passed in 56.74s**；`compileall`、前端 `node --check`、`git diff --check` 通过。浏览器辅助 fixture 改为等待管理页最终 schema 状态，避免在初次异步读取完成前修改权限控件。
+- **M6 本机证据：** T20 合成 30 天轨迹事实题 **10/10**、事件记录 **20/20**、外部调用 0。Windows 5 秒 Mock soak 完成 **10**、幂等重放 **10**、重复 **0**、错误 **0**、p95 **32 ms**、峰值工作集 **45,895,680 bytes**；T18 仍为 `BLOCKED_EXTERNAL`，需在 Linux 内存限制 ≤2 GiB 的环境连续运行 72 小时。轨迹固定集不代表 LLM 或真人质量。
+- **限制：** 这里验证的是健康状态持久化和进程重启识别，不是 OS 自动拉起/守护或服务器长期稳定性。Linux 72h soak、服务管理器故障注入、真实微信和模型仍未验收。迁移仅用于隔离测试数据库；无个人库迁移、真实模型调用或微信发送。
+
 
 ## AUTONOMY-OBS-01 后台自主循环故障可观测性（本地实现完成；运行时待验收，2026-12-01）
 

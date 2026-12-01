@@ -1884,14 +1884,18 @@ function renderManagementDashboard(overview) {
     unexpected_error: "未分类异常",
   };
   const errorLabel = autonomyErrorLabels[status.autonomy_worker_last_error_code] || "未知异常";
+  const lastSuccess = status.autonomy_worker_last_success_at
+    ? `最近成功 ${new Date(status.autonomy_worker_last_success_at).toLocaleString()}`
+    : "尚无成功 tick";
+  const runHistory = `${lastSuccess} · 服务启动 ${status.autonomy_worker_start_count} 次 · 已运行 ${status.autonomy_worker_total_ticks} 轮${status.autonomy_worker_tick_in_progress ? " · 正在处理一轮" : ""}`;
   if (status.autonomy_worker_consecutive_failures > 0) {
-    dashboardAutonomyHealth.textContent = `连续 ${status.autonomy_worker_consecutive_failures} 轮失败：${errorLabel}；系统会继续按周期尝试恢复。`;
+    dashboardAutonomyHealth.textContent = `连续 ${status.autonomy_worker_consecutive_failures} 轮失败：${errorLabel}；系统会继续按周期尝试恢复。${runHistory}`;
   } else if (status.autonomy_worker_last_error_code) {
-    dashboardAutonomyHealth.textContent = `最近一次异常：${errorLabel}；后续循环已恢复。`;
+    dashboardAutonomyHealth.textContent = `最近一次异常：${errorLabel}；后续循环已恢复。${runHistory}`;
   } else {
     dashboardAutonomyHealth.textContent = status.autonomy_worker_running
-      ? "最近未记录循环异常。"
-      : "后台循环未运行。";
+      ? `最近未记录循环异常。${runHistory}`
+      : `后台循环未运行。${runHistory}`;
   }
   dashboardLearning.textContent = `学习执行：${status.learning_enabled ? "配置已启用" : "配置已关闭"}`;
   dashboardProactive.textContent = !status.wechat_enabled || !status.wechat_proactive_enabled

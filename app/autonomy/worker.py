@@ -15,6 +15,13 @@ from app.cognition.loop import cognitive_tick
 from app.autonomy.preferences import get_autonomy_profile
 from app.autonomy.care_message import compose_pending_care_messages
 from app.autonomy.topic_message import compose_pending_profile_topic_messages
+from app.autonomy.health import (
+    record_session_started,
+    record_session_stopped,
+    record_tick_failed,
+    record_tick_started,
+    record_tick_succeeded,
+)
 from app.providers.base import ModelProvider
 from app.clock import Clock
 from app.growth.learning import GrowthConflict, LearningTaskNotFound, start_learning_task
@@ -95,6 +102,48 @@ class AutonomyWorker:
         self.autonomy_last_error_code: str | None = None
         self.autonomy_last_error_at: str | None = None
         self.autonomy_consecutive_failures = 0
+        self.autonomy_last_success_at: str | None = None
+        self.autonomy_worker_started_at: str | None = None
+        self.autonomy_worker_state = "stopped"
+        self.autonomy_worker_start_count = 0
+        self.autonomy_worker_total_ticks = 0
+
+    def _persist_health(self, operation, **kwargs):
+        connection = None
+        try:
+            connection = open_database(self.db_path)
+            return operation(connection, now=self.clock.now(), **kwargs)
+        except Exception as error:
+            LOGGER.error(
+                "autonomy_health_persist_failed",
+                extra={"error_code": _safe_tick_error_code(error)},
+            )
+            return None
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def _record_session_started(self) -> None:
+        health = self._persist_health(record_session_started)
+        if health is None:
+            return
+        self.autonomy_worker_state = health["state"]
+        self.autonomy_worker_started_at = health["started_at"]
+        self.autonomy_last_error_code = health["last_error_code"]
+        self.autonomy_last_error_at = health["last_error_at"]
+        self.autonomy_consecutive_failures = health["consecutive_failures"]
+        self.autonomy_last_success_at = health["last_tick_succeeded_at"]
+        self.autonomy_worker_start_count = health["start_count"]
+        self.autonomy_worker_total_ticks = health["total_ticks"]
+
+    def _record_tick_started(self) -> None:
+        self.autonomy_worker_state = "running"
+        self.autonomy_worker_total_ticks += 1
+        self._persist_health(record_tick_started)
+
+    def _record_session_stopped(self) -> None:
+        self.autonomy_worker_state = "stopped"
+        self._persist_health(record_session_stopped)
 
     def _record_tick_failure(self, error: Exception) -> None:
         self.autonomy_last_error_code = _safe_tick_error_code(error)
@@ -102,6 +151,11 @@ class AutonomyWorker:
             timespec="seconds"
         )
         self.autonomy_consecutive_failures += 1
+        self.autonomy_worker_state = "degraded"
+        self._persist_health(
+            record_tick_failed,
+            error_code=self.autonomy_last_error_code,
+        )
         if self.autonomy_consecutive_failures == 1 or self.autonomy_consecutive_failures % 10 == 0:
             LOGGER.warning(
                 "autonomy_tick_failed",
@@ -113,6 +167,11 @@ class AutonomyWorker:
 
     def _record_tick_success(self) -> None:
         self.autonomy_consecutive_failures = 0
+        self.autonomy_last_success_at = self.clock.now().astimezone(timezone.utc).isoformat(
+            timespec="seconds"
+        )
+        self.autonomy_worker_state = "running"
+        self._persist_health(record_tick_succeeded)
 
     def _runtime_policy(self, connection) -> dict[str, object]:
         snapshot = get_autonomy_profile(
@@ -328,124 +387,129 @@ class AutonomyWorker:
             connection.close()
 
     async def serve(self, stop: asyncio.Event) -> None:
-        while not stop.is_set():
-            try:
-                self.run_once()
-                connection = open_database(self.db_path)
+        self._record_session_started()
+        try:
+            while not stop.is_set():
+                self._record_tick_started()
                 try:
-                    runtime = self._runtime_policy(connection)
-                finally:
-                    connection.close()
-                if (
-                    self.research_worker is not None
-                    and self._cognitive_choice.get("action") == "research"
-                    and self._cognitive_choice.get("research_id") is not None
-                    and self._cognitive_choice_revision is not None
-                    and int(runtime["policy_revision"]) == self._cognitive_choice_revision
-                    and runtime["autonomy_enabled"]
-                    and int(runtime["max_research_tasks_daily"]) > 0
-                    and "cognitive_research" in runtime["allowed_categories"]
-                ):
-                    await self.research_worker.run_once(
-                        expected_profile_revision=self._cognitive_choice_revision,
-                        research_id=self._cognitive_choice.get("research_id"),
-                    )
-                connection = open_database(self.db_path)
-                try:
-                    runtime = self._runtime_policy(connection)
-                    if runtime["autonomy_enabled"]:
-                        prepare_research_shares(
+                    self.run_once()
+                    connection = open_database(self.db_path)
+                    try:
+                        runtime = self._runtime_policy(connection)
+                    finally:
+                        connection.close()
+                    if (
+                        self.research_worker is not None
+                        and self._cognitive_choice.get("action") == "research"
+                        and self._cognitive_choice.get("research_id") is not None
+                        and self._cognitive_choice_revision is not None
+                        and int(runtime["policy_revision"]) == self._cognitive_choice_revision
+                        and runtime["autonomy_enabled"]
+                        and int(runtime["max_research_tasks_daily"]) > 0
+                        and "cognitive_research" in runtime["allowed_categories"]
+                    ):
+                        await self.research_worker.run_once(
+                            expected_profile_revision=self._cognitive_choice_revision,
+                            research_id=self._cognitive_choice.get("research_id"),
+                        )
+                    connection = open_database(self.db_path)
+                    try:
+                        runtime = self._runtime_policy(connection)
+                        if runtime["autonomy_enabled"]:
+                            prepare_research_shares(
+                                connection,
+                                now=self.clock.now(),
+                                enabled=True,
+                                allowed_categories=runtime["allowed_categories"],
+                                timezone_name=self.timezone_name,
+                                channel=(
+                                    self.share_channel
+                                    if runtime["wechat_proactive_enabled"]
+                                    else None
+                                ),
+                                research_id=(
+                                    self._cognitive_choice.get("research_id")
+                                    if (
+                                        self._cognitive_choice.get("action") == "share"
+                                        and self._cognitive_choice_revision == int(runtime["policy_revision"])
+                                    )
+                                    else None
+                                ),
+                                expected_profile_revision=int(runtime["policy_revision"]),
+                            )
+                        prepare_explicit_profile_topic_shares(
                             connection,
                             now=self.clock.now(),
-                            enabled=True,
+                            enabled=bool(runtime["autonomy_enabled"]),
                             allowed_categories=runtime["allowed_categories"],
-                            timezone_name=self.timezone_name,
                             channel=(
                                 self.share_channel
                                 if runtime["wechat_proactive_enabled"]
                                 else None
                             ),
-                            research_id=(
-                                self._cognitive_choice.get("research_id")
-                                if (
-                                    self._cognitive_choice.get("action") == "share"
-                                    and self._cognitive_choice_revision == int(runtime["policy_revision"])
-                                )
-                                else None
-                            ),
-                            expected_profile_revision=int(runtime["policy_revision"]),
-                        )
-                    prepare_explicit_profile_topic_shares(
-                        connection,
-                        now=self.clock.now(),
-                        enabled=bool(runtime["autonomy_enabled"]),
-                        allowed_categories=runtime["allowed_categories"],
-                        channel=(
-                            self.share_channel
-                            if runtime["wechat_proactive_enabled"]
-                            else None
-                        ),
-                        timezone_name=self.timezone_name,
-                        expected_profile_revision=int(runtime["policy_revision"]),
-                    )
-                finally:
-                    connection.close()
-                connection = open_database(self.db_path)
-                try:
-                    runtime = self._runtime_policy(connection)
-                    policy_revision = int(runtime["policy_revision"])
-                    if (
-                        self.wechat_adapter is not None
-                        and runtime["wechat_proactive_enabled"]
-                        and runtime["autonomy_enabled"]
-                    ):
-                        await compose_pending_care_messages(
-                            self.db_path,
-                            ledger_db_path=self.model_ledger_db_path,
-                            provider=self.provider,
-                            settings=self.settings,
-                            clock=self.clock,
-                            expected_profile_revision=policy_revision,
-                        )
-                        await compose_pending_profile_topic_messages(
-                            self.db_path,
-                            ledger_db_path=self.model_ledger_db_path,
-                            provider=self.provider,
-                            settings=self.settings,
-                            clock=self.clock,
-                            expected_profile_revision=policy_revision,
-                        )
-                finally:
-                    connection.close()
-                connection = open_database(self.db_path)
-                try:
-                    runtime = self._runtime_policy(connection)
-                    if self.wechat_adapter is not None and runtime["wechat_proactive_enabled"]:
-                        await deliver_pending_wechat_outbox(
-                            connection,
-                            adapter=self.wechat_adapter,
-                            now=self.clock.now(),
-                            autonomy_enabled=bool(runtime["autonomy_enabled"]),
-                            channel_enabled=bool(runtime["wechat_proactive_enabled"]),
-                            allowed_categories=runtime["allowed_categories"],
                             timezone_name=self.timezone_name,
-                            quiet_start=str(runtime["quiet_start"]),
-                            quiet_end=str(runtime["quiet_end"]),
-                            max_messages_daily=int(runtime["max_messages_daily"]),
-                            minimum_interval_minutes=int(runtime["minimum_interval_minutes"]),
-                            budget_available_micro=self.budget_available_micro,
-                            notify_threshold=self.notify_threshold,
                             expected_profile_revision=int(runtime["policy_revision"]),
                         )
-                finally:
-                    connection.close()
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                self._record_tick_failure(exc)
-            else:
-                self._record_tick_success()
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=self.tick_seconds)
-            except TimeoutError:
-                continue
+                    finally:
+                        connection.close()
+                    connection = open_database(self.db_path)
+                    try:
+                        runtime = self._runtime_policy(connection)
+                        policy_revision = int(runtime["policy_revision"])
+                        if (
+                            self.wechat_adapter is not None
+                            and runtime["wechat_proactive_enabled"]
+                            and runtime["autonomy_enabled"]
+                        ):
+                            await compose_pending_care_messages(
+                                self.db_path,
+                                ledger_db_path=self.model_ledger_db_path,
+                                provider=self.provider,
+                                settings=self.settings,
+                                clock=self.clock,
+                                expected_profile_revision=policy_revision,
+                            )
+                            await compose_pending_profile_topic_messages(
+                                self.db_path,
+                                ledger_db_path=self.model_ledger_db_path,
+                                provider=self.provider,
+                                settings=self.settings,
+                                clock=self.clock,
+                                expected_profile_revision=policy_revision,
+                            )
+                    finally:
+                        connection.close()
+                    connection = open_database(self.db_path)
+                    try:
+                        runtime = self._runtime_policy(connection)
+                        if self.wechat_adapter is not None and runtime["wechat_proactive_enabled"]:
+                            await deliver_pending_wechat_outbox(
+                                connection,
+                                adapter=self.wechat_adapter,
+                                now=self.clock.now(),
+                                autonomy_enabled=bool(runtime["autonomy_enabled"]),
+                                channel_enabled=bool(runtime["wechat_proactive_enabled"]),
+                                allowed_categories=runtime["allowed_categories"],
+                                timezone_name=self.timezone_name,
+                                quiet_start=str(runtime["quiet_start"]),
+                                quiet_end=str(runtime["quiet_end"]),
+                                max_messages_daily=int(runtime["max_messages_daily"]),
+                                minimum_interval_minutes=int(runtime["minimum_interval_minutes"]),
+                                budget_available_micro=self.budget_available_micro,
+                                notify_threshold=self.notify_threshold,
+                                expected_profile_revision=int(runtime["policy_revision"]),
+                            )
+                    finally:
+                        connection.close()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self._record_tick_failure(exc)
+                else:
+                    self._record_tick_success()
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=self.tick_seconds)
+                except TimeoutError:
+                    continue
+        finally:
+            self._record_session_stopped()

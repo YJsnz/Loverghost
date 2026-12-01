@@ -15,6 +15,12 @@ import uvicorn
 from playwright.sync_api import Browser, expect, sync_playwright
 
 from app.auth.admin import initialize_admin
+from app.autonomy.health import (
+    record_session_started,
+    record_session_stopped,
+    record_tick_failed,
+    record_tick_started,
+)
 from app.autonomy.preferences import (
     AutonomyProfileUpdate,
     get_autonomy_profile,
@@ -267,7 +273,7 @@ def mobile_page(base_url: str):
             page.locator("#login-form button[type='submit']").click()
             expect(page.locator("#chat-view")).to_be_visible()
             page.locator("#admin-tab").click()
-            expect(page.locator("#dashboard-health")).not_to_have_text("读取中")
+            expect(page.locator("#admin-status")).to_contain_text("schema v")
             yield page, page_errors, resource_failures
         finally:
             context.close()
@@ -842,14 +848,23 @@ def test_mobile_research_readiness_does_not_probe_disabled_services(
 
 @pytest.mark.browser_e2e
 def test_mobile_dashboard_explains_sanitized_autonomy_worker_failures(mobile_server: str) -> None:
-    worker = mobile_server.app.state.autonomy_worker
-    worker.autonomy_last_error_code = "storage_error"
-    worker.autonomy_last_error_at = "2026-12-01T11:59:00+00:00"
-    worker.autonomy_consecutive_failures = 2
+    connection = open_database(mobile_server.database)
+    now = datetime(2026, 12, 1, 11, 59, tzinfo=timezone.utc)
+    try:
+        record_session_started(connection, now=now)
+        record_tick_started(connection, now=now)
+        record_tick_failed(connection, error_code="storage_error", now=now)
+        record_tick_started(connection, now=now)
+        record_tick_failed(connection, error_code="storage_error", now=now)
+        record_session_stopped(connection, now=now)
+    finally:
+        connection.close()
     with mobile_page(mobile_server) as (page, page_errors, resource_failures):
         health = page.locator("#dashboard-autonomy-health")
         expect(health).to_contain_text("连续 2 轮失败")
         expect(health).to_contain_text("存储异常")
+        expect(health).to_contain_text("服务启动 1 次")
+        expect(health).to_contain_text("已运行 2 轮")
         assert "secret" not in health.inner_text().lower()
         assert page_errors == []
         assert resource_failures == []
