@@ -7,7 +7,8 @@
 
 - **实现：** 在既有认知行为竞争中，最多每天从一条用户明确确认、普通敏感级别的兴趣记忆建立一个公开资料探索任务。只在自主研究、学习、网页读取、网页搜索、研究任务额度和 `cognitive_research` 权限同时开启时入队；一次只保留一个排队/执行中的研究任务。任务使用已有安全搜索、公开网页读取、DeepSeek 预算和证据链流程，不采集聊天原文，不猜测兴趣。
 - **后续链路：** 研究仍需先在行为竞争中获选；结论可在同一次模型调用中产生自然微信草稿，必须通过结构化校验并与结论关键词对应，随后仍需赢得分享竞争。无搜索配置、无证据、来源变更、预算/权限不足时不会产生分享；最终发送沿用授权、频率、静默和微信上下文限制。
-- **验证：** 认知种子定向 **17 passed in 1.26s**；研究与认知定向 **48 passed in 5.41s**；全量 Python 套件 **326 passed in 53.66s**；Python compileall 与 `git diff --check` 通过。
+- **代码/测试映射：** `app/cognition/discovery.py`、`app/cognition/loop.py`、`app/cognition/research.py`、`app/cognition/sharing.py`、`app/autonomy/worker.py`、`app/autonomy/intentions.py`、`app/channels/weixin.py`、`app/main.py`；综合闭环测试 `tests/e2e/test_autonomous_interest_share.py`。
+- **验证：** 认知种子定向 **17 passed in 1.26s**；研究与认知定向 **48 passed in 5.41s**；全量 Python 单元套件 **329 passed in 54.30s**；端到端 Mock 闭环 **1 passed in 0.30s**；Python compileall 与 `git diff --check` 通过。
 - **外部状态：** 本轮只用临时 SQLite 与合成数据，没有实际联网搜索、DeepSeek API 调用、微信发送或生产配置更改。用户确认已看到之前的一条微信联调消息；这只验收该次消息，不证明未来无新入站时 iLink 允许自主开新会话。iLink 上下文可复用仍受近期 owner 入站限制。
 
 ## WEIXIN-AUTONOMOUS-DELIVERY-02 待发消息等待新鲜会话上下文（本地实现完成；冷启动能力待外部协议验收，2026-12-01）
@@ -15,7 +16,7 @@
 - **实现：** 个人微信主动外发前先检查 owner 上下文是否在本地 90 秒窗口内；没有时保留待发 outbox，不占发送频率、不造失败记录。若发送前后竞态发现本地上下文刚过期，也会复原同一幂等消息为待发，并记录审计。未生成文案的草稿继续等待。
 - **触发：** 微信入站回复已明确送达后，聊天处理器会调用自主 worker 立即投递已完成的待发消息；每次仍重读当前权限、静默时段、类别、频率及预算。只尝试已生成的消息，不在这个钩子中额外请求模型。
 - **上下文时间：** 缓存时刻使用本地收到事件的时间，不用可能延迟的服务商消息创建时间。这个 90 秒仅是本地保守门槛，不是 iLink 官方寿命承诺。
-- **验证：** 微信外发/研究/主动话题定向 **63 passed in 4.76s**；Python 全量 **329 passed in 55.03s**；Python compileall、管理 JS 语法和 `git diff --check` 通过。使用 Mock adapter/临时数据库；没有真实微信发送。
+- **验证：** 微信外发/研究/主动话题定向 **63 passed in 4.76s**；Python 单元套件 **329 passed in 55.03s**；Python compileall、管理 JS 语法和 `git diff --check` 通过。使用 Mock adapter/临时数据库；没有真实微信发送。
 - **外部限制：** 有新入站后可利用该会话上下文投递排队分享；如果长时间没有新入站且缓存已过期，消息会继续等待。任意时间冷启动新会话仍 `BLOCKED_EXTERNAL`，需要确认 iLink 官方支持的主动会话机制。
 
 ## ACTIVE-EMOTION-04 / ACTIVE-TOPIC-02 本轮实施计划（2026-12-01）
