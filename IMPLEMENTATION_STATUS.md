@@ -3,6 +3,15 @@
 评估日期：2026-12-01
 范围：仓库文档、接口/事件/数据库契约、验收样例及当前本机环境。阶段状态只依据本机代码和可复现测试更新；外部能力单独标为 `BLOCKED_EXTERNAL`。本文件顶部是当前结论，下面带日期的实现记录保留历史过程；历史描述与最新状态冲突时以顶部为准。
 
+
+## AUTONOMY-OBS-01 后台自主循环故障可观测性（本地实现完成；运行时待验收，2026-12-01）
+
+- **实现：** `AutonomyWorker.serve()` 不再静默吞掉整轮异常。异常被映射成固定脱敏类别，日志仅记录类别和连续失败次数；管理总览额外提供类别、时间和连续失败数。成功 tick 清零连续失败数并保留最近一次错误供排查。启用自主循环时，连续失败会令 `/readyz` 返回 503。手机管理页显示失败类别、轮数以及后续恢复状态。没有增加模型重试、外发、数据库写入或迁移。
+- **代码/测试映射：** `app/autonomy/worker.py`、`app/main.py`、`app/admin/api.py`、`app/admin/schemas.py`、`spec/openapi.yaml`、`app/web/index.html`、`app/web/static/app.js`；`tests/unit/test_autonomy_worker_health.py` 覆盖异常类别脱敏、循环失败与恢复、readyz 和管理 API；`tests/e2e/test_mobile_workbench.py::test_mobile_dashboard_explains_sanitized_autonomy_worker_failures` 覆盖手机端提示。
+- **验证：** 聚焦后端、API、OpenAPI、Web 测试 **18 passed in 5.08s**；Python 全量测试 **352 passed in 59.33s**；手机浏览器 E2E **12 passed in 46.48s**；Python `compileall`、前端 `node --check`、`git diff --check` 通过。所有测试使用合成异常、Mock、隔离数据库；没有运行个人服务、真实模型调用、微信消息或数据库迁移。
+- **限制：** 错误状态只保存在当前 worker 进程内，服务重启后连续失败计数归零；日志不含异常正文，当前只能依据固定类别诊断。需要在目标服务器常驻运行后继续验收实际恢复、日志采集及手机实时刷新。
+
+
 ## SELF-LEARNING-02 研究资料读取失败可诊断（本地完成；公网读取受环境阻断，2026-12-01）
 
 - **实现：** `ResearchWorker` 现在持久化公开资料读取器提供的固定 `PublicReadError.code`，让 DNS、网络和内容策略失败可以区分；错误记录不包含 URL 查询内容、页面正文或密钥。失败研究不会自动重试，资料读取失败时不调用模型。

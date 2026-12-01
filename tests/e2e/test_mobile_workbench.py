@@ -28,9 +28,10 @@ ADMIN_PASSWORD = "合成浏览器验收-不含真实数据-123"
 
 
 class MobileServerAddress(str):
-    def __new__(cls, value: str, database):
+    def __new__(cls, value: str, database, app):
         instance = super().__new__(cls, value)
         instance.database = database
+        instance.app = app
         return instance
 
 
@@ -84,7 +85,7 @@ def mobile_server(tmp_path, monkeypatch) -> Iterator[str]:
         raise RuntimeError("temporary mobile E2E server did not become ready")
 
     try:
-        yield MobileServerAddress(f"http://127.0.0.1:{port}", database)
+        yield MobileServerAddress(f"http://127.0.0.1:{port}", database, app)
     finally:
         server.should_exit = True
         thread.join(timeout=10)
@@ -731,5 +732,20 @@ def test_mobile_research_readiness_does_not_probe_disabled_services(
         expect(result).to_contain_text("没有调用模型/搜索 API")
         assert probes == []
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+        assert page_errors == []
+        assert resource_failures == []
+
+
+@pytest.mark.browser_e2e
+def test_mobile_dashboard_explains_sanitized_autonomy_worker_failures(mobile_server: str) -> None:
+    worker = mobile_server.app.state.autonomy_worker
+    worker.autonomy_last_error_code = "storage_error"
+    worker.autonomy_last_error_at = "2026-12-01T11:59:00+00:00"
+    worker.autonomy_consecutive_failures = 2
+    with mobile_page(mobile_server) as (page, page_errors, resource_failures):
+        health = page.locator("#dashboard-autonomy-health")
+        expect(health).to_contain_text("连续 2 轮失败")
+        expect(health).to_contain_text("存储异常")
+        assert "secret" not in health.inner_text().lower()
         assert page_errors == []
         assert resource_failures == []

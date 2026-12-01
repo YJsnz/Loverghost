@@ -397,7 +397,12 @@ def create_app(
         autonomy_task = app.state.autonomy_worker_task
         workers_healthy = chat_task is not None and not chat_task.done()
         if autonomy_worker.enabled:
-            workers_healthy = workers_healthy and autonomy_task is not None and not autonomy_task.done()
+            workers_healthy = (
+                workers_healthy
+                and autonomy_task is not None
+                and not autonomy_task.done()
+                and autonomy_worker.autonomy_consecutive_failures == 0
+            )
         if not healthy_database or not workers_healthy:
             return JSONResponse(status_code=503, content={"status": "not_ready"})
         return {"status": "ready"}

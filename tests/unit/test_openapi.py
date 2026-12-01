@@ -121,6 +121,8 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "AutonomyProfileSnapshot" in contract["components"]["schemas"]
     assert "AutonomyProfileUpdate" in contract["components"]["schemas"]
     assert "ManagementSnapshot" in contract["components"]["schemas"]
+    assert "autonomy_worker_last_error_code" in contract["components"]["schemas"]["ManagementSnapshot"]["properties"]
+    assert "autonomy_worker_consecutive_failures" in contract["components"]["schemas"]["ManagementSnapshot"]["properties"]
     assert "ResearchEndpointCheck" in contract["components"]["schemas"]
     assert "ResearchReadinessReport" in contract["components"]["schemas"]
     assert "AuditList" in contract["components"]["schemas"]

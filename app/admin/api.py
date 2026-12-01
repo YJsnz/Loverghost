@@ -196,13 +196,16 @@ def register_admin_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> No
                 return session
             chat_task = getattr(request.app.state, "chat_worker_task", None)
             autonomy_task = getattr(request.app.state, "autonomy_worker_task", None)
-            autonomy_required = request.app.state.autonomy_worker.enabled
+            autonomy_worker = request.app.state.autonomy_worker
+            autonomy_required = autonomy_worker.enabled
+            autonomy_failures = int(autonomy_worker.autonomy_consecutive_failures)
             worker_status = {
                 "chat": bool(chat_task is not None and not chat_task.done()),
                 "autonomy": bool(
                     autonomy_required
                     and autonomy_task is not None
                     and not autonomy_task.done()
+                    and autonomy_failures == 0
                 ),
             }
             settings = request.app.state.settings
@@ -221,8 +224,13 @@ def register_admin_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> No
                 "model_provider": settings.model.provider,
                 "model_id": settings.model.model_id or "mock-v1",
                 "autonomy_configured": settings.autonomy.enabled,
-                "autonomy_enabled": bool(request.app.state.autonomy_worker.enabled),
-                "autonomy_worker_running": worker_status["autonomy"],
+                "autonomy_enabled": bool(autonomy_worker.enabled),
+                "autonomy_worker_running": bool(
+                    autonomy_required and autonomy_task is not None and not autonomy_task.done()
+                ),
+                "autonomy_worker_last_error_code": autonomy_worker.autonomy_last_error_code,
+                "autonomy_worker_last_error_at": autonomy_worker.autonomy_last_error_at,
+                "autonomy_worker_consecutive_failures": autonomy_failures,
                 "autonomy_quarantined": bool(request.app.state.restore_quarantined),
                 "learning_enabled": settings.learning.enabled,
                 "wechat_enabled": settings.channels.wechat_enabled,

@@ -194,6 +194,7 @@ const dashboardModel = document.querySelector("#dashboard-model");
 const dashboardWechat = document.querySelector("#dashboard-wechat");
 const dashboardWechatDetail = document.querySelector("#dashboard-wechat-detail");
 const dashboardAutonomy = document.querySelector("#dashboard-autonomy");
+const dashboardAutonomyHealth = document.querySelector("#dashboard-autonomy-health");
 const dashboardLearning = document.querySelector("#dashboard-learning");
 const dashboardProactive = document.querySelector("#dashboard-proactive");
 const dashboardTodayGroups = document.querySelector("#dashboard-today-groups");
@@ -1747,6 +1748,24 @@ function renderManagementDashboard(overview) {
     : !status.autonomy_configured ? "配置已关闭"
       : status.autonomy_worker_running ? "后台循环运行中"
         : status.autonomy_enabled ? "已启用，当前未运行" : "运行门控已关闭";
+  const autonomyErrorLabels = {
+    storage_error: "存储异常",
+    timeout: "处理超时",
+    local_io_error: "本地读写异常",
+    invalid_data: "数据校验异常",
+    upstream_error: "外部服务异常",
+    unexpected_error: "未分类异常",
+  };
+  const errorLabel = autonomyErrorLabels[status.autonomy_worker_last_error_code] || "未知异常";
+  if (status.autonomy_worker_consecutive_failures > 0) {
+    dashboardAutonomyHealth.textContent = `连续 ${status.autonomy_worker_consecutive_failures} 轮失败：${errorLabel}；系统会继续按周期尝试恢复。`;
+  } else if (status.autonomy_worker_last_error_code) {
+    dashboardAutonomyHealth.textContent = `最近一次异常：${errorLabel}；后续循环已恢复。`;
+  } else {
+    dashboardAutonomyHealth.textContent = status.autonomy_worker_running
+      ? "最近未记录循环异常。"
+      : "后台循环未运行。";
+  }
   dashboardLearning.textContent = `学习执行：${status.learning_enabled ? "配置已启用" : "配置已关闭"}`;
   dashboardProactive.textContent = !status.wechat_enabled || !status.wechat_proactive_enabled
     ? "外发开关已关闭"

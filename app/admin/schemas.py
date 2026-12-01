@@ -28,6 +28,16 @@ class ManagementSnapshot(AdminSchema):
     autonomy_configured: bool
     autonomy_enabled: bool
     autonomy_worker_running: bool
+    autonomy_worker_last_error_code: Literal[
+        "storage_error",
+        "timeout",
+        "local_io_error",
+        "invalid_data",
+        "upstream_error",
+        "unexpected_error",
+    ] | None
+    autonomy_worker_last_error_at: str | None
+    autonomy_worker_consecutive_failures: int = Field(ge=0)
     autonomy_quarantined: bool
     learning_enabled: bool
     wechat_enabled: bool

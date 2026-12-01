@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import logging
+import sqlite3
+from datetime import timezone
 from pathlib import Path
 
 from app.autonomy.intentions import deliver_pending_web_outbox, deliver_pending_wechat_outbox, process_due_intentions
@@ -19,6 +21,28 @@ from app.growth.learning import GrowthConflict, LearningTaskNotFound, start_lear
 from app.growth.consolidation import consolidate_due_days
 from app.settings import Settings
 from app.storage.db import open_database
+
+
+LOGGER = logging.getLogger(__name__)
+
+
+def _safe_tick_error_code(error: Exception) -> str:
+    if isinstance(error, sqlite3.Error):
+        return "storage_error"
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    if isinstance(error, OSError):
+        return "local_io_error"
+    if error.__class__.__name__ in {
+        "DeepSeekCallError",
+        "PublicReadError",
+        "WebSearchError",
+        "WeixinError",
+    }:
+        return "upstream_error"
+    if isinstance(error, ValueError):
+        return "invalid_data"
+    return "unexpected_error"
 
 
 class AutonomyWorker:
@@ -68,6 +92,27 @@ class AutonomyWorker:
         self.settings = settings
         self._cognitive_choice = {"action": "wait", "reason_code": "not_run"}
         self._cognitive_choice_revision: int | None = None
+        self.autonomy_last_error_code: str | None = None
+        self.autonomy_last_error_at: str | None = None
+        self.autonomy_consecutive_failures = 0
+
+    def _record_tick_failure(self, error: Exception) -> None:
+        self.autonomy_last_error_code = _safe_tick_error_code(error)
+        self.autonomy_last_error_at = self.clock.now().astimezone(timezone.utc).isoformat(
+            timespec="seconds"
+        )
+        self.autonomy_consecutive_failures += 1
+        if self.autonomy_consecutive_failures == 1 or self.autonomy_consecutive_failures % 10 == 0:
+            LOGGER.warning(
+                "autonomy_tick_failed",
+                extra={
+                    "error_code": self.autonomy_last_error_code,
+                    "consecutive_failures": self.autonomy_consecutive_failures,
+                },
+            )
+
+    def _record_tick_success(self) -> None:
+        self.autonomy_consecutive_failures = 0
 
     def _runtime_policy(self, connection) -> dict[str, object]:
         snapshot = get_autonomy_profile(
@@ -284,7 +329,7 @@ class AutonomyWorker:
 
     async def serve(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
-            with contextlib.suppress(Exception):
+            try:
                 self.run_once()
                 connection = open_database(self.db_path)
                 try:
@@ -394,6 +439,12 @@ class AutonomyWorker:
                         )
                 finally:
                     connection.close()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._record_tick_failure(exc)
+            else:
+                self._record_tick_success()
             try:
                 await asyncio.wait_for(stop.wait(), timeout=self.tick_seconds)
             except TimeoutError:

@@ -1655,13 +1655,16 @@ components:
         autonomy_configured: {type: boolean}
         autonomy_enabled: {type: boolean}
         autonomy_worker_running: {type: boolean}
+        autonomy_worker_last_error_code: {type: [string, 'null'], enum: [storage_error, timeout, local_io_error, invalid_data, upstream_error, unexpected_error, null]}
+        autonomy_worker_last_error_at: {type: [string, 'null'], format: date-time}
+        autonomy_worker_consecutive_failures: {type: integer, minimum: 0}
         autonomy_quarantined: {type: boolean}
         learning_enabled: {type: boolean}
         wechat_enabled: {type: boolean}
         wechat_credentials_file_present: {type: boolean}
         wechat_connected: {type: boolean}
         wechat_proactive_enabled: {type: boolean}
-      required: [runtime_seconds, active_memory_count, active_intention_count, model_provider, model_id, autonomy_configured, autonomy_enabled, autonomy_worker_running, autonomy_quarantined, learning_enabled, wechat_enabled, wechat_credentials_file_present, wechat_connected, wechat_proactive_enabled]
+      required: [runtime_seconds, active_memory_count, active_intention_count, model_provider, model_id, autonomy_configured, autonomy_enabled, autonomy_worker_running, autonomy_worker_last_error_code, autonomy_worker_last_error_at, autonomy_worker_consecutive_failures, autonomy_quarantined, learning_enabled, wechat_enabled, wechat_credentials_file_present, wechat_connected, wechat_proactive_enabled]
     AdminOverview:
       type: object
       additionalProperties: false

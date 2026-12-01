@@ -21,6 +21,7 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
     assert 'id="dashboard-memories"' in page.text
     assert 'id="dashboard-intentions"' in page.text
     assert 'id="dashboard-cost"' in page.text
+    assert 'id="dashboard-autonomy-health"' in page.text
     assert 'id="dashboard-today-groups"' in page.text
     assert 'id="dashboard-today-status"' in page.text
     assert "未标日期的事项不推断为今天" in page.text
@@ -62,7 +63,7 @@ def test_home_and_static_assets_are_served_without_authentication(tmp_path) -> N
 
     service_worker = client.get("/sw.js")
     assert service_worker.status_code == 200
-    assert 'const CACHE_NAME = "loverghost-shell-v22"' in service_worker.text
+    assert 'const CACHE_NAME = "loverghost-shell-v23"' in service_worker.text
     assert service_worker.headers["service-worker-allowed"] == "/"
     assert "url.pathname.startsWith(\"/v1/\")" in service_worker.text
     assert '"/v1/admin/overview"' not in service_worker.text

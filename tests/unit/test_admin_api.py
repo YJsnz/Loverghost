@@ -128,6 +128,8 @@ def test_admin_overview_is_authenticated_and_reports_real_database_state(tmp_pat
         assert report["management"]["wechat_enabled"] is False
         assert report["management"]["wechat_connected"] is False
         assert report["management"]["autonomy_configured"] is False
+        assert report["management"]["autonomy_worker_last_error_code"] is None
+        assert report["management"]["autonomy_worker_consecutive_failures"] == 0
         assert report["budgets"][1]["used_micro"] == 820000
         assert report["budgets"][0] == {
             "period_type": "day",
