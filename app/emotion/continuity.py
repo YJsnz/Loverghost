@@ -38,6 +38,7 @@ class AffectiveState(BaseModel):
     pulse_dominance: float = Field(ge=-0.45, le=0.45)
     last_tone: Tone
     last_event_id: str | None
+    last_source_key: str | None = None
     revision: int = Field(ge=1)
     updated_at: datetime
 
@@ -58,6 +59,7 @@ def get_affective_state(connection, *, now: datetime) -> AffectiveState:
             pulse_dominance=0.0,
             last_tone="neutral",
             last_event_id=None,
+            last_source_key=None,
             revision=1,
             updated_at=now,
         )
@@ -73,6 +75,7 @@ def get_affective_state(connection, *, now: datetime) -> AffectiveState:
         pulse_dominance=_decay(row["pulse_dominance"], 0.0, hours, 2),
         last_tone=row["last_tone"],
         last_event_id=row["last_event_id"],
+        last_source_key=row["last_source_key"],
         revision=row["revision"],
         updated_at=updated_at,
     )
@@ -93,6 +96,47 @@ def record_tone_update(
     if inserted.rowcount != 1:
         return False
 
+    _apply_tone_update(
+        connection, update=update, now=now, last_event_id=event_id,
+        last_source_key=f"chat:{event_id}",
+    )
+    return True
+
+
+def record_source_tone_update(
+    connection,
+    *,
+    source_key: str,
+    update: ToneUpdate,
+    now: datetime,
+) -> bool:
+    """Apply a tone cue once for a confirmed non-chat source."""
+    if (
+        not source_key or len(source_key) > 200
+        or any(ord(character) < 33 for character in source_key)
+    ):
+        raise ValueError("affective source key is invalid")
+    inserted = connection.execute(
+        "INSERT OR IGNORE INTO affective_sources(source_key,created_at) VALUES (?,?)",
+        (source_key, utc_text(now)),
+    )
+    if inserted.rowcount != 1:
+        return False
+    _apply_tone_update(
+        connection, update=update, now=now, last_event_id=None,
+        last_source_key=source_key,
+    )
+    return True
+
+
+def _apply_tone_update(
+    connection,
+    *,
+    update: ToneUpdate,
+    now: datetime,
+    last_event_id: str | None,
+    last_source_key: str,
+) -> None:
     current = get_affective_state(connection, now=now)
     target = TONE_TARGETS[update.tone]
     names = ("pleasure", "arousal", "dominance")
@@ -106,19 +150,19 @@ def record_tone_update(
     }
     connection.execute(
         "INSERT INTO affective_state(id,pleasure,arousal,dominance,pulse_pleasure,"
-        "pulse_arousal,pulse_dominance,last_tone,last_event_id,revision,updated_at) "
-        "VALUES (1,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+        "pulse_arousal,pulse_dominance,last_tone,last_event_id,last_source_key,revision,updated_at) "
+        "VALUES (1,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
         "pleasure=excluded.pleasure,arousal=excluded.arousal,dominance=excluded.dominance,"
         "pulse_pleasure=excluded.pulse_pleasure,pulse_arousal=excluded.pulse_arousal,"
         "pulse_dominance=excluded.pulse_dominance,last_tone=excluded.last_tone,"
-        "last_event_id=excluded.last_event_id,revision=excluded.revision,updated_at=excluded.updated_at",
+        "last_event_id=excluded.last_event_id,last_source_key=excluded.last_source_key,"
+        "revision=excluded.revision,updated_at=excluded.updated_at",
         (
             values["pleasure"], values["arousal"], values["dominance"],
             pulse["pleasure"], pulse["arousal"], pulse["dominance"], update.tone,
-            event_id, current.revision + 1, utc_text(now),
+            last_event_id, last_source_key, current.revision + 1, utc_text(now),
         ),
     )
-    return True
 
 
 def tone_guidance(state: AffectiveState) -> str:

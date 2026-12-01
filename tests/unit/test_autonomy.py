@@ -745,6 +745,40 @@ def test_stop_feedback_idempotently_blocks_action_category(tmp_path) -> None:
         ).fetchone()[0] == "reminder"
         assert connection.execute("SELECT status FROM outbox WHERE id='outbox-2'").fetchone()[0] == "cancelled"
         assert connection.execute("SELECT status FROM actions WHERE id='action-2'").fetchone()[0] == "cancelled"
+        from app.emotion.continuity import get_affective_state
+
+        affect = get_affective_state(connection, now=NOW)
+        assert affect.last_tone == "boundary"
+        assert affect.last_source_key == f"feedback:{first['id']}"
+        assert connection.execute("SELECT count(*) FROM affective_sources").fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_explicit_helpful_and_irrelevant_feedback_adjust_expression_tone(tmp_path) -> None:
+    from app.autonomy.intentions import record_feedback
+    from app.emotion.continuity import get_affective_state
+
+    database = tmp_path / "feedback-tone.db"
+    _database(database)
+    connection = open_database(database)
+    try:
+        for action_id, kind, expected_tone in (
+            ("helpful-action", "helpful", "warm"),
+            ("irrelevant-action", "irrelevant", "neutral"),
+        ):
+            connection.execute(
+                "INSERT INTO actions(id,kind,reason_code,evidence_json,decision_json,status,created_at) "
+                "VALUES (?, 'notify','test','[]',?,'sent',?)",
+                (action_id, json.dumps({"category": "cognitive_share"}), NOW.isoformat()),
+            )
+            record_feedback(
+                connection, action_id=action_id, kind=kind,
+                idempotency_key=f"key-{action_id}", now=NOW,
+            )
+            state = get_affective_state(connection, now=NOW)
+            assert state.last_tone == expected_tone
+            assert state.last_source_key.startswith("feedback:")
     finally:
         connection.close()
 

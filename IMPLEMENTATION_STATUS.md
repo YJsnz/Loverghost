@@ -14,6 +14,14 @@
 - **待验证项：** 真人读感、手机实际收达、长期主动行为的时机与价值都不能由 mock 或单条联调证明；分别记录为外部体验验收，而不宣称已具备“灵魂”或真实情感。
 - **ACTIVE-TOPIC-02 本地结果：** 已实现兴趣主题排队、DeepSeek 生成、草稿/源修订/权限/预算校验、生成后 owner-only 发送，以及主动关心消息读取当前表达状态。定向测试 **60 passed**；Python 全量 **310 passed in 53.64s**；`compileall` 与 `git diff --check` 通过。测试使用隔离 SQLite 与 Fake provider/channel，没有真实 API 调用、真实微信发送或生产库迁移。代码路径：`app/cognition/topics.py`、`app/autonomy/topic_message.py`、`app/autonomy/worker.py`、`app/autonomy/intentions.py`；测试：`tests/unit/test_profile_topic_shares.py`。无 schema 迁移。
 
+## ACTIVE-EMOTION-04 明确反馈与出站情感连续性（本地实现完成）
+
+- **实现：** schema v24 新增非聊天状态来源键，迁移保留 v23 中最新聊天事件来源。明确反馈映射为 `helpful→warm`、`irrelevant→neutral`、`disturbing/stop→boundary`；个人微信仅在 adapter 返回 `sent` 后更新温暖语气。重复来源幂等，超时/未知/失败不更新；系统没有把未回复映射成负面状态的路径。聊天/主动文案在生成前读取衰减后的状态，模型得到的只是表达提示。
+- **边界：** 这是一种有限、透明、会衰减的表达风格状态模拟，不代表系统拥有主观情感或意识。来源表只保存来源键与时间，不存聊天正文。
+- **实现路径：** `app/emotion/continuity.py`、`migrations/0024_affective_sources.sql`、`app/autonomy/intentions.py`；测试 `tests/unit/test_emotional_continuity.py`、`tests/unit/test_autonomy.py`、`tests/unit/test_profile_topic_shares.py`。
+- **验证：** 定向测试 **66 passed**；Python 全量 **313 passed in 54.52s**；`compileall` 与 `git diff --check` 通过。v23→v24 迁移在临时数据库验证。没有真实模型调用、微信发送或个人数据库迁移。
+- **外部待验收：** 真人对“更自然/更体贴”的评价需要长期交流样本；单次测试不证明自然人格或真实情感。正式服务启用仍需按用户控制台授权配置，并对个人数据库先备份后迁移。
+
 ## ACTIVE-CARE-02 日程次日回访（本地实现完成；外部效果待验收）
 
 - **实现：** 在原有明确日程的事前/当天提醒外，新增次日 10:00 回访阶段，22:00 后过期；事前阶段仍为 09:00 触发并在 22:00 过期。两阶段用独立、确定性意图 ID，重复 tick 不会创建重复项。

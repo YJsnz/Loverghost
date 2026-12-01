@@ -13,6 +13,7 @@ from app.memory.store import utc_text
 from app.autonomy.policy import NotificationContext, notification_gate
 from app.autonomy.preferences import current_profile_revision
 from app.cognition.topic_rules import explicit_profile_topic
+from app.emotion.continuity import ToneUpdate, record_source_tone_update
 
 
 INTENTION_NAMESPACE = UUID("7a8dafd0-5ac8-47b8-a717-f9de8bf7c06d")
@@ -834,6 +835,18 @@ def record_feedback(
             "INSERT INTO feedback(id,action_id,kind,created_at) VALUES (?,?,?,?)",
             (feedback_id, action_id, kind, now_text),
         )
+        feedback_tone = {
+            "helpful": "warm",
+            "irrelevant": "neutral",
+            "disturbing": "boundary",
+            "stop": "boundary",
+        }[kind]
+        record_source_tone_update(
+            connection,
+            source_key=f"feedback:{feedback_id}",
+            update=ToneUpdate(tone=feedback_tone),
+            now=now,
+        )
         positive = 1.0 if kind == "helpful" else 0.0
         negative = 0.5 if kind == "irrelevant" else (1.0 if kind in {"disturbing", "stop"} else 0.0)
         connection.execute(
@@ -1020,6 +1033,13 @@ async def deliver_pending_wechat_outbox(
             connection.execute("UPDATE outbox SET status=?,provider_message_id=?,lease_token=NULL,lease_until=NULL,updated_at=? WHERE id=? AND status='sending'",(status,provider_message_id,utc_text(now),outbox_id))
             connection.execute("UPDATE messages SET delivery_status=? WHERE id=?",(status,message_id))
             connection.execute("UPDATE actions SET status=?,decision_json=json_set(decision_json,'$.message_sent',?,'$.outcome',?) WHERE id=?",(status,status=='sent','delivered_to_personal_wechat' if status=='sent' else 'external_result_'+status,action_id))
+            if status == 'sent':
+                record_source_tone_update(
+                    connection,
+                    source_key=f"outbox:{outbox_id}",
+                    update=ToneUpdate(tone="warm"),
+                    now=now,
+                )
             connection.execute("INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,created_at) VALUES (?,?,?,?,?,?,?,?)",(str(uuid4()),'scheduler','outbox.wechat_delivered','outbox',outbox_id,message_id,status,utc_text(now)))
             connection.commit()
         except Exception:

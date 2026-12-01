@@ -18,6 +18,7 @@ from app.cognition.loop import cognitive_tick
 from app.cognition.topics import prepare_explicit_profile_topic_shares
 from app.channels.base import DeliveryResult
 from app.clock import FakeClock
+from app.emotion.continuity import ToneUpdate, get_affective_state, record_source_tone_update
 from app.providers.base import ModelResult
 from app.settings import Settings, load_settings
 from app.storage.db import migrate, open_database
@@ -186,6 +187,12 @@ def test_confirmed_interest_competes_and_creates_one_owner_message(tmp_path):
         payload = json.loads(connection.execute("SELECT payload_json FROM outbox").fetchone()[0])
         assert payload == {"category": "cognitive_share"}
         assert connection.execute("SELECT status FROM proactive_message_drafts").fetchone()[0] == "queued"
+        connection.execute("BEGIN IMMEDIATE")
+        record_source_tone_update(
+            connection, source_key="feedback:synthetic-style",
+            update=ToneUpdate(tone="warm"), now=NOW,
+        )
+        connection.commit()
         provider = FakeTopicProvider()
         assert asyncio.run(compose_pending_profile_topic_messages(
             tmp_path / "profile-topic.db",
@@ -194,6 +201,7 @@ def test_confirmed_interest_competes_and_creates_one_owner_message(tmp_path):
             clock=FakeClock(NOW),
             expected_profile_revision=revision,
         )) == 1
+        assert "语气温和亲切" in provider.requests[0].messages[0].content
         payload = json.loads(connection.execute("SELECT payload_json FROM outbox").fetchone()[0])
         assert "自主智能体研究" in payload["text"]
         assert connection.execute("SELECT status FROM proactive_message_drafts").fetchone()[0] == "generated"
@@ -203,6 +211,9 @@ def test_confirmed_interest_competes_and_creates_one_owner_message(tmp_path):
         assert adapter.messages[0][0].target_ref == "owner"
         assert connection.execute("SELECT status FROM outbox").fetchone()[0] == "sent"
         assert connection.execute("SELECT status FROM actions").fetchone()[0] == "sent"
+        affect = get_affective_state(connection, now=NOW)
+        assert affect.last_tone == "warm"
+        assert affect.last_source_key.startswith("outbox:")
     finally:
         connection.close()
 
@@ -314,6 +325,9 @@ def test_unknown_delivery_does_not_update_affective_continuity(tmp_path):
             settings=settings, clock=FakeClock(NOW), expected_profile_revision=revision,
         )) == 1
         assert _deliver(connection, FakeAdapter(status="unknown")) == 0
+        affect = get_affective_state(connection, now=NOW)
+        assert affect.revision == 1
+        assert affect.last_source_key is None
     finally:
         connection.close()
 
