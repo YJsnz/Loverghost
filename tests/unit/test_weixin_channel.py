@@ -149,6 +149,21 @@ def test_send_text_requires_a_success_acknowledgement() -> None:
     )
     assert response["message_id"] == "12345"
 
+    rejected_api = WeixinApi(
+        request_urlopen=lambda _request, *, timeout: FakeResponse({"ret": -14})
+    )
+    try:
+        asyncio.run(
+            rejected_api.send_text(
+                _credentials(), recipient="synthetic-owner-id", text="合成回复",
+                context_token=None, client_id="synthetic-client-id",
+            )
+        )
+    except WeixinError as exc:
+        assert str(exc) == "weixin_send_rejected_-14"
+    else:
+        raise AssertionError("explicit rejection code should be preserved")
+
     unknown_api = WeixinApi(
         request_urlopen=lambda _request, *, timeout: FakeResponse({})
     )
@@ -237,6 +252,127 @@ def test_inbound_only_accepts_scanned_owner_direct_messages_and_replies_in_conte
     assert api.sent[0]["context_token"] == "synthetic-context-token"
     assert api.sent[0]["text"] == "合成 Mock 回复"
     assert len(api.sent[0]["client_id"]) == len("loverghost-") + 32
+
+
+def test_proactive_send_preserves_sanitized_upstream_rejection_code() -> None:
+    api = WeixinApi(
+        request_urlopen=lambda _request, *, timeout: FakeResponse({"ret": -14})
+    )
+    adapter = WeixinChannelAdapter(api=api)
+    adapter.credentials = _credentials()
+    adapter._latest_context_token = "synthetic-context-token"
+    result = asyncio.run(adapter.send_proactive(
+        OutboundMessage(
+            message_id=UUID("6109d0cc-8256-4f6c-b1b5-7501c630a8ac"),
+            channel="personal_wechat", target_ref="owner", text="合成主动消息",
+        ),
+        "synthetic-proactive-idempotency",
+    ))
+    assert result.status == "failed"
+    assert result.error_code == "weixin_send_rejected_-14"
+
+
+def test_proactive_send_requires_an_owner_context_token(tmp_path) -> None:
+    api = FakeChannelApi()
+    adapter = WeixinChannelAdapter(tmp_path / "weixin-account.json", api=api)
+    adapter.credentials = _credentials()
+
+    result = asyncio.run(adapter.send_proactive(
+        OutboundMessage(
+            message_id=UUID("6109d0cc-8256-4f6c-b1b5-7501c630a8ad"),
+            channel="personal_wechat", target_ref="owner", text="合成主动消息",
+        ),
+        "synthetic-proactive-without-context",
+    ))
+
+    assert result.status == "failed"
+    assert result.error_code == "weixin_proactive_context_unavailable"
+    assert api.sent == []
+
+
+def test_prepare_rejection_clears_context_and_prevents_automatic_retry(tmp_path) -> None:
+    attempts = 0
+
+    def reject(_request, *, timeout):
+        nonlocal attempts
+        attempts += 1
+        return FakeResponse({"ret": -2})
+
+    api = WeixinApi(request_urlopen=reject)
+    adapter = WeixinChannelAdapter(tmp_path / "weixin-account.json", api=api)
+    adapter.credentials = _credentials()
+    adapter._latest_context_token = "synthetic-context-token"
+    message = OutboundMessage(
+        message_id=UUID("6109d0cc-8256-4f6c-b1b5-7501c630a8af"),
+        channel="personal_wechat", target_ref="owner", text="合成主动消息",
+    )
+
+    first = asyncio.run(adapter.send_proactive(message, "synthetic-ret-minus-two"))
+    second = asyncio.run(adapter.send_proactive(message, "synthetic-ret-minus-two-retry"))
+
+    assert first.status == "failed"
+    assert first.error_code == "weixin_send_rejected_-2"
+    assert second.status == "failed"
+    assert second.error_code == "weixin_proactive_context_unavailable"
+    assert adapter._latest_context_token is None
+    assert attempts == 1
+
+
+def test_proactive_send_reuses_persisted_owner_context_after_restart(tmp_path) -> None:
+    api = FakeChannelApi()
+    credentials_path = tmp_path / "weixin-account.json"
+    first = WeixinChannelAdapter(credentials_path, api=api)
+    first.credentials = _credentials()
+
+    async def handle(_message):
+        return None
+
+    first._on_inbound = handle
+    asyncio.run(first._handle_provider_message({
+        "message_id": "synthetic-inbound-id",
+        "from_user_id": "synthetic-owner-id",
+        "context_token": "synthetic-persisted-context-token",
+        "item_list": [{"type": 1, "text_item": {"text": "合成入站"}}],
+    }))
+
+    restarted = WeixinChannelAdapter(credentials_path, api=api)
+    restarted.credentials = _credentials()
+    result = asyncio.run(restarted.send_proactive(
+        OutboundMessage(
+            message_id=UUID("6109d0cc-8256-4f6c-b1b5-7501c630a8ae"),
+            channel="personal_wechat", target_ref="owner", text="合成主动消息",
+        ),
+        "synthetic-proactive-after-restart",
+    ))
+
+    assert result.status == "sent"
+    assert api.sent[-1]["context_token"] == "synthetic-persisted-context-token"
+
+
+def test_owner_message_without_context_clears_persisted_proactive_context(tmp_path) -> None:
+    api = FakeChannelApi()
+    credentials_path = tmp_path / "weixin-account.json"
+    adapter = WeixinChannelAdapter(credentials_path, api=api)
+    adapter.credentials = _credentials()
+
+    async def handle(_message):
+        return None
+
+    adapter._on_inbound = handle
+    asyncio.run(adapter._handle_provider_message({
+        "message_id": "synthetic-inbound-with-context",
+        "from_user_id": "synthetic-owner-id",
+        "context_token": "synthetic-context-token",
+        "item_list": [{"type": 1, "text_item": {"text": "合成入站"}}],
+    }))
+    asyncio.run(adapter._handle_provider_message({
+        "message_id": "synthetic-inbound-without-context",
+        "from_user_id": "synthetic-owner-id",
+        "item_list": [{"type": 1, "text_item": {"text": "合成入站"}}],
+    }))
+
+    restarted = WeixinChannelAdapter(credentials_path, api=api)
+    assert restarted._latest_context_token is None
 
 
 def test_weixin_login_persists_only_after_owner_confirmation(tmp_path) -> None:

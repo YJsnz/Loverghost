@@ -83,13 +83,17 @@ def _deliver(connection, adapter):
 
 
 class FakeAdapter:
-    def __init__(self, status="sent"):
+    def __init__(self, status="sent", error_code=None):
         self.messages = []
         self.status = status
+        self.error_code = error_code
 
     async def send_proactive(self, message, idempotency_key):
         self.messages.append((message, idempotency_key))
-        return DeliveryResult(status=self.status, mode="mock", provider_message_id="synthetic-id")
+        return DeliveryResult(
+            status=self.status, mode="mock", provider_message_id="synthetic-id",
+            error_code=self.error_code,
+        )
 
 
 class FakeTopicProvider:
@@ -333,6 +337,29 @@ def test_unknown_delivery_does_not_update_affective_continuity(tmp_path):
         affect = get_affective_state(connection, now=NOW)
         assert affect.revision == 1
         assert affect.last_source_key is None
+    finally:
+        connection.close()
+
+
+def test_rejected_delivery_code_is_persisted_as_a_safe_decision_tag(tmp_path):
+    connection = _database(tmp_path / "rejected-topic-delivery.db")
+    try:
+        settings, revision = _authorized_settings(connection)
+        _select_topic(connection)
+        prepare_explicit_profile_topic_shares(
+            connection, now=NOW, enabled=True, allowed_categories=("cognitive_share",),
+            channel="personal_wechat", timezone_name="UTC",
+        )
+        assert asyncio.run(compose_pending_profile_topic_messages(
+            tmp_path / "rejected-topic-delivery.db", provider=FakeTopicProvider(),
+            settings=settings, clock=FakeClock(NOW), expected_profile_revision=revision,
+        )) == 1
+        assert _deliver(connection, FakeAdapter(
+            status="failed", error_code="weixin_send_rejected_-14"
+        )) == 0
+        decision = json.loads(connection.execute("SELECT decision_json FROM actions").fetchone()[0])
+        assert decision["delivery_error_code"] == "weixin_send_rejected_-14"
+        assert connection.execute("SELECT status FROM outbox").fetchone()[0] == "failed"
     finally:
         connection.close()
 

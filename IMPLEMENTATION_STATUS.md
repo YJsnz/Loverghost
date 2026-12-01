@@ -27,7 +27,16 @@
 - **首次真实实验：** 使用临时数据库和合成话题调用一次 DeepSeek Flash low。服务返回 `provider_incomplete_response`，没有可交付文案，因此没有发送微信。旧适配器未保留 finish reason 与 usage，模型账本只能记 `uncertain`，按 ¥0.00636 的预留上限暂计；这不是最终账单金额。
 - **修复：** DeepSeek 适配器先校验并保留 token usage/请求 ID，再报告不完整响应；`finish_reason=length` 转为 `provider_output_limit`。聊天、日程关心和兴趣话题生成在服务商提供 usage 时按配置最高单价结算，但仍拒绝发送截断文本。兴趣话题输出上限调整到 512 token；每次 API 调用的估算硬帽仍为 ¥0.05，单次失败不自动重试。
 - **验证：** 新增 DeepSeek `length`、兴趣文案和关心文案结算用量测试；定向测试 **53 passed**；Python 全量 **316 passed in 54.39s**；`compileall` 和 `git diff --check` 通过。使用 Fake transport/provider，无网络请求。
-- **下一步：** 在累计授权 ¥2 内使用新上限再做一次真实生成；仅检查通过后才向 owner 微信发一条联调消息。若再次不完整/不合规则停止，不发送。
+- **后续真实实验（2026-12-01）：** 修复后真实 DeepSeek Flash low 生成成功，文本为“主动消息这事挺像抛接球，太使劲显得刻意，太轻又怕接不住。你觉得什么样的开场最让人想顺口接一句？”，服务商 usage 为 prompt 192 / completion 101，按配置价格结算 ¥0.001788。没有保存或输出隐藏思维链。
+- **费用状态：** 首次不完整请求没有 usage，¥0.00636 预留仍记为 `uncertain`；第二笔成功请求实际 ¥0.001788。保守合计（已知实际 + 未知预留）¥0.008148，低于 ¥2 授权上限；不能把未知预留说成最终账单金额。
+
+## WEIXIN-AUTONOMOUS-DELIVERY-01 主动发送会话上下文（本地修复完成；外部验证待上下文）
+
+- **外部失败记录：** 三次获准的 iLink 联调请求均收到明确 `ret=-2` 拒绝；前两次没有传上下文 token，第三次带了从 owner 私聊入站数据取得的 token。都没有成功应答或消息 ID，微信未确认收到任何测试消息。错误码已脱敏，不输出账号令牌、上下文令牌或聊天正文。
+- **协议核对与原因状态：** 腾讯 [iLink 协议文档](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md) 的 sendMessage 示例包含 `context_token`，并建议回复时回传入站 token；文档没有规定 token 生命周期，也没有给出 `ret=-2` 错误对照表。因此“缺少或过期 token”仍是可能原因，不能当成已确认根因。带入站 token 仍被拒，当前发送链路为 `BLOCKED_EXTERNAL`。
+- **本地修复：** 仅从已验证的 owner 私聊入站事件读取 token，使用同目录、Windows 当前用户 ACL 限制的原子文件跨进程保存；重启后发送时才惰性读取。没有 token 时不调用外部发送 API；新的 owner 入站若不带 token 会清除旧缓存。`ret=-2` 后也清除缓存，避免重复用可能失效的上下文重发。群聊和其他发送目标不写入缓存。
+- **验证：** 微信通道/主动话题/自主调度定向测试 **47 passed in 6.73s**；Python 全量 **322 passed in 54.09s**；`compileall`、管理 JS `node --check`、`git diff --check` 通过。全部外部通道单测使用合成 token 和临时目录。
+- **后续限制：** 适配器在一个 `ret=-2` 后清除可能失效的 token，不自动重试或改发第二条消息。现有 cache 只保存收到过的上下文，不能刷新 token；当前 token 虽已清除，需要用户在微信发一条新消息后才能做下一次且仅一次诊断。即使之后服务商 ACK 成功，也仍需确认手机端实际可见送达。
 
 ## ACTIVE-CARE-02 日程次日回访（本地实现完成；外部效果待验收）
 

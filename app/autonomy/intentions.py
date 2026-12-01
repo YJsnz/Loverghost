@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any
@@ -21,6 +22,15 @@ OUTBOX_MESSAGE_NAMESPACE = UUID("aa4e7805-e2db-4a37-968e-25ad9f5e9256")
 ACTIVE_STATUSES = ("proposed", "ready", "running", "waiting", "blocked", "paused")
 TERMINAL_STATUSES = ("succeeded", "failed", "cancelled", "expired")
 _TERMINAL_SQL = ",".join(f"'{status}'" for status in TERMINAL_STATUSES)
+_SAFE_DELIVERY_ERROR = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
+
+
+def _safe_delivery_error_code(value: object) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str) and _SAFE_DELIVERY_ERROR.fullmatch(value):
+        return value
+    return "channel_error"
 
 
 class IntentionConflict(ValueError):
@@ -1025,14 +1035,16 @@ async def deliver_pending_wechat_outbox(
             result=await adapter.send_proactive(OutboundMessage(message_id=UUID(message_id),channel='personal_wechat',target_ref='owner',text=message_text),outbox_id)
             status=result.status
             provider_message_id=result.provider_message_id
+            delivery_error_code=_safe_delivery_error_code(result.error_code)
         except Exception:
             status='unknown'
             provider_message_id=None
+            delivery_error_code='channel_exception'
         connection.execute('BEGIN IMMEDIATE')
         try:
             connection.execute("UPDATE outbox SET status=?,provider_message_id=?,lease_token=NULL,lease_until=NULL,updated_at=? WHERE id=? AND status='sending'",(status,provider_message_id,utc_text(now),outbox_id))
             connection.execute("UPDATE messages SET delivery_status=? WHERE id=?",(status,message_id))
-            connection.execute("UPDATE actions SET status=?,decision_json=json_set(decision_json,'$.message_sent',?,'$.outcome',?) WHERE id=?",(status,status=='sent','delivered_to_personal_wechat' if status=='sent' else 'external_result_'+status,action_id))
+            connection.execute("UPDATE actions SET status=?,decision_json=json_set(decision_json,'$.message_sent',?,'$.outcome',?,'$.delivery_error_code',?) WHERE id=?",(status,status=='sent','delivered_to_personal_wechat' if status=='sent' else 'external_result_'+status,delivery_error_code,action_id))
             if status == 'sent':
                 record_source_tone_update(
                     connection,
