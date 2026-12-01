@@ -6,7 +6,12 @@ import time
 from fastapi import FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse
 
-from app.admin.schemas import AdminOverview, AuditList, AuditRecord
+from app.admin.schemas import (
+    AdminOverview,
+    AuditList,
+    AuditRecord,
+    ResearchReadinessReport,
+)
 from app.admin.service import ExportTooLarge, build_data_export, get_overview, list_audit
 from app.admin.server_policy import (
     ServerPolicyConflict,
@@ -17,6 +22,7 @@ from app.admin.server_policy import (
     server_policy_capabilities,
     update_server_policy,
 )
+from app.admin.research_readiness import build_research_readiness
 from app.autonomy.preferences import (
     AutonomyProfileConflict,
     AutonomyProfileSnapshot,
@@ -33,6 +39,35 @@ MAX_EXPORT_BYTES = 25 * 1024 * 1024
 
 
 def register_admin_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> None:
+    @app.post(
+        "/v1/admin/research-readiness/check",
+        response_model=ResearchReadinessReport,
+        summary="显式检查自主研究配置与固定服务主机 TLS 连通性",
+    )
+    def admin_research_readiness(
+        request: Request, response: Response
+    ) -> ResearchReadinessReport | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            if not request_csrf_is_valid(session, request):
+                return error_response(403, "csrf_invalid", "CSRF 令牌无效")
+            report = build_research_readiness(
+                settings=request.app.state.settings,
+                personal_profile=get_autonomy_profile(
+                    connection,
+                    settings=request.app.state.settings,
+                    restore_quarantined=bool(request.app.state.restore_quarantined),
+                ),
+                restore_quarantined=bool(request.app.state.restore_quarantined),
+            )
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return report
+
     @app.get(
         "/v1/admin/server-policy",
         response_model=ServerPolicySnapshot,

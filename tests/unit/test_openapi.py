@@ -34,6 +34,7 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
         ("/v1/admin/overview", "get"),
         ("/v1/admin/server-policy", "get"),
         ("/v1/admin/server-policy", "put"),
+        ("/v1/admin/research-readiness/check", "post"),
         ("/v1/admin/autonomy-profile", "get"),
         ("/v1/admin/autonomy-profile", "put"),
         ("/v1/admin/audit", "get"),
@@ -120,6 +121,8 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "AutonomyProfileSnapshot" in contract["components"]["schemas"]
     assert "AutonomyProfileUpdate" in contract["components"]["schemas"]
     assert "ManagementSnapshot" in contract["components"]["schemas"]
+    assert "ResearchEndpointCheck" in contract["components"]["schemas"]
+    assert "ResearchReadinessReport" in contract["components"]["schemas"]
     assert "AuditList" in contract["components"]["schemas"]
     assert "PersonalDataExport" in contract["components"]["schemas"]
     assert "LifeReviewRequest" in contract["components"]["schemas"]

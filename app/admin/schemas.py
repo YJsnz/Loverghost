@@ -49,6 +49,35 @@ class AdminOverview(AdminSchema):
     management: ManagementSnapshot
 
 
+class ResearchEndpointCheck(AdminSchema):
+    state: Literal["not_checked", "disabled", "missing_key", "mock", "connected", "blocked"]
+    error_code: str | None = Field(default=None, max_length=80)
+
+
+class ResearchReadinessReport(AdminSchema):
+    server_autonomy_enabled: bool
+    server_research_allowed: bool
+    personal_autonomy_enabled: bool
+    personal_research_allowed: bool
+    research_quota_available: bool
+    learning_enabled: bool
+    web_read_enabled: bool
+    web_search_enabled: bool
+    model_provider: Literal["mock", "deepseek"]
+    model_id: str = Field(min_length=1, max_length=120)
+    model_key_configured: bool
+    model_endpoint: ResearchEndpointCheck
+    source_endpoint: ResearchEndpointCheck
+    search_key_configured: bool
+    search_endpoint: ResearchEndpointCheck
+    model_budget_available: bool
+    live_background_research_ready: bool
+    autonomous_source_discovery_ready: bool
+    model_api_called: Literal[False] = False
+    search_api_called: Literal[False] = False
+    http_request_sent: Literal[False] = False
+
+
 class AuditRecord(AdminSchema):
     id: str
     actor: str

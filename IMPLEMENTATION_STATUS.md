@@ -11,6 +11,13 @@
 - **真实来源试跑：** 只使用合成兴趣和临时数据库读取公开论文页；安全读取器拒绝了当前环境解析出的非公网地址，记录 `non_public_address` 并阻止后续模型调用。DeepSeek 预留/实际费用均为 **¥0**，微信发送 **0**。没有绕过 SSRF 地址限制，也没有重试该失败研究。
 - **外部限制：** 真实公网读取与 DeepSeek 研究仍 `BLOCKED_EXTERNAL`；联网搜索未启用/未配置搜索密钥。Mock E2E 验证了有证据结论到 owner 微信适配器的完整本地路径，但未证明本机真实联网或本次真实手机送达。iLink 外发仍需有效的新鲜 owner 上下文。
 
+## SELF-LEARNING-03 手机端自主研究就绪诊断（本地实现完成；真实服务连通性待点击验收，2026-12-01）
+
+- **实现：** 新增管理员登录与 CSRF 保护的 `POST /v1/admin/research-readiness/check` 及手机管理页按钮。只有服务器/个人自主研究权限、研究任务额度、学习开关和预算总闸全部开放时，才对 DeepSeek、Brave 和公开资料基线 `example.org` 做公网 DNS 校验与 TLS 握手；否则不探测网络。不会发 HTTP 请求、调用模型/搜索 API、读取网页、写入业务状态或修改权限。仅显示密钥存在性，不验证密钥有效性。
+- **代码/测试映射：** `app/admin/research_readiness.py`、`app/admin/api.py`、`app/admin/schemas.py`、`app/web/index.html`、`app/web/static/app.js`、`spec/openapi.yaml`；`tests/unit/test_research_readiness.py`、`tests/unit/test_openapi.py`、`tests/unit/test_web.py`、`tests/e2e/test_mobile_workbench.py`。
+- **验证：** Python 3.12 全量单测 **341 passed in 57.80s**；手机浏览器 E2E **11 passed in 45.36s**；`node --check`（管理 JS 与 Service Worker）、`compileall`、`git diff --check` 通过。测试使用隔离数据库、合成密钥和 Fake DNS/TLS；无数据库迁移、模型费用或真实微信消息。
+- **限制：** 没有从本轮代码测试推断真实主机能连接；只有管理员在手机端点击后才会执行真实 DNS/TLS 探测。TLS 可达不等同 DeepSeek/Brave 密钥有效、实际 HTTP 读取/搜索成功或微信送达。`example.org` 仅是公开来源网络基线，不代表所有网页域名都可访问。没有启动/改动运行中的个人服务配置。
+
 ## SELF-LEARNING-01 兴趣驱动的自主资料探索（本地实现完成；真实闭环待运行验收，2026-12-01）
 
 - **实现：** 在既有认知行为竞争中，最多每天从一条用户明确确认、普通敏感级别的兴趣记忆建立一个公开资料探索任务。只在自主研究、学习、网页读取、网页搜索、研究任务额度和 `cognitive_research` 权限同时开启时入队；一次只保留一个排队/执行中的研究任务。任务使用已有安全搜索、公开网页读取、DeepSeek 预算和证据链流程，不采集聊天原文，不猜测兴趣。

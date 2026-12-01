@@ -707,3 +707,29 @@ def test_mobile_autonomy_revocation_cancels_pending_outbound_action(
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
         assert page_errors == []
         assert resource_failures == []
+
+
+@pytest.mark.browser_e2e
+def test_mobile_research_readiness_does_not_probe_disabled_services(
+    mobile_server: str, monkeypatch,
+) -> None:
+    from app.admin import research_readiness
+
+    probes = []
+    monkeypatch.setattr(
+        research_readiness,
+        "probe_public_https",
+        lambda host: probes.append(host),
+    )
+    with mobile_page(mobile_server) as (page, page_errors, resource_failures):
+        page.locator("#admin-tab").click()
+        page.locator("#check-research-readiness").click()
+        result = page.locator("#research-readiness-status")
+        expect(result).to_contain_text("后台研究：未就绪")
+        expect(result).to_contain_text("权限未启用")
+        expect(result).to_contain_text("Mock 模式")
+        expect(result).to_contain_text("没有调用模型/搜索 API")
+        assert probes == []
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+        assert page_errors == []
+        assert resource_failures == []

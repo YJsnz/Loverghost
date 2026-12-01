@@ -146,6 +146,8 @@ const serverWebSearchEnabledInput = document.querySelector("#server-web-search-e
 const serverSearchCapability = document.querySelector("#server-search-capability");
 const serverSearchDailyLimitInput = document.querySelector("#server-search-daily-limit");
 const serverSearchMonthlyLimitInput = document.querySelector("#server-search-monthly-limit");
+const checkResearchReadinessButton = document.querySelector("#check-research-readiness");
+const researchReadinessStatus = document.querySelector("#research-readiness-status");
 const serverDailyBudgetInput = document.querySelector("#server-daily-budget");
 const serverMonthlyBudgetInput = document.querySelector("#server-monthly-budget");
 const serverMaxMessagesInput = document.querySelector("#server-max-messages");
@@ -2113,6 +2115,54 @@ async function loadServerPolicy() {
   setServerPolicyStatus("");
 }
 
+function endpointReadinessText(endpoint) {
+  if (endpoint.state === "connected") return "公网 TLS 可达";
+  if (endpoint.state === "blocked") return `网络受阻（${endpoint.error_code || "未知原因"}）`;
+  if (endpoint.state === "missing_key") return "缺少服务器密钥";
+  if (endpoint.state === "mock") return "当前使用 Mock 模型";
+  if (endpoint.state === "disabled") return "权限未启用，未探测";
+  return "未探测";
+}
+
+function renderResearchReadiness(report) {
+  const modelCredential = report.model_provider === "mock"
+    ? "Mock 模式"
+    : report.model_key_configured ? "已发现密钥（未验证有效性）" : "未配置密钥";
+  const searchCredential = report.search_key_configured ? "已发现密钥" : "未配置密钥";
+  const lines = [
+    `后台研究：${report.live_background_research_ready ? "就绪" : "未就绪"}`,
+    `自主发现来源：${report.autonomous_source_discovery_ready ? "就绪" : "未就绪"}`,
+    `研究授权：服务器 ${report.server_autonomy_enabled && report.server_research_allowed ? "已开" : "未开"}；个人 ${report.personal_autonomy_enabled && report.personal_research_allowed && report.research_quota_available ? "已开" : "未开/无额度"}`,
+    `模型：${report.model_provider} / ${report.model_id}；${modelCredential}；${endpointReadinessText(report.model_endpoint)}`,
+    `资料读取：${report.web_read_enabled ? endpointReadinessText(report.source_endpoint) : "权限未启用"}`,
+    `Brave 搜索：${report.web_search_enabled ? `${searchCredential}；${endpointReadinessText(report.search_endpoint)}` : "权限未启用"}`,
+    `预算：${report.model_budget_available ? "可用" : "未配置或为零"}`,
+    "本次只做 DNS/TLS 检查；没有调用模型/搜索 API、没有发送 HTTP 请求。",
+  ];
+  researchReadinessStatus.textContent = lines.join("\n");
+  researchReadinessStatus.hidden = false;
+  researchReadinessStatus.classList.toggle(
+    "is-error",
+    !report.live_background_research_ready,
+  );
+}
+
+async function checkResearchReadiness() {
+  checkResearchReadinessButton.disabled = true;
+  researchReadinessStatus.hidden = false;
+  researchReadinessStatus.textContent = "正在检查已启用服务的 DNS 与 TLS……";
+  researchReadinessStatus.classList.remove("is-error");
+  try {
+    const report = await memoryRequest("/v1/admin/research-readiness/check", { method: "POST" });
+    renderResearchReadiness(report);
+  } catch (error) {
+    researchReadinessStatus.textContent = error.message || "研究环境检查失败。";
+    researchReadinessStatus.classList.add("is-error");
+  } finally {
+    checkResearchReadinessButton.disabled = false;
+  }
+}
+
 async function saveServerPolicy(event) {
   event.preventDefault();
   if (!currentServerPolicy) return;
@@ -3693,6 +3743,7 @@ refreshServerPolicyButton.addEventListener("click", () => {
     setServerPolicyStatus(error.message || "服务器总上限读取失败。", "error");
   });
 });
+checkResearchReadinessButton.addEventListener("click", () => void checkResearchReadiness());
 serverPolicyForm.addEventListener("submit", (event) => void saveServerPolicy(event));
 autonomyProfileForm.addEventListener("submit", (event) => void saveAutonomyProfile(event));
 exportAdminButton.addEventListener("click", () => void exportAdminData());

@@ -298,6 +298,36 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /v1/admin/research-readiness/check:
+    post:
+      summary: Check research configuration and fixed-host DNS/TLS reachability
+      description: Requires administrator session and CSRF. Performs no HTTP request, model/search API call, or persistent write. Network probes are skipped unless all research permissions and budget gates are open.
+      security:
+      - sessionCookie: []
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200':
+          description: Readiness diagnostics; key presence does not validate key correctness
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResearchReadinessReport'}
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '403':
+          description: CSRF token mismatch
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
   /v1/admin/autonomy-profile:
     get:
       summary: Read effective autonomy preferences and server limits
@@ -1647,6 +1677,39 @@ components:
         model_calls: {type: object, additionalProperties: {type: integer, minimum: 0}}
         management: {$ref: '#/components/schemas/ManagementSnapshot'}
       required: [status, schema_version, restore_quarantined, workers, budgets, events, outbox, tool_runs, model_calls, management]
+    ResearchEndpointCheck:
+      type: object
+      additionalProperties: false
+      properties:
+        state: {type: string, enum: [not_checked, disabled, missing_key, mock, connected, blocked]}
+        error_code: {type: [string, 'null'], maxLength: 80}
+      required: [state]
+    ResearchReadinessReport:
+      type: object
+      additionalProperties: false
+      properties:
+        server_autonomy_enabled: {type: boolean}
+        server_research_allowed: {type: boolean}
+        personal_autonomy_enabled: {type: boolean}
+        personal_research_allowed: {type: boolean}
+        research_quota_available: {type: boolean}
+        learning_enabled: {type: boolean}
+        web_read_enabled: {type: boolean}
+        web_search_enabled: {type: boolean}
+        model_provider: {type: string, enum: [mock, deepseek]}
+        model_id: {type: string, minLength: 1, maxLength: 120}
+        model_key_configured: {type: boolean}
+        model_endpoint: {$ref: '#/components/schemas/ResearchEndpointCheck'}
+        source_endpoint: {$ref: '#/components/schemas/ResearchEndpointCheck'}
+        search_key_configured: {type: boolean}
+        search_endpoint: {$ref: '#/components/schemas/ResearchEndpointCheck'}
+        model_budget_available: {type: boolean}
+        live_background_research_ready: {type: boolean}
+        autonomous_source_discovery_ready: {type: boolean}
+        model_api_called: {type: boolean, const: false}
+        search_api_called: {type: boolean, const: false}
+        http_request_sent: {type: boolean, const: false}
+      required: [server_autonomy_enabled, server_research_allowed, personal_autonomy_enabled, personal_research_allowed, research_quota_available, learning_enabled, web_read_enabled, web_search_enabled, model_provider, model_id, model_key_configured, model_endpoint, source_endpoint, search_key_configured, search_endpoint, model_budget_available, live_background_research_ready, autonomous_source_discovery_ready]
     ServerPolicy:
       type: object
       additionalProperties: false
