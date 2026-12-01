@@ -1924,6 +1924,8 @@ components:
         predicate: {type: string}
         object: {type: object}
         source_event_id: {type: [string, 'null']}
+        evidence_event_ids: {type: array, items: {type: string}, maxItems: 50}
+        evidence_count: {type: integer, minimum: 0}
         explicit: {type: boolean}
         confidence: {type: number}
         importance: {type: number}
@@ -1935,7 +1937,7 @@ components:
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         revision: {type: integer, minimum: 1}
-      required: [id, type, subject, predicate, object, source_event_id, explicit, confidence, importance, valid_from, valid_to, expires_at, status, supersedes, created_at, updated_at, revision]
+      required: [id, type, subject, predicate, object, source_event_id, evidence_event_ids, evidence_count, explicit, confidence, importance, valid_from, valid_to, expires_at, status, supersedes, created_at, updated_at, revision]
     DeletionPreviewResponse:
       type: object
       additionalProperties: false

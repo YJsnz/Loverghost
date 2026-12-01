@@ -17,6 +17,13 @@
 - **T18 短时冒烟：** `.venv\Scripts\python.exe -m app.cli mock-soak --duration-seconds 5 --interval-seconds 0.5` 在 Windows 11 临时数据库运行 5.016 秒；Mock 完成 **10**，幂等重放 **10**，重复 **0**，异常 **0**，p95 **31 ms**，峰值工作集约 **45.65 MB**，外部调用 0。
 - **验收状态：** T20 本地固定集 `PASS`。短测 T18 仍为 `BLOCKED_EXTERNAL`：环境不是受限 2 GiB Linux，时长也未达到 72 小时（目标 259200 秒）；Windows 短测不得替代目标环境长测。没有启动常驻服务、真实模型调用、微信发送或生产数据库读写。
 
+## MEMORY-CONSOLIDATION-01 明确事实精确去重（本地实现完成；语义归并仍待开发，2026-12-01）
+
+- **实现：** 同 type/subject/predicate/规范化 JSON 值、明确来源的 active/proposed 记忆复用原记录；每个新来源以现有 event→memory 依赖关系保留，并记录 `memory.evidence_added` 审计。记忆 API 返回来源 ID（最多 50 个）与总数，手机记忆卡片显示来源数。删除预览与确认会把所有合并来源纳入范围；只删除记忆时对全部证据来源写入重新提取抑制。无新增 migration。
+- **边界：** 仅完全一致去重；不同值、近义表达、非明确候选不合并，候选仍需人工确认，不会自动激活。已有历史重复项不会被本功能追溯修改；一般生活记忆整合和冲突澄清仍未完成。
+- **代码/测试映射：** `app/memory/store.py`、`app/memory/deletion.py`、`app/memory/schemas.py`、`app/web/static/app.js`、`spec/openapi.yaml`；`tests/unit/test_memory.py` 覆盖重复来源、冲突保留、两种删除范围和 API；`tests/e2e/test_mobile_workbench.py::test_mobile_memory_card_shows_consolidated_source_count` 验证手机展示。
+- **验证：** 定向记忆/API/OpenAPI/Web 测试 **37 passed in 8.21s**；Python 全量单测 **356 passed in 59.31s**；移动端 E2E 串行复跑 **13 passed in 52.28s**，新记忆卡片测试 **1 passed in 4.14s**。一次并行全套浏览器运行出现既有临时服务器 teardown 超时，单项和串行全套复跑通过，未确认根因。`compileall`、JS `node --check`、`git diff --check` 通过。测试使用合成事件与隔离 SQLite；无模型/网络、迁移或微信外发。
+
 
 ## SELF-LEARNING-02 研究资料读取失败可诊断（本地完成；公网读取受环境阻断，2026-12-01）
 

@@ -8,6 +8,7 @@ import socket
 import threading
 import time
 from zoneinfo import ZoneInfo
+from uuid import uuid4
 
 import pytest
 import uvicorn
@@ -20,6 +21,7 @@ from app.autonomy.preferences import (
     update_autonomy_profile,
 )
 from app.main import create_app
+from app.memory.store import propose_memory
 from app.settings import load_settings
 from app.storage.db import migrate, open_database
 
@@ -651,6 +653,53 @@ def test_mobile_growth_panel_can_preview_only_manually_approved_skill(
         expect(output).to_have_text("<img src=x onerror=alert(1)> Hello <b>world</b>")
         expect(output.locator("img, b")).to_have_count(0)
         expect(skill).to_contain_text("输入和结果不会保存")
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+        assert page_errors == []
+        assert resource_failures == []
+
+
+@pytest.mark.browser_e2e
+def test_mobile_memory_card_shows_consolidated_source_count(mobile_server: str) -> None:
+    now = datetime.now(timezone.utc)
+    timestamp = now.isoformat()
+    connection = open_database(mobile_server.database)
+    try:
+        event_ids = [str(uuid4()), str(uuid4())]
+        for index, event_id in enumerate(event_ids):
+            connection.execute(
+                "INSERT INTO events(id,kind,source,dedupe_key,occurred_at,received_at,"
+                "correlation_id,payload_json,status) "
+                "VALUES (?,'message.received','test',?,?,?,?,?,'done')",
+                (
+                    event_id,
+                    f"synthetic-memory-evidence-{index}",
+                    timestamp,
+                    timestamp,
+                    str(uuid4()),
+                    '{"synthetic":true}',
+                ),
+            )
+            propose_memory(
+                connection,
+                memory_type="profile",
+                subject="user",
+                predicate="preference",
+                object_value={"value": "合成测试偏好"},
+                source_event_id=event_id,
+                explicit=True,
+                confidence=1.0,
+                importance=0.5,
+                now=now,
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with mobile_page(mobile_server) as (page, page_errors, resource_failures):
+        page.locator("#memory-tab").click()
+        card = page.locator("#memory-list .memory-card")
+        expect(card).to_have_count(1)
+        expect(card).to_contain_text("有 2 个来源事件")
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
         assert page_errors == []
         assert resource_failures == []

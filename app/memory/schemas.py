@@ -95,6 +95,8 @@ class MemoryRecord(StrictModel):
     predicate: str
     object: dict[str, Any]
     source_event_id: str | None
+    evidence_event_ids: list[str] = Field(max_length=50)
+    evidence_count: int = Field(ge=0)
     explicit: bool
     confidence: float
     importance: float

@@ -151,6 +151,41 @@ def propose_memory(
         ).fetchone()
         if suppressed is not None:
             return None
+    object_json = _json_object(object_value)
+    if explicit:
+        timestamp = utc_text(now)
+        existing = connection.execute(
+            "SELECT id,source_event_id FROM memories WHERE type=? AND subject=? AND predicate=? "
+            "AND object_json=? AND explicit=1 AND status IN ('active','proposed') "
+            "AND (expires_at IS NULL OR expires_at>?) "
+            "AND (valid_from IS NULL OR valid_from<=?) "
+            "AND (valid_to IS NULL OR valid_to>?) "
+            "ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END,created_at,id LIMIT 1",
+            (memory_type, subject, predicate, object_json, timestamp, timestamp, timestamp),
+        ).fetchone()
+        if existing is not None:
+            if source_event_id is not None:
+                cursor = connection.execute(
+                    "INSERT OR IGNORE INTO dependencies(parent_type,parent_id,child_type,child_id) "
+                    "VALUES ('event',?,'memory',?)",
+                    (source_event_id, existing["id"]),
+                )
+                if cursor.rowcount:
+                    connection.execute(
+                        "INSERT INTO audit_log(id,actor,operation,object_type,object_id,"
+                        "correlation_id,result,created_at) VALUES (?,?,?,?,?,?,?,?)",
+                        (
+                            str(uuid4()),
+                            "system",
+                            "memory.evidence_added",
+                            "memory",
+                            existing["id"],
+                            str(uuid4()),
+                            "success",
+                            timestamp,
+                        ),
+                    )
+            return existing["id"]
     value = memory_id or str(uuid4())
     _insert_memory(
         connection,
@@ -184,7 +219,24 @@ def propose_memory(
     return value
 
 
-def _row_to_memory(row: sqlite3.Row) -> dict[str, Any]:
+def _memory_evidence(connection: sqlite3.Connection, row: sqlite3.Row) -> tuple[list[str], int]:
+    source_ids = {
+        item[0]
+        for item in connection.execute(
+            "SELECT parent_id FROM dependencies WHERE parent_type='event' "
+            "AND child_type='memory' AND child_id=? ORDER BY parent_id",
+            (row["id"],),
+        )
+    }
+    if row["source_event_id"]:
+        source_ids.add(row["source_event_id"])
+    primary = row["source_event_id"]
+    ordered = ([primary] if primary else []) + sorted(source_ids - ({primary} if primary else set()))
+    return ordered[:50], len(source_ids)
+
+
+def _row_to_memory(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    evidence_ids, evidence_count = _memory_evidence(connection, row)
     return {
         "id": row["id"],
         "type": row["type"],
@@ -192,6 +244,8 @@ def _row_to_memory(row: sqlite3.Row) -> dict[str, Any]:
         "predicate": row["predicate"],
         "object": json.loads(row["object_json"]),
         "source_event_id": row["source_event_id"],
+        "evidence_event_ids": evidence_ids,
+        "evidence_count": evidence_count,
         "explicit": bool(row["explicit"]),
         "confidence": row["confidence"],
         "importance": row["importance"],
@@ -208,7 +262,7 @@ def _row_to_memory(row: sqlite3.Row) -> dict[str, Any]:
 
 def get_memory(connection: sqlite3.Connection, memory_id: str) -> dict[str, Any] | None:
     row = connection.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
-    return None if row is None else _row_to_memory(row)
+    return None if row is None else _row_to_memory(connection, row)
 
 
 def list_memories(
@@ -262,7 +316,7 @@ def list_memories(
         sql += " LIMIT ?"
         parameters.append(1000 if tokens else limit)
     rows = list(connection.execute(sql, parameters))
-    records = [_row_to_memory(row) for row in rows]
+    records = [_row_to_memory(connection, row) for row in rows]
     if tokens:
         token_set = set(tokens)
         now_dt = now.astimezone(timezone.utc)
@@ -389,6 +443,7 @@ def review_memory(
         )
         connection.commit()
         return _row_to_memory(
+            connection,
             connection.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
         )
     except Exception:
@@ -454,6 +509,7 @@ def correct_memory(
         )
         connection.commit()
         return _row_to_memory(
+            connection,
             connection.execute("SELECT * FROM memories WHERE id=?", (new_id,)).fetchone()
         )
     except Exception:

@@ -382,9 +382,12 @@ function renderMemory(memory) {
   const type = document.createElement("span");
   type.textContent = memory.type;
   const source = document.createElement("span");
-  source.textContent = memory.source_event_id
-    ? `来源事件 ${memory.source_event_id.slice(0, 8)}`
-    : "来源：你在记忆页添加或更正";
+  const evidenceIds = Array.isArray(memory.evidence_event_ids) ? memory.evidence_event_ids : [];
+  source.textContent = memory.evidence_count > 1
+    ? `有 ${memory.evidence_count} 个来源事件（${evidenceIds.slice(0, 3).map((id) => id.slice(0, 8)).join("、")}${memory.evidence_count > evidenceIds.length ? "…" : ""}）`
+    : memory.source_event_id
+      ? `来源事件 ${memory.source_event_id.slice(0, 8)}`
+      : "来源：你在记忆页添加或更正";
   meta.append(type, source);
   item.append(meta);
 

@@ -20,6 +20,7 @@ from app.memory.deletion import (
 from app.memory.store import (
     MemoryConflict,
     correct_memory,
+    get_memory,
     list_memories,
     propose_memory,
     review_memory,
@@ -75,6 +76,136 @@ def test_extractor_only_accepts_explicit_non_sensitive_memory_requests() -> None
         "preference",
         {"value": "青绿色的清晨"},
     )
+
+
+def _add_explicit_memory_event(database, *, text: str, idempotency_key: str) -> str:
+    connection = open_database(database)
+    try:
+        event = enqueue_message(
+            connection,
+            conversation_id="primary",
+            text=text,
+            idempotency_key=idempotency_key,
+            now=NOW,
+        )
+        event_id = event.event_id
+    finally:
+        connection.close()
+    assert asyncio.run(ChatWorker(database, FakeClock(NOW)).run_once()) is True
+    return event_id
+
+
+def test_exact_explicit_duplicates_share_one_memory_and_keep_all_source_ids(tmp_path) -> None:
+    database = tmp_path / "lifeagent.db"
+    _database(database)
+    first_event = _add_explicit_memory_event(
+        database,
+        text="记住：我喜欢青绿色的清晨",
+        idempotency_key="explicit-memory-first",
+    )
+    second_event = _add_explicit_memory_event(
+        database,
+        text="记住：我喜欢青绿色的清晨",
+        idempotency_key="explicit-memory-second",
+    )
+
+    connection = open_database(database)
+    try:
+        rows = connection.execute(
+            "SELECT id,status FROM memories WHERE subject='user' AND predicate='preference'"
+        ).fetchall()
+        assert len(rows) == 1
+        assert rows[0]["status"] == "proposed"
+        memory = get_memory(connection, rows[0]["id"])
+        assert memory is not None
+        assert memory["evidence_count"] == 2
+        assert memory["evidence_event_ids"] == [first_event, second_event]
+        assert connection.execute(
+            "SELECT COUNT(*) FROM dependencies WHERE parent_type='event' "
+            "AND child_type='memory' AND child_id=?",
+            (memory["id"],),
+        ).fetchone()[0] == 2
+        assert connection.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE operation='memory.evidence_added'"
+        ).fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_explicit_memory_deduplication_does_not_merge_conflicting_values(tmp_path) -> None:
+    database = tmp_path / "lifeagent.db"
+    _database(database)
+    _add_explicit_memory_event(
+        database,
+        text="记住：我喜欢青绿色的清晨",
+        idempotency_key="explicit-memory-a",
+    )
+    _add_explicit_memory_event(
+        database,
+        text="记住：我喜欢深蓝色的夜晚",
+        idempotency_key="explicit-memory-b",
+    )
+
+    connection = open_database(database)
+    try:
+        records = list_memories(connection, now=NOW, status="proposed", limit=10)
+        assert len(records) == 2
+        assert {record["object"]["value"] for record in records} == {
+            "青绿色的清晨",
+            "深蓝色的夜晚",
+        }
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize(
+    ("include_sources", "expected_sources", "expected_preview_messages", "expected_remaining_messages"),
+    [(False, 0, 0, 4), (True, 2, 4, 0)],
+)
+def test_deleting_consolidated_memory_handles_every_source_safely(
+    tmp_path, include_sources, expected_sources, expected_preview_messages, expected_remaining_messages
+) -> None:
+    database = tmp_path / "lifeagent.db"
+    _database(database)
+    first_event = _add_explicit_memory_event(
+        database,
+        text="记住：我喜欢青绿色的清晨",
+        idempotency_key="memory-delete-first",
+    )
+    _add_explicit_memory_event(
+        database,
+        text="记住：我喜欢青绿色的清晨",
+        idempotency_key="memory-delete-second",
+    )
+    connection = open_database(database)
+    try:
+        memory_id = connection.execute("SELECT id FROM memories").fetchone()[0]
+        preview = preview_deletion(
+            connection,
+            memory_id=memory_id,
+            include_sources=include_sources,
+            now=NOW,
+        )
+        assert preview["counts"]["source_events"] == expected_sources
+        assert preview["counts"]["messages"] == expected_preview_messages
+        result = confirm_deletion(
+            connection,
+            preview_token=preview["preview_token"],
+            idempotency_key=f"delete-merged-{include_sources}",
+            now=NOW,
+        )
+        assert result["counts"]["source_events"] == expected_sources
+        assert get_memory(connection, memory_id) is None
+        assert connection.execute(
+            "SELECT COUNT(*) FROM memory_suppressions WHERE predicate_hash=("
+            "SELECT predicate_hash FROM memory_suppressions WHERE source_event_id=? LIMIT 1)",
+            (first_event,),
+        ).fetchone()[0] == 2
+        assert connection.execute(
+            "SELECT COUNT(*) FROM messages"
+        ).fetchone()[0] == expected_remaining_messages
+    finally:
+        connection.close()
 
 
 def test_worker_saves_proposed_memory_with_event_evidence_and_chinese_search(tmp_path) -> None:
@@ -201,7 +332,7 @@ def test_worker_context_uses_only_confirmed_memories_with_evidence_ids(tmp_path)
 def test_memory_api_requires_session_and_csrf_and_supports_review(tmp_path) -> None:
     database = tmp_path / "lifeagent.db"
     _database(database)
-    _, memory_id = _explicit_memory(database)
+    source_event_id, memory_id = _explicit_memory(database)
     with TestClient(create_app(db_path=database)) as client:
         denied = client.get("/v1/memories")
         assert denied.status_code == 401
@@ -221,6 +352,8 @@ def test_memory_api_requires_session_and_csrf_and_supports_review(tmp_path) -> N
         )
         assert confirmed.status_code == 200
         assert confirmed.json()["status"] == "active"
+        assert confirmed.json()["evidence_event_ids"] == [source_event_id]
+        assert confirmed.json()["evidence_count"] == 1
         created = client.post(
             "/v1/memories",
             json={

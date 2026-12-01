@@ -102,6 +102,9 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "ChatHistory" in contract["components"]["schemas"]
     assert "ChatEventStatus" in contract["components"]["schemas"]
     assert "MemoryRecord" in contract["components"]["schemas"]
+    memory_record = contract["components"]["schemas"]["MemoryRecord"]
+    assert memory_record["properties"]["evidence_event_ids"]["maxItems"] == 50
+    assert "evidence_count" in memory_record["required"]
     assert "DeletionPreviewResponse" in contract["components"]["schemas"]
     assert "WorldEventRecord" in contract["components"]["schemas"]
     assert "SelfStateResponse" in contract["components"]["schemas"]

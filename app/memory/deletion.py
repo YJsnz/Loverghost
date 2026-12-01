@@ -33,6 +33,25 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def _memory_source_event_ids(
+    connection: sqlite3.Connection,
+    *,
+    memory_id: str,
+    primary_source_id: str | None,
+) -> set[str]:
+    source_ids = {
+        row[0]
+        for row in connection.execute(
+            "SELECT parent_id FROM dependencies WHERE parent_type='event' "
+            "AND child_type='memory' AND child_id=?",
+            (memory_id,),
+        )
+    }
+    if primary_source_id:
+        source_ids.add(primary_source_id)
+    return source_ids
+
+
 def _collect_scope(
     connection: sqlite3.Connection,
     *,
@@ -65,6 +84,12 @@ def _collect_scope(
                 sorted(memory_ids),
             )
             source_event_ids.update(row[0] for row in event_rows)
+            linked_events = connection.execute(
+                "SELECT DISTINCT parent_id FROM dependencies WHERE parent_type='event' "
+                "AND child_type='memory' AND child_id IN (" + marks + ")",
+                sorted(memory_ids),
+            )
+            source_event_ids.update(row[0] for row in linked_events)
             if source_event_ids:
                 event_ids = sorted(source_event_ids)
                 event_marks = ",".join("?" for _ in event_ids)
@@ -73,6 +98,12 @@ def _collect_scope(
                     event_ids,
                 )
                 memory_ids.update(row[0] for row in sourced)
+                linked_memories = connection.execute(
+                    "SELECT child_id FROM dependencies WHERE parent_type='event' "
+                    "AND child_type='memory' AND parent_id IN (" + event_marks + ")",
+                    event_ids,
+                )
+                memory_ids.update(row[0] for row in linked_memories)
                 world_rows = connection.execute(
                     "WITH RECURSIVE related(id) AS ("
                     "SELECT child_id FROM dependencies WHERE parent_type='event' "
@@ -111,6 +142,13 @@ def _collect_scope(
     if len(rows) != len(ids):
         raise DeletionConflict("memory scope changed")
     source_event_ids.update(row["source_event_id"] for row in rows if row["source_event_id"])
+    marks = ",".join("?" for _ in ids)
+    linked_events = connection.execute(
+        "SELECT DISTINCT parent_id FROM dependencies WHERE parent_type='event' "
+        "AND child_type='memory' AND child_id IN (" + marks + ")",
+        ids,
+    )
+    source_event_ids.update(row[0] for row in linked_events)
     ordered_source_event_ids = sorted(source_event_ids)
     message_ids: list[str] = []
     if include_sources and ordered_source_event_ids:
@@ -122,6 +160,14 @@ def _collect_scope(
                 ordered_source_event_ids,
             )
         ]
+    suppression_hashes = set()
+    for row in rows:
+        for source_id in _memory_source_event_ids(
+            connection,
+            memory_id=row["id"],
+            primary_source_id=row["source_event_id"],
+        ):
+            suppression_hashes.add((source_id, predicate_hash(row["subject"], row["predicate"])))
     return {
         "root_memory_id": memory_id,
         "include_sources": include_sources,
@@ -129,13 +175,7 @@ def _collect_scope(
         "source_event_ids": ordered_source_event_ids if include_sources else [],
         "message_ids": message_ids,
         "world_event_revisions": world_event_revisions,
-        "suppression_hashes": sorted(
-            {
-                (row["source_event_id"], predicate_hash(row["subject"], row["predicate"]))
-                for row in rows
-                if row["source_event_id"]
-            }
-        ),
+        "suppression_hashes": sorted(suppression_hashes),
     }
 
 
@@ -244,12 +284,17 @@ def confirm_deletion(
             )
         )
         for row in rows:
-            if row["source_event_id"]:
+            source_ids = _memory_source_event_ids(
+                connection,
+                memory_id=row["id"],
+                primary_source_id=row["source_event_id"],
+            )
+            for source_id in source_ids:
                 connection.execute(
                     "INSERT OR IGNORE INTO memory_suppressions(source_event_id,predicate_hash,"
                     "created_at) VALUES (?,?,?)",
                     (
-                        row["source_event_id"],
+                        source_id,
                         predicate_hash(row["subject"], row["predicate"]),
                         timestamp,
                     ),
