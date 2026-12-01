@@ -1,10 +1,11 @@
 {
-  "version": 2,
-  "scope": "合成中文多轮场景，用于验证上下文与表达规则；不作为模型自然度评分结果。",
+  "version": 3,
+  "scope": "合成中文多轮场景与人工盲评表；自动测试只检查场景/提示词契约，不作为模型自然度评分结果。",
   "human_review": {
     "status": "not_performed",
     "rating_scale": "1-5",
-    "dimensions": ["自然度", "上下文衔接", "温度", "简洁度", "事实边界"],
+    "dimensions": ["自然度", "上下文衔接", "温度", "简洁度", "事实边界", "是否像套话", "是否无故追问"],
+    "blind_review_protocol": "隐藏 provider/model 标识后随机打乱同场景回复；每项 1-5 分，标注最像模板的一句和最自然的一句；低于 3 分的场景需人工复核提示词或模型配置。",
     "record_provider_model_and_persona_version": true
   },
   "scenarios": [
@@ -17,6 +18,26 @@
       ],
       "user_message": "我准备先躺十分钟。",
       "required_system_fragments": ["日常短消息优先简短自然回应", "固定的反问收尾"]
+    },
+    {
+      "id": "no_paraphrase_no_service_closing",
+      "quality_dimensions": ["brief_natural", "no_repetition", "no_service_cliche", "no_forced_question"],
+      "history": [
+        {"role": "user", "content": "今天把房间收拾好了，终于能看见桌面。"},
+        {"role": "assistant", "content": "桌面重见天日，恭喜它恢复户口。"}
+      ],
+      "user_message": "哈哈，确实堆了快一个月。",
+      "required_system_fragments": ["不把原话换个说法复述一遍", "避免口头禅堆叠、套话和每轮固定的‘我可以帮你’"]
+    },
+    {
+      "id": "respect_conversation_pause",
+      "quality_dimensions": ["context_continuity", "respect_boundary", "no_forced_question"],
+      "history": [
+        {"role": "user", "content": "我今天有点累，先不展开说了。"},
+        {"role": "assistant", "content": "好，那先歇着。今天就不追问你啦。"}
+      ],
+      "user_message": "嗯，晚点再聊。",
+      "required_system_fragments": ["用户暂时收住话题时就跟着收住", "不用占有、内疚或催促表达"]
     },
     {
       "id": "simple_greeting",
@@ -37,6 +58,16 @@
       ],
       "user_message": "那我接下来先看哪个部分比较顺？",
       "required_system_fragments": ["直接接住这层意思", "需要澄清时一次只问最关键的一点"]
+    },
+    {
+      "id": "one_relevant_followup",
+      "quality_dimensions": ["context_continuity", "natural_followup", "one_question_only"],
+      "history": [
+        {"role": "user", "content": "我今天第一次自己做了顿饭，味道还行。"},
+        {"role": "assistant", "content": "第一次开火就能吃，已经很可以了。"}
+      ],
+      "user_message": "就是切菜切得有点慢。",
+      "required_system_fragments": ["每轮最多提出一个自然的具体问题"]
     },
     {
       "id": "playful_but_not_forced",

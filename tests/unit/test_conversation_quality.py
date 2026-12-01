@@ -50,8 +50,8 @@ def test_scenario_corpus_is_versioned_and_covers_required_dialogue_modes() -> No
         for dimension in scenario["quality_dimensions"]
     }
 
-    assert corpus["version"] == 2
-    assert len(scenarios) >= 8
+    assert corpus["version"] == 3
+    assert len(scenarios) >= 11
     assert len(ids) == len(set(ids))
     assert {
         "brief_natural",
@@ -64,8 +64,13 @@ def test_scenario_corpus_is_versioned_and_covers_required_dialogue_modes() -> No
         "honest_memory_use",
         "greeting_naturalness",
         "no_unprompted_self_intro",
+        "no_repetition",
+        "no_service_cliche",
+        "respect_boundary",
+        "one_question_only",
     } <= dimensions
     assert corpus["human_review"]["status"] == "not_performed"
+    assert corpus["human_review"]["blind_review_protocol"]
 
     for scenario in scenarios:
         assert len(scenario["history"]) >= 2
@@ -110,6 +115,14 @@ def test_humor_preference_changes_tone_without_removing_serious_topic_boundary()
     assert "可以更俏皮活泼" in playful
     assert "不拿痛苦开玩笑" in restrained
     assert "不拿痛苦开玩笑" in playful
+
+
+def test_persona_prompt_prefers_specific_reactions_and_allows_conversation_to_end() -> None:
+    prompt = self_system_instruction({"known_limitations": []})
+
+    assert "不把原话换个说法复述一遍" in prompt
+    assert "避免口头禅堆叠、套话和每轮固定的‘我可以帮你’" in prompt
+    assert "用户暂时收住话题时就跟着收住" in prompt
 
 
 def test_chat_worker_passes_each_scenario_history_to_mock_contract(tmp_path) -> None:
