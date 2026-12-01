@@ -6,7 +6,7 @@ import re
 import secrets
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid5
@@ -37,6 +37,7 @@ from app.life_planning.service import (
     resolve_pending_command,
     save_candidate,
 )
+from app.life_planning.planner import suggest_day_plan
 from app.memory.extraction import propose_from_chat
 from app.memory.store import retrieve_active_context
 from app.providers.base import ChatMessage, ModelProvider, ModelRequest, ModelResult
@@ -63,6 +64,40 @@ _AGENDA_QUERY = re.compile(
     r"(?:我的)?(?:日程|行程|待办)(?:是什么|有哪些|呢)?"
 )
 _LOCATION_PLANNING_REQUEST = re.compile(r"地点|位置|在哪|怎么去|导航|路线|通勤")
+_DAY_PLAN_REQUEST = re.compile(
+    r"(?:安排|规划|排程|排一下|排一排).{0,10}(?:日程|一天|当天)|"
+    r"(?:今天|明天|后天).{0,12}(?:怎么安排|安排一下|规划|排程|日程)"
+)
+_AVAILABILITY_WINDOW = re.compile(
+    r"(?P<start>(?:[01]?\d|2[0-3]):[0-5]\d)\s*(?:到|至|[-—~])\s*"
+    r"(?P<end>(?:[01]?\d|2[0-3]):[0-5]\d)"
+)
+_EXPLICIT_PLAN_DATE = re.compile(
+    r"(?P<year>20\d{2})[-年](?P<month>0?[1-9]|1[0-2])[-月]"
+    r"(?P<day>0?[1-9]|[12]\d|3[01])日?"
+)
+
+
+def _requested_plan_date(text: str, now: datetime, timezone_name: str) -> date | None:
+    local_today = now.astimezone(ZoneInfo(timezone_name)).date()
+    if "后天" in text:
+        return local_today + timedelta(days=2)
+    if "明天" in text:
+        return local_today + timedelta(days=1)
+    if "今天" in text:
+        return local_today
+    match = _EXPLICIT_PLAN_DATE.search(text)
+    if match is None:
+        return None
+    try:
+        target = date(
+            int(match.group("year")), int(match.group("month")), int(match.group("day"))
+        )
+    except ValueError:
+        return None
+    if abs((target - local_today).days) > 365:
+        return None
+    return target
 
 
 def _chat_input_bytes(messages: list[ChatMessage]) -> int:
@@ -117,6 +152,17 @@ def _fit_chat_messages(
                 return True
         return False
 
+    def trim_day_plan() -> bool:
+        day_plan = context.get("day_plan")
+        if not isinstance(day_plan, dict):
+            return False
+        for key in ("scheduled", "fixed_events", "needs_duration", "unscheduled"):
+            values = day_plan.get(key)
+            if isinstance(values, list) and len(values) > 1:
+                values.pop()
+                return True
+        return False
+
     lower_priority = ("internal_tasks", "verified_activities", "planned_events")
     higher_priority = (
         "user_life_records",
@@ -140,8 +186,21 @@ def _fit_chat_messages(
             continue
         if drop_context_item(higher_priority, keep_one=False):
             continue
+        if trim_day_plan():
+            continue
         if any(context.values()):
-            context.clear()
+            retained_day_plan = context.get("day_plan")
+            other_context_present = any(
+                value for key, value in context.items() if key != "day_plan"
+            )
+            if other_context_present:
+                context.clear()
+            elif retained_day_plan is not None:
+                # If even the minimized plan does not fit, drop it instead of
+                # looping forever on an irreducible context object.
+                context.clear()
+            if other_context_present and retained_day_plan is not None:
+                context["day_plan"] = retained_day_plan
             continue
         break
 
@@ -520,13 +579,25 @@ class ChatWorker:
                 )
                 agenda_query = _AGENDA_QUERY.search(payload.text) is not None
                 location_query = _LOCATION_PLANNING_REQUEST.search(payload.text) is not None
+                window_match = _AVAILABILITY_WINDOW.search(payload.text)
+                day_plan_requested = (
+                    _DAY_PLAN_REQUEST.search(payload.text) is not None
+                    or (
+                        window_match is not None
+                        and re.search(r"(?:帮我|给我|替我).{0,6}(?:安排|规划|排程|排一下|排一排)", payload.text)
+                        is not None
+                    )
+                )
                 planning_extraction_mode = pending_life_planning is not None or (
-                    _PLANNING_REQUEST.search(payload.text) is not None and not agenda_query
+                    _PLANNING_REQUEST.search(payload.text) is not None
+                    and not agenda_query
+                    and not day_plan_requested
                 )
                 planning_mode = (
                     planning_extraction_mode
                     or agenda_query
                     or location_query
+                    or day_plan_requested
                 )
                 confirmed_life_items = (
                     retrieve_confirmed_items(
@@ -566,6 +637,45 @@ class ChatWorker:
                     }
                     for item in confirmed_life_items
                 ] if planning_mode else None
+                day_plan_context = None
+                if day_plan_requested:
+                    target_date = _requested_plan_date(
+                        payload.text, started_at, self.user_timezone
+                    )
+                    if target_date is None:
+                        day_plan_context = {
+                            "status": "needs_user_input",
+                            "question": "需要用户明确要安排的日期；支持今天、明天、后天或 YYYY-MM-DD。",
+                            "persisted": False,
+                            "commute_included": False,
+                        }
+                    elif window_match is None:
+                        day_plan_context = {
+                            "status": "needs_user_input",
+                            "target_date": target_date.isoformat(),
+                            "question": "需要用户给出当天可安排的起止时间，例如 09:00 到 18:00。",
+                            "persisted": False,
+                            "commute_included": False,
+                        }
+                    else:
+                        try:
+                            day_plan_context = suggest_day_plan(
+                                connection,
+                                conversation_id=payload.conversation_id,
+                                target_date=target_date,
+                                timezone_name=self.user_timezone,
+                                available_from=window_match.group("start"),
+                                available_until=window_match.group("end"),
+                                now=started_at,
+                            )
+                        except ValueError:
+                            day_plan_context = {
+                                "status": "needs_user_input",
+                                "target_date": target_date.isoformat(),
+                                "question": "可用时间或已有固定事项存在歧义/冲突，需要先向用户澄清。",
+                                "persisted": False,
+                                "commute_included": False,
+                            }
                 history = recent_conversation(connection, conversation_id=payload.conversation_id,
                                               event_id=job.event_id, now=started_at,
                                               retention_days=self.history_retention_days)
@@ -579,6 +689,14 @@ class ChatWorker:
                     f"时间 {started_at.astimezone(ZoneInfo(self.user_timezone)).isoformat()} ({self.user_timezone})。"
                     "日程问答仅据已确认的 planned_life_items；无匹配项时说未查到，不推断没有其他安排。"
                 )
+            if day_plan_requested:
+                planning_prompt += (
+                    "用户在请求安排一天。day_plan 是程序根据已确认事项和用户明确给出的时间窗口"
+                    "生成的临时建议，不是已经保存的日程；只能称为建议，不能声称已经安排、提醒或改动。"
+                    "若 status 为 needs_user_input 或 needs_clarification，先自然地询问所列信息；"
+                    "若有 needs_duration 或 unscheduled 项，明确指出并询问，不要编造事项时长。"
+                    "当前建议不包含通勤耗时，涉及跨地点出行时要说明需要补充路线时间后再排。"
+                )
             if planning_extraction_mode:
                 planning_prompt += (
                     "事项仅按本轮明示或 pending_life_planning 提取，不从记忆猜。JSON 必含 reply,affect,schedule_candidate。"
@@ -587,7 +705,11 @@ class ChatWorker:
                     "时间含偏移并匹配 IANA 时区；选填用 null，时间含糊则追问；明确确认前不得说已保存。"
                 )
             system_parts = [
-                self_system_instruction(self_state, persona=self.settings.identity.persona),
+                self_system_instruction(
+                    self_state,
+                    persona=self.settings.identity.persona,
+                    compact=day_plan_requested,
+                ),
                 tone_guidance(affective_state),
                 (
                     "conversation_archive 是过往聊天的相关摘录，只作为可能不完整的背景资料；"
@@ -612,6 +734,7 @@ class ChatWorker:
                 "internal_tasks": cognitive_tasks,
                 "planned_events": world_context,
                 "planned_life_items": planned_life_items,
+                "day_plan": day_plan_context,
                 "pending_life_planning": pending_life_planning,
                 "active_intentions": self_state["active_intentions"],
                 "verified_activities": self_state["recent_verified_activities"],
@@ -705,10 +828,11 @@ class ChatWorker:
                     reply = ChatReply(text=structured.reply)
                     tone_update = structured.affect
                     if candidate_output is not None:
-                        try:
-                            schedule_candidate = PlanningCandidate.model_validate(candidate_output)
-                        except ValidationError:
-                            schedule_candidate_invalid = True
+                        if planning_extraction_mode:
+                            try:
+                                schedule_candidate = PlanningCandidate.model_validate(candidate_output)
+                            except ValidationError:
+                                schedule_candidate_invalid = True
                 except ValidationError:
                     invalid_structured_output = result.provider == "deepseek" and not planning_mode
             elif result.provider == "deepseek" and isinstance(decoded, (dict, list)):

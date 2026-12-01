@@ -1,7 +1,14 @@
 # LoverGhost 实施状态与 V4.0 发展目标
 
-评估日期：2026-12-01
+评估日期：2026-12-02
 范围：仓库文档、接口/事件/数据库契约、验收样例及当前本机环境。阶段状态只依据本机代码和可复现测试更新；外部能力单独标为 `BLOCKED_EXTERNAL`。本文件顶部是当前结论，下面带日期的实现记录保留历史过程；历史描述与最新状态冲突时以顶部为准。
+
+## 当前进展：生活管理构建（2026-12-02）
+
+- **R56 / T51 日程候选排程：** 微信可按明确日期和可用时间窗请求当天规划；规则引擎只读取当前会话已确认事项，将已有时长的待办按截止时间优先排入空档，并绕开已确认预约。建议只进入本轮模型上下文，不写入日历、不自动改期、不创建提醒。
+- **边界：** 没有明确可用窗口时先询问；事项时长未知不猜；固定预约冲突或时长未知时停止给出排程；路线耗时尚未接入本候选计算，回复需提示通勤未计入。查询和计划均受会话隔离及模型输入预算限制。
+- **本地验收完成：** R56/T51 的定向回归 **37 passed in 3.47s**；Python 全量回归 **419 passed in 65.84s**（Python 3.12.16）；`compileall`、验收 JSON 解析和 `git diff --check` 通过。仅使用 Mock/FakeClock/临时 SQLite，没有外部调用或个人数据库操作。T51 标记 `passed_local`，改动将单独中文提交。
+- **剩余工作：** 真实 DeepSeek 对话质量、高德路线/地点授权接入、周报调度与真实微信投递仍未验收；外部调用保持关闭。
 
 ## 本轮实施计划：记忆连续性与时间感知主动场景（2026-12-01）
 
@@ -41,6 +48,14 @@
 - **代码与验收映射：** `app/life_planning/service.py`、`app/chat/worker.py`；T50 与 `tests/unit/test_chat_worker.py`。
 - **验证：** 聊天上下文/规划/记忆定向回归 **32 passed in 4.15s**；Python 全量回归 **411 passed in 120.82s**。覆盖计划确认后回顾、用户时区、会话隔离、地点最小化，以及旧考试/历史对话查询不误入事项提取模式；没有真实模型或外部调用。
 - **限制：** 这是问答上下文，不是多事项自动排程；没有基于通勤时间腾挪时段、冲突重排或日程编辑接口。T50 `passed_local`；真实模型答案质量仍待实用评估。
+
+## LIFE-PLANNER-01 微信日程候选排程（本地 Mock 验收通过，2026-12-02）
+
+- **实现：** 当用户在微信明确请求安排今天/明天/后天或 ISO 日期，并给出 `09:00 到 18:00` 这样的可用时段时，ChatWorker 只读取当前会话已确认的待办与预约。纯规则算法按截止时间、创建顺序把明确时长的待办排进最早可用空档，固定预约占用原时段；建议进入模型上下文，作为临时方案展示，不会写入计划表、自动改期或创建提醒。
+- **安全边界：** 缺少日期/可用时段时要求澄清；不猜测待办时长；已确认预约时长未知或预约重叠则不输出可执行排程；处理 IANA 时区的 DST 不存在/歧义时段。只提供必需的标题/时长/日期时间，不提供地点；模型输出携带 `schedule_candidate` 时不会借此保存新日程。当前标记 `commute_included=false`。
+- **代码与验收映射：** `app/life_planning/planner.py`、`app/life_planning/service.py`、`app/chat/worker.py`；R56/T51 与 `tests/unit/test_life_day_planner.py`、`tests/unit/test_chat_worker.py`。
+- **验证：** `.venv\Scripts\python.exe -m pytest tests/unit/test_life_day_planner.py tests/unit/test_life_planning.py tests/unit/test_chat_worker.py -q` → **37 passed in 3.47s**；`.venv\Scripts\python.exe -m pytest -q` → **419 passed in 65.84s**；Python **3.12.16**。另有 `compileall`、验收 JSON 解析、`git diff --check` 通过。不调用 DeepSeek、高德、Brave、微信外发或个人数据库。
+- **限制/后续：** 当前只生成对话建议，不能一键确认多条安排、不能利用真实通勤时长腾挪路线，也没有自然语言窗口解析以外的常规作息配置。真实模型的日期识别与排程回答质量、真实路线/地址授权、微信外发均待独立验收。T51 `passed_local`；R52/T47 整体仍为 `partial`。
 
 ## COMMUTE-ADAPTER-01 高德路线估时适配器（本地 Mock 通过；规划集成与外部调用待做，2026-12-01）
 
