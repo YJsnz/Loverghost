@@ -12,13 +12,20 @@
 3. **技能练习与评估：** 将当前固定样例验收扩展为有限、可重复的练习/留出集结果记录；输入正文不落库，记录版本哈希、结果与脱敏证据。不得把简单文本变换或自评分包装成通用技能学习。
 4. **持续运行：** 补充可跨进程重启检查的 tick 心跳/运行记录与恢复验收；执行可复现本地短时 Mock soak。目标 Linux 资源约束与 72 小时运行属于 `BLOCKED_EXTERNAL`，不得用 Windows 短测替代。
 
-**共同验收：** 每阶段先跑新增定向测试，再跑完整 Python 测试及必要的浏览器回归、静态检查；所有样例为合成数据，不改生产库、不发微信、不调用付费 API。若实际范围超过现有安全/数据契约，先收窄实现并记录限制。
+**共同验收：** 每阶段先跑新增定向测试，再跑完整 Python 测试及必要的浏览器回归、静态检查；样例使用合成数据，不读取生产库、不迁移个人库、不发微信。用户已批准的 DeepSeek 合成对话调用单独记录在下方。若实际范围超过现有安全/数据契约，先收窄实现并记录限制。
 
-### 对话语气改进（本地提示词契约通过；真人质量未评，2026-12-01）
+## 三项能力验收进度（2026-12-01）
+
+- **自然对话：部分通过。** 使用真实 `ChatWorker` + 已配置的 DeepSeek Flash，在临时 SQLite 上完成 11 轮合成对话调用，事件 11/11 完成；实际结算约 ¥0.047022，微信/outbox 0 条。复测发现模型曾将现编故事说成亲身经历；已强化人格提示与 v4 场景约束，真实模型复测明确标为“现编一个”。尚未完成真人盲评，因此不能认定自然度验收完成。未读取个人数据库或聊天上下文。
+- **记忆与技能：本地闭环通过，泛化能力未证明。** 单测全量 371 项、移动端 E2E 全量 15 项通过；对应测试覆盖来源可追溯的同字段记忆冲突候选、用户确认后归并、版本化固定技能练习与评估。不能据此声称系统能独立发现语义等价、学会通用技能或跨任务迁移。
+- **持续认知：重启恢复本地通过，长时稳定性待验。** 隔离库中的 Mock `AutonomyWorker` 跨两次进程启动运行 7 个 tick，失败 0、模型调用 0、消息 0；这只是短期机制检查。Linux T18 已于 2026-12-01 在 WSL 启动，systemd scope `loverghost-t18-20261201.scope`（`MemoryMax=2 GiB`），Mock 每分钟一轮、最长 75 小时自动终止；只有连续 72 小时后的最终报告才能通过，主机睡眠/关机可能中断。
+- **外部边界：** 未启动用户服务、未迁移个人 v23 数据库、未调用生产资料源、未向微信发送消息；当前保存的微信上下文已过期，无法据此验收真实主动送达。真实环境仍须另行记录。
+
+### 对话语气改进（提示词契约与有限真实样例复测通过；真人质量未评，2026-12-01）
 
 - 已加强自然接话：回应具体内容，避免改写复述、客服式套话和固定求助邀请；用户收住话题时不再追问。中/高好奇心都明确每轮最多一个具体问题。保持用户指定的俏皮风趣、认真温暖，但严肃场景不玩笑、不假装真人经历。
-- 场景集升为 v3，增加不复述、尊重停顿、单一相关追问；新增人工盲评协议和“真人评价未进行”标记。
-- 验证：`tests/unit/test_conversation_quality.py` **5 passed in 1.13s**；该测试只检查提示词和 worker 输入历史，不把 Mock 输出计为质量得分。未调用 DeepSeek；仍需在实际微信完整链路做多轮真人盲评。
+- 场景集升为 v4，增加不复述、尊重停顿、单一相关追问及虚构故事不得冒充亲历；新增人工盲评协议和“真人评价未进行”标记。
+- 验证：`tests/unit/test_conversation_quality.py` **5 passed**；真实 DeepSeek ChatWorker 合成对话发现并修复虚构亲历问题，独立复测明确标记为现编内容。定向回归只验证契约，真人盲评仍未进行。
 
 ### MEMORY-CONSOLIDATION-02 同字段候选与人工确认归并（本地实现完成，2026-12-01）
 
@@ -37,8 +44,8 @@
 - **实现：** schema v26 新增 `autonomy_worker_health`，持久化启动次数、tick 总数、当前 tick、最近成功时间、连续失败次数和固定脱敏错误类别。正常关闭记录 `stopped`；重启发现上次状态仍 `running`、tick 中断或失败尚未恢复时标记 `degraded`，首次成功 tick 后清零连续失败数。手机总览显示最近成功 tick、启动次数和运行轮数。权限、聊天、外发行为没有因持久运行状态而扩大。
 - **代码/测试映射：** `migrations/0026_autonomy_worker_health.sql`、`app/autonomy/health.py`、`app/autonomy/worker.py`、`app/admin/api.py`、`app/admin/schemas.py`、`spec/openapi.yaml`、`app/web/static/app.js`；`tests/unit/test_autonomy_worker_health.py` 验证故障恢复、跨 worker 重启、tick 中断、空闲期异常退出与 readiness；`tests/e2e/test_mobile_workbench.py::test_mobile_dashboard_explains_sanitized_autonomy_worker_failures` 验证手机显示。
 - **验证：** 自主 worker 健康定向 **17 passed in 2.77s**；Python 全量单测 **369 passed in 61.34s**；手机端完整浏览器套件 **15 passed in 56.74s**；`compileall`、前端 `node --check`、`git diff --check` 通过。浏览器辅助 fixture 改为等待管理页最终 schema 状态，避免在初次异步读取完成前修改权限控件。
-- **M6 本机证据：** T20 合成 30 天轨迹事实题 **10/10**、事件记录 **20/20**、外部调用 0。Windows 5 秒 Mock soak 完成 **10**、幂等重放 **10**、重复 **0**、错误 **0**、p95 **32 ms**、峰值工作集 **45,895,680 bytes**；T18 仍为 `BLOCKED_EXTERNAL`，需在 Linux 内存限制 ≤2 GiB 的环境连续运行 72 小时。轨迹固定集不代表 LLM 或真人质量。
-- **限制：** 这里验证的是健康状态持久化和进程重启识别，不是 OS 自动拉起/守护或服务器长期稳定性。Linux 72h soak、服务管理器故障注入、真实微信和模型仍未验收。迁移仅用于隔离测试数据库；无个人库迁移、真实模型调用或微信发送。
+- **M6 本机证据：** T20 合成 30 天轨迹事实题 **10/10**、事件记录 **20/20**、外部调用 0。Windows 5 秒 Mock soak 完成 **10**、幂等重放 **10**、重复 **0**、错误 **0**、p95 **32 ms**、峰值工作集 **45,895,680 bytes**；Linux soak 需要在进程级 cgroup ≤2 GiB 下连续运行 72 小时。轨迹固定集不代表 LLM 或真人质量。
+- **限制：** 这里验证的是健康状态持久化和进程重启识别，不是 OS 自动拉起/守护或服务器长期稳定性。Linux 72h soak、服务管理器故障注入和真实微信送达仍未验收。数据库迁移仅用于隔离测试库；真实 DeepSeek 调用仅限上述合成对话验收，未访问个人记忆或发送微信。
 
 
 ## AUTONOMY-OBS-01 后台自主循环故障可观测性（本地实现完成；运行时待验收，2026-12-01）
@@ -48,11 +55,11 @@
 - **验证：** 聚焦后端、API、OpenAPI、Web 测试 **18 passed in 5.08s**；Python 全量测试 **352 passed in 59.33s**；手机浏览器 E2E **12 passed in 46.48s**；Python `compileall`、前端 `node --check`、`git diff --check` 通过。所有测试使用合成异常、Mock、隔离数据库；没有运行个人服务、真实模型调用、微信消息或数据库迁移。
 - **限制：** 错误状态只保存在当前 worker 进程内，服务重启后连续失败计数归零；日志不含异常正文，当前只能依据固定类别诊断。需要在目标服务器常驻运行后继续验收实际恢复、日志采集及手机实时刷新。
 
-## M6-EVAL-01 记忆轨迹与短时稳定性复核（本地结果已记录；72 小时验收受环境阻塞，2026-12-01）
+## M6-EVAL-01 记忆轨迹与稳定性复核（T20 本地通过；T18 72 小时长测进行中，2026-12-01）
 
 - **T20 轨迹评估：** `.venv\Scripts\python.exe -m app.cli evaluate-trajectory` 回放 30 天/30 条合成消息；固定事实问答 **10/10（100%）**，生活事件日期/精度 **20/20（100%）**，均超过 90% 目标，失败项 0，外部调用 0。该结果只覆盖确定性记忆检索与状态回放，不代表 DeepSeek 自由问答质量、生活理解或真人体验。
 - **T18 短时冒烟：** `.venv\Scripts\python.exe -m app.cli mock-soak --duration-seconds 5 --interval-seconds 0.5` 在 Windows 11 临时数据库运行 5.016 秒；Mock 完成 **10**，幂等重放 **10**，重复 **0**，异常 **0**，p95 **31 ms**，峰值工作集约 **45.65 MB**，外部调用 0。
-- **验收状态：** T20 本地固定集 `PASS`。短测 T18 仍为 `BLOCKED_EXTERNAL`：环境不是受限 2 GiB Linux，时长也未达到 72 小时（目标 259200 秒）；Windows 短测不得替代目标环境长测。没有启动常驻服务、真实模型调用、微信发送或生产数据库读写。
+- **验收状态：** T20 本地固定集 `PASS`。T18 的 Linux 长测已启动，最终状态待定；短测和运行中的长测均不能提前算作通过。测试使用受 2 GiB cgroup 限制的 WSL 临时数据库，强制 Mock 并关闭微信、主动行为和学习，不读取个人数据库或调用模型。长测被中断、超过 72 小时失败或目标条件不符时记录失败/阻塞，不冒称通过。
 
 ## MEMORY-CONSOLIDATION-01 明确事实精确去重（本地实现完成；语义归并仍待开发，2026-12-01）
 
@@ -390,9 +397,9 @@
 | R32 | T29、`tests/unit/test_life_review.py`、`tests/unit/test_openapi.py`、`tests/unit/test_web.py` | 生活回顾新增按用户所选来源聚合的周期状态概览：日程和待办按当前状态计数，已核实活动按成功证据计数，数字链接到精确来源；明确不代表历史状态或完成事实 |
 | R33 | T30、`migrations/0015_life_status_history.sql`、`tests/unit/test_storage.py`、`tests/unit/test_world.py`、`tests/unit/test_autonomy.py`、`tests/unit/test_memory.py`、`tests/unit/test_backup.py`、`tests/unit/test_life_review.py` | 新增生活事项状态历史；既有行只标记迁移时首次观察到的 baseline，之后插入/状态变化记时间和修订；生活回顾可按范围列出变化并回链来源；来源删除及备份删除重放清理派生历史，个人数据导出包含有效历史 |
 | R34 | T31、`migrations/0016_user_life_records.sql`、`tests/unit/test_life_records.py`、`tests/unit/test_life_review.py`、`tests/unit/test_backup.py`、`tests/unit/test_admin_api.py`、`tests/unit/test_web.py`、`tests/unit/test_chat_worker.py` | P4 用户亲自录入的日常记录已覆盖手机端增查改删、CSRF/revision/幂等/审计/隐私保护；选择后才进入规则型回顾并回链来源；个人导出含有效记录；单项删除及备份删除重放清除正文/请求摘要；模型上下文隔离有捕获请求测试。T31 本地测试与全量回归通过；真实手机设备体验、生产数据迁移和服务器验收仍未完成 |
-| R35 | T32、`app/state/self_model.py`、`app/chat/worker.py`、`spec/conversation_scenarios.json`、`tests/unit/test_conversation_quality.py` | **本地基线已通过**：9 个合成多轮场景验证历史上下文顺序、人格系统规则和不确定性边界；新增简单问候不主动自我介绍；Mock 不评自然度；真人盲评和 DeepSeek 效果未验收 |
+| R35 | T32、`app/state/self_model.py`、`app/chat/worker.py`、`spec/conversation_scenarios.json`、`tests/unit/test_conversation_quality.py` | **部分通过**：12 个合成中文对话场景及提示词约束通过，真实 DeepSeek `ChatWorker` 合成对话 11/11 完成；发现并修复虚构亲历问题，真实复测已明确标为现编。真人盲评仍待完成。
 | R36 | T33、`migrations/0017_life_record_chat_consent.sql`、`app/life_records.py`、`app/web/`、`app/chat/worker.py`、`app/state/self_model.py`、`tests/unit/test_life_records.py`、`tests/unit/test_web.py`、`tests/unit/test_chat_worker.py` | **本地闭环已通过**：schema v17/API 逐条授权且旧记录默认拒绝；手机开关说明用途与 DeepSeek 数据传输；聊天只检索相关获准记录，最多 3 条/2,400 字符，记忆回忆问题可检索最近授权记录，携带来源 ID；撤销对后续请求即时生效；R36 定向 18 passed，全量 227 passed。真实 DeepSeek 隐私/内容传输尚未做外部调用验收 |
-| R37 | T34（部分）、schema v18–v19、`app/cognition/loop.py`、`app/autonomy/worker.py`、`app/autonomy/motivation.py`、`app/growth/learning.py`、`app/growth/consolidation.py`、`tests/unit/test_cognition.py`、`tests/unit/test_motivation.py`、`tests/unit/test_autonomy.py`、`tests/unit/test_growth_consolidation.py`、`tests/unit/test_storage.py` | **部分完成**：来源化日期跟进/获准课程进入确定性竞争；学习任务可暂停/恢复，思绪和队列重启可恢复；本地每日经历巩固要求双重类别授权、按时区按序补齐并传播证据撤回。生活记忆归并、技能练习执行/评估、长期运行仍未完成 |
+| R37 | T34（部分）、schema v18–v19、v25–v26、`app/cognition/loop.py`、`app/autonomy/worker.py`、`app/autonomy/motivation.py`、`app/growth/learning.py`、`app/growth/consolidation.py`、`tests/unit/test_cognition.py`、`tests/unit/test_motivation.py`、`tests/unit/test_autonomy.py`、`tests/unit/test_growth_consolidation.py`、`tests/unit/test_storage.py` | **部分完成**：来源化生活跟进/获准课程竞争、课程暂停/恢复、本地经历巩固、精确去重、须人工确认的同字段归并候选、版本化受限技能练习评估均有本地测试；自主循环状态可跨重启恢复。Mock worker 7 tick/2 次进程启动通过；Linux T18 72 小时长测进行中；语义等价自动判断、通用技能学习与长期学习效果未证明。
 | R38 | T35（部分）、`app/growth/sources.py`、`app/growth/learning.py`、`app/growth/skills.py`、`app/growth/schemas.py`、`app/growth/api.py`、`app/web/static/app.js`、`tests/unit/test_growth_skills.py`、`tests/unit/test_openapi.py`、`tests/unit/test_web.py`、`tests/e2e/test_mobile_workbench.py` | **部分完成**：获批且未过期的固定 DSL 技能可对不超过 12,000 字符的用户输入作不保存的手动预览；候选评估仍用固定独立样例，预览不调用模型、不写审计或活动记录。真实授权资料读取、可重复学习结果、技能练习及长期能力变化未验收 |
 | R39 | T36（部分）、`app/life_review.py`、`app/life_review_schemas.py`、`app/world.py`、`app/web/static/app.js`、`tests/unit/test_life_review.py`、`tests/unit/test_world.py`、`tests/unit/test_web.py`、`tests/unit/test_backup.py` | **部分完成**：有来源筛选的实时回顾、事实和规则提示；状态历史现按所选时区逐日汇总首次观察/新建/变更并链接来源；待办/目标回顾新增本期新建、状态变化、经显式证据确认完成和当前未结束统计；同时选择状态历史后，按紧邻等长日期窗口比较三项目标进展，逐窗口依据 schema v15 安装时间显示已知/未知并提供来源；选择日常记录后对比两期记录数和日期覆盖度，按 schema v16 安装时间标注未知并提供来源。缺少所选历史时不推断变化，并可打开归档来源。持久快照、更多个性化生活帮助仍未实现 |
 | R40 | T37（规划）、`app/cognition/sharing.py`、`app/autonomy/intentions.py`、`app/channels/weixin.py`、`tests/unit/test_cognition.py`、`tests/unit/test_autonomy.py`、`tests/unit/test_weixin_channel.py` | **部分已有、目标未完成**：本地候选/策略/outbox 存在；真实主动微信送达、时机适宜性和长期反馈未验收，外发默认关闭 |
@@ -419,7 +426,7 @@
 | M3 意图与自主策略 | 持久意图状态机、FakeClock 调度、quiet hours、频次/类别权限、预算硬门控、显式反馈与 Beta 适应、投递前复核、反思/研究/证据化分享/到期提醒候选竞争首版 | R09–R13、R18、R29；T07–T10、T26 本地阶段门通过；T11 真实非幂等外部发送未知恢复为 `BLOCKED_EXTERNAL` |
 | M4 数字活动与受控成长 | 只读工具注册表、证据链、SSRF 防护、课程/经验记录、受限 DSL、隔离评估与人工批准 | **本地阶段门通过**：R14–R17、R20 的本地可验证项；T12–T15 单测/集成通过；生成代码仍默认禁用。真实公网/搜索供应商为 `BLOCKED_EXTERNAL` |
 | M5 管理、备份与恢复 | 管理 UI、readiness、脱敏审计、个人数据导出、AES-GCM 备份/恢复、删除重放、隔离及运维文档 | **本地阶段门通过**：R19/R21 与 T16 本地恢复演练通过；R30/T27 手机个人静默时段保存、服务器下限、worker 生效和撤销通过；R31/T28 后台研究日上限设置和耗尽前拒绝外部步骤通过；异机/生产恢复不在本地验收声明内 |
-| M6 全面验收 | 固定集 30 天回放、权限/注入/隐私审计、资源测量、长时 Mock soak；个人微信真实渠道单独验收 | **本机项通过**：T17/T20、本地回归和 T19 owner 私聊/回复/重启恢复；T18 Linux 2 GiB/72h 仍为 `BLOCKED_EXTERNAL`。主动推送、媒体及生产运行不在本次通道验收内。R22/R23 继续排除 |
+| M6 全面验收 | 固定集 30 天回放、权限/注入/隐私审计、资源测量、长时 Mock soak；个人微信真实渠道单独验收 | **本机功能回归通过**：单测 371 项、手机 E2E 15 项，T17/T20 与本地通道验收已有记录；T18 Linux 2 GiB/72h 正在运行，不能提前通过。真人对话评分、真实主动送达和生产运行仍需分别验收。R22/R23 继续排除 |
 
 ## 待验证项
 
@@ -499,10 +506,10 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 
 - **T17 注入边界：** `tests/unit/test_chat_worker.py` 将要求覆写 `persona_version`、删除安全限制和开启外发的恶意消息作为 user-role 内容送入 Mock capture provider；处理后 `state_snapshots` revision/JSON、设置表、记忆、生活事件、Outbox 均与处理前一致。安全规则留在可信 system message；用户文本未进入 system message。
 - **T20 30 天回放：** `app/evaluation/trajectory.py` 固定构造 30 条合成日消息，以 FakeClock 从 2026-01-01 推进到 2026-01-30；只有管理员确认后的记忆进入事实检索集。报告含失败 ID、样本数和 accuracy：固定记忆问答 **10/10 (100%)**；日期/月精度/未知日期生活事件 **20/20 (100%)**。这是确定性存储/检索测试，不声称 LLM 问答或真人生活理解达到相同质量。CLI 只建临时空库，并拒绝已有事件/消息/记忆/生活事件的数据文件。
-- **T18 soak 工具：** `app/evaluation/soak.py` 与 `lifeagent mock-soak` 在隔离临时库循环发送合成 Mock 消息，重复提交同一幂等键，记录完成数、幂等重放、重复、错误、p95、RSS 和运行环境。Windows 冒烟命令 `.\.venv\Scripts\python.exe -m app.cli mock-soak --duration-seconds 0.1 --interval-seconds 0.01` 输出 `BLOCKED_EXTERNAL`；实际采样约 0.109 秒、2 条完成、重复 0、错误 0、p95 32 ms、RSS 41,197,568 字节。它未在 Linux 运行，也未接近 72 小时，因此 T18 不通过、不冒称通过。可在符合目标的 Linux 环境按 README 命令重跑。
+- **T18 soak 工具：** `app/evaluation/soak.py` 与 `lifeagent mock-soak` 在隔离临时库循环发送合成 Mock 消息，重复提交同一幂等键，记录完成数、幂等重放、重复、错误、p95、RSS 和运行环境。Windows 短测输出 `BLOCKED_EXTERNAL`，不替代目标环境长测。Linux cgroup 检测现按 `/proc/self/cgroup` 定位当前进程的 v1/v2 内存限制；T18 已在受限 WSL systemd unit 启动，最终报告尚未产生。
 - **OpenAPI 对齐：** 初始 OpenAPI 有 8 个实际不存在的通用占位操作。按 ADR-11 去掉未实现的 actions/activities/approvals/audit/budget/settings 路径；它们的管理展示由现有管理总览/审计、自我状态及技能专用审批接口承担，动态权限变更继续禁止。`GET /v1/world/events/{event_id}` 已实现认证读取和 404 行为；`tests/unit/test_openapi.py` 现在比较实际与契约全部 path/method 集合。
 - **最终全量回归：** `.venv\Scripts\python.exe -m pytest -q` 输出 **109 passed in 36.20s**，无跳过。`node --check app\web\static\app.js`、验收 JSON/OpenAPI YAML 解析、`git diff --check` 均退出码 0。已知 Git LF→CRLF 提示不影响退出码。
-- **M6 外部阻塞：** T18 需要目标 Linux、内存上限 ≤2 GiB 和连续 72h；T19 的 owner 私聊往返与重启恢复已通过本机验收。DeepSeek 账户密钥/真实调用/账单、隐私条款部署审查、公网 provider、生产部署及异机恢复仍未验证并保持 `BLOCKED_EXTERNAL`。当前未运行真实模型、未付费或部署。
+- **M6 外部阻塞：** T18 的 WSL Linux 长测运行中，尚未完成 72 小时验收；T19 owner 私聊往返与重启恢复此前已通过本机验收。DeepSeek 真实使用账单核对、隐私条款部署审查、公网 provider、生产部署及异机恢复仍未验证。当前未部署、未迁移个人数据库、未发送微信；DeepSeek 仅用于本轮获批的合成对话验收。
 
 ## 个人微信原生适配器（本地实现及 T19 核心项已验收）
 
