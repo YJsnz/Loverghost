@@ -421,6 +421,38 @@ def test_interrupted_deepseek_result_is_unknown_and_not_retried(tmp_path) -> Non
         connection.close()
 
 
+def test_incomplete_deepseek_care_response_settles_reported_usage(tmp_path) -> None:
+    from app.providers.deepseek import DeepSeekCallError
+
+    path = tmp_path / "incomplete-care.db"
+    settings = _settings()
+    _seed_care_followup(path, settings)
+    provider = FakeDeepSeek(error=DeepSeekCallError(
+        "provider_output_limit", uncertain=True,
+        usage={"prompt_tokens": 310, "completion_tokens": 180},
+        provider_request_id="synthetic-care-incomplete-id",
+    ))
+    stop = asyncio.Event()
+    adapter = FakeOwnerWeChat(stop)
+    asyncio.run(_serve_one(_worker(path, settings, provider, adapter), stop))
+    assert provider.calls == 1
+    assert adapter.messages == []
+    connection = open_database(path)
+    try:
+        call = connection.execute(
+            "SELECT status,actual_micro,usage_json,provider_request_id FROM model_calls"
+        ).fetchone()
+        assert call["status"] == "settled"
+        assert call["actual_micro"] == provider.cost_for_usage_micro({
+            "prompt_tokens": 310, "completion_tokens": 180,
+        })
+        assert call["provider_request_id"] == "synthetic-care-incomplete-id"
+        assert connection.execute("SELECT status FROM proactive_message_drafts").fetchone()[0] == "failed"
+        assert connection.execute("SELECT status FROM outbox").fetchone()[0] == "failed"
+    finally:
+        connection.close()
+
+
 def test_sensitive_event_is_not_sent_to_model_or_wechat(tmp_path) -> None:
     path = tmp_path / "sensitive-care.db"
     settings = _settings()

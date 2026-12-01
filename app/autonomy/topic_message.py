@@ -35,7 +35,7 @@ from app.storage.db import open_database
 
 _NAMESPACE = NAMESPACE_URL
 _MAX_PROMPT_BYTES = 1_400
-_MAX_OUTPUT_TOKENS = 180
+_MAX_OUTPUT_TOKENS = 512
 _MAX_CALL_COST_MICRO = 50_000
 _UNSUPPORTED_CLAIMS = (
     "你肯定", "你一定", "我知道你", "我一直在想你", "我一直担心你",
@@ -418,20 +418,47 @@ async def compose_pending_profile_topic_messages(
                 _mark_terminal(connection, outbox_id=candidate["id"], status="failed",
                                reason="model_budget_exhausted", now=clock.now())
             except Exception as exc:
+                settled_error_cost = False
+                if (
+                    reservation is not None
+                    and isinstance(exc, DeepSeekCallError)
+                    and exc.usage is not None
+                ):
+                    try:
+                        actual_cost = provider.cost_for_usage_micro(exc.usage)
+                        over_budget = settle_model_call(
+                            ledger_path, reservation, actual_micro=actual_cost,
+                            usage={
+                                **exc.usage,
+                                "cost_micro": actual_cost,
+                                "mode": "external",
+                                "cost_basis": "configured_price_ceiling",
+                            },
+                            provider_request_id=exc.provider_request_id,
+                            finished_at=clock.now(),
+                        )
+                        reservation = None
+                        call_outcome_known = True
+                        settled_error_cost = True
+                    except Exception:
+                        pass
                 if reservation is not None:
                     uncertain = call_started and getattr(exc, "uncertain", True)
                     (mark_model_call_uncertain if uncertain else cancel_model_call)(
                         ledger_path, reservation, finished_at=clock.now()
                     )
-                reason = (
-                    exc.code if isinstance(exc, DeepSeekCallError)
-                    else str(exc) if str(exc) in {
-                        "topic_provider_result_invalid", "topic_actual_cost_over_budget",
-                        "topic_message_not_grounded",
-                    }
-                    else "topic_model_outcome_unknown" if call_started and not call_outcome_known
-                    and getattr(exc, "uncertain", True) else "topic_message_generation_failed"
-                )
+                if settled_error_cost and over_budget:
+                    reason = "topic_actual_cost_over_budget"
+                else:
+                    reason = (
+                        exc.code if isinstance(exc, DeepSeekCallError)
+                        else str(exc) if str(exc) in {
+                            "topic_provider_result_invalid", "topic_actual_cost_over_budget",
+                            "topic_message_not_grounded",
+                        }
+                        else "topic_model_outcome_unknown" if call_started and not call_outcome_known
+                        and getattr(exc, "uncertain", True) else "topic_message_generation_failed"
+                    )
                 status = "unknown" if call_started and not call_outcome_known and getattr(exc, "uncertain", True) else "failed"
                 _mark_terminal(connection, outbox_id=candidate["id"], status=status, reason=reason, now=clock.now())
         return 0

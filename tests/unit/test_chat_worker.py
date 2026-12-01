@@ -507,6 +507,59 @@ def test_deepseek_worker_accepts_plain_text_and_settles_usage_without_json_mode(
         connection.close()
 
 
+def test_deepseek_output_limit_preserves_usage_for_budget_settlement(tmp_path) -> None:
+    database = tmp_path / "deepseek-output-limit.db"
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    event = _enqueue(database, now, key="deepseek-output-limit")
+    response = {
+        "id": "synthetic-output-limit-id",
+        "choices": [{
+            "message": {"role": "assistant", "content": "部分输出，不可交付"},
+            "finish_reason": "length",
+        }],
+        "usage": {
+            "prompt_tokens": 30,
+            "completion_tokens": 80,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 30,
+        },
+    }
+
+    def transport(_request, _timeout):
+        return json.dumps(response, ensure_ascii=False).encode("utf-8")
+
+    provider = DeepSeekProvider(
+        api_key="synthetic-api-key",
+        model_id="deepseek-flash",
+        reasoning_effort="low",
+        timeout_seconds=10,
+        max_input_tokens=6_000,
+        input_price_micro_cny_per_million_tokens=2_200_000,
+        output_price_micro_cny_per_million_tokens=9_000_000,
+        transport=transport,
+    )
+    worker = ChatWorker(database, FakeClock(now), provider=provider)
+    assert asyncio.run(worker.run_once()) is True
+    connection = open_database(database)
+    try:
+        status = get_event_status(connection, event.event_id)
+        assert status["status"] == "dead"
+        assert status["error_code"] == "provider_output_limit"
+        assert connection.execute(
+            "SELECT count(*) FROM messages WHERE event_id=? AND role='assistant'",
+            (event.event_id,),
+        ).fetchone()[0] == 0
+        call = connection.execute(
+            "SELECT status,actual_micro,provider_request_id FROM model_calls WHERE event_id=?",
+            (event.event_id,),
+        ).fetchone()
+        assert call["status"] == "settled"
+        assert call["actual_micro"] > 0
+        assert call["provider_request_id"] == "synthetic-output-limit-id"
+    finally:
+        connection.close()
+
+
 def test_invalid_deepseek_tone_schema_is_charged_but_never_delivered(tmp_path) -> None:
     database = tmp_path / "invalid-tone.db"
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)

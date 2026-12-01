@@ -182,8 +182,6 @@ class DeepSeekProvider:
         message = choice.get("message")
         if not isinstance(message, dict):
             raise DeepSeekCallError("provider_invalid_response", uncertain=True)
-        if choice.get("finish_reason") != "stop":
-            raise DeepSeekCallError("provider_incomplete_response", uncertain=True)
         usage = response.get("usage")
         if not isinstance(usage, dict):
             raise DeepSeekCallError("provider_usage_missing", uncertain=True)
@@ -217,6 +215,14 @@ class DeepSeekProvider:
             "completion_tokens": completion_tokens,
             **cache_usage,
         }
+        finish_reason = choice.get("finish_reason")
+        if finish_reason != "stop":
+            raise DeepSeekCallError(
+                "provider_output_limit" if finish_reason == "length" else "provider_incomplete_response",
+                uncertain=True,
+                usage=result_usage,
+                provider_request_id=request_id,
+            )
         content = message.get("content")
         if not isinstance(content, str) or not content.strip():
             raise DeepSeekCallError(

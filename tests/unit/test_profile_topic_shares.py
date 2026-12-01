@@ -20,6 +20,7 @@ from app.channels.base import DeliveryResult
 from app.clock import FakeClock
 from app.emotion.continuity import ToneUpdate, get_affective_state, record_source_tone_update
 from app.providers.base import ModelResult
+from app.providers.deepseek import DeepSeekCallError
 from app.settings import Settings, load_settings
 from app.storage.db import migrate, open_database
 
@@ -96,10 +97,11 @@ class FakeTopicProvider:
     model_id = "deepseek-flash"
     price_version = "synthetic"
 
-    def __init__(self, text="你之前提到自主智能体研究，我刚想到一个挺有意思的问题：你最想先验证哪一部分？", cost=1_000, after_generate=None):
+    def __init__(self, text="你之前提到自主智能体研究，我刚想到一个挺有意思的问题：你最想先验证哪一部分？", cost=1_000, after_generate=None, error=None):
         self.text = text
         self.cost = cost
         self.after_generate = after_generate
+        self.error = error
         self.requests = []
 
     def estimate_cost_micro(self, input_tokens, output_tokens):
@@ -112,6 +114,8 @@ class FakeTopicProvider:
         self.requests.append(request)
         if self.after_generate is not None:
             self.after_generate()
+        if self.error is not None:
+            raise self.error
         return ModelResult(
             text=self.text,
             provider="deepseek",
@@ -201,6 +205,7 @@ def test_confirmed_interest_competes_and_creates_one_owner_message(tmp_path):
             clock=FakeClock(NOW),
             expected_profile_revision=revision,
         )) == 1
+        assert provider.requests[0].max_output_tokens == 512
         assert "语气温和亲切" in provider.requests[0].messages[0].content
         payload = json.loads(connection.execute("SELECT payload_json FROM outbox").fetchone()[0])
         assert "自主智能体研究" in payload["text"]
@@ -375,6 +380,44 @@ def test_topic_composer_stops_before_model_when_budget_cap_is_exceeded(tmp_path)
         assert connection.execute("SELECT status FROM model_calls").fetchone() is None
         assert connection.execute("SELECT error_code FROM proactive_message_drafts").fetchone()[0] == (
             "topic_message_cost_cap"
+        )
+    finally:
+        connection.close()
+
+
+def test_incomplete_deepseek_response_settles_usage_without_retry(tmp_path):
+    path = tmp_path / "topic-incomplete.db"
+    connection = _database(path)
+    try:
+        settings, revision = _authorized_settings(connection)
+        _select_topic(connection)
+        prepare_explicit_profile_topic_shares(
+            connection, now=NOW, enabled=True, allowed_categories=("cognitive_share",),
+            channel="personal_wechat", timezone_name="UTC",
+        )
+        provider = FakeTopicProvider(error=DeepSeekCallError(
+            "provider_output_limit", uncertain=True,
+            usage={"prompt_tokens": 120, "completion_tokens": 180},
+            provider_request_id="synthetic-incomplete-id",
+        ))
+        assert asyncio.run(compose_pending_profile_topic_messages(
+            path, provider=provider, settings=settings, clock=FakeClock(NOW),
+            expected_profile_revision=revision,
+        )) == 0
+        assert asyncio.run(compose_pending_profile_topic_messages(
+            path, provider=provider, settings=settings, clock=FakeClock(NOW),
+            expected_profile_revision=revision,
+        )) == 0
+        assert len(provider.requests) == 1
+        call = connection.execute(
+            "SELECT status,actual_micro,usage_json,provider_request_id FROM model_calls"
+        ).fetchone()
+        assert call["status"] == "settled"
+        assert call["actual_micro"] == 25
+        assert '"cost_micro":25' in call["usage_json"]
+        assert call["provider_request_id"] == "synthetic-incomplete-id"
+        assert connection.execute("SELECT error_code FROM proactive_message_drafts").fetchone()[0] == (
+            "provider_output_limit"
         )
     finally:
         connection.close()

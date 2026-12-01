@@ -19,8 +19,15 @@
 - **实现：** schema v24 新增非聊天状态来源键，迁移保留 v23 中最新聊天事件来源。明确反馈映射为 `helpful→warm`、`irrelevant→neutral`、`disturbing/stop→boundary`；个人微信仅在 adapter 返回 `sent` 后更新温暖语气。重复来源幂等，超时/未知/失败不更新；系统没有把未回复映射成负面状态的路径。聊天/主动文案在生成前读取衰减后的状态，模型得到的只是表达提示。
 - **边界：** 这是一种有限、透明、会衰减的表达风格状态模拟，不代表系统拥有主观情感或意识。来源表只保存来源键与时间，不存聊天正文。
 - **实现路径：** `app/emotion/continuity.py`、`migrations/0024_affective_sources.sql`、`app/autonomy/intentions.py`；测试 `tests/unit/test_emotional_continuity.py`、`tests/unit/test_autonomy.py`、`tests/unit/test_profile_topic_shares.py`。
-- **验证：** 定向测试 **66 passed**；Python 全量 **313 passed in 54.52s**；`compileall` 与 `git diff --check` 通过。v23→v24 迁移在临时数据库验证。没有真实模型调用、微信发送或个人数据库迁移。
+- **验证：** 定向测试 **66 passed**；Python 全量 **316 passed in 54.39s**；`compileall` 与 `git diff --check` 通过。v23→v24 迁移在临时数据库验证。没有真实模型调用、微信发送或个人数据库迁移。
 - **外部待验收：** 真人对“更自然/更体贴”的评价需要长期交流样本；单次测试不证明自然人格或真实情感。正式服务启用仍需按用户控制台授权配置，并对个人数据库先备份后迁移。
+
+## DEEPSEEK-RECOVERY-01 不完整响应的预算结算（本地修复完成；联调续测待进行）
+
+- **首次真实实验：** 使用临时数据库和合成话题调用一次 DeepSeek Flash low。服务返回 `provider_incomplete_response`，没有可交付文案，因此没有发送微信。旧适配器未保留 finish reason 与 usage，模型账本只能记 `uncertain`，按 ¥0.00636 的预留上限暂计；这不是最终账单金额。
+- **修复：** DeepSeek 适配器先校验并保留 token usage/请求 ID，再报告不完整响应；`finish_reason=length` 转为 `provider_output_limit`。聊天、日程关心和兴趣话题生成在服务商提供 usage 时按配置最高单价结算，但仍拒绝发送截断文本。兴趣话题输出上限调整到 512 token；每次 API 调用的估算硬帽仍为 ¥0.05，单次失败不自动重试。
+- **验证：** 新增 DeepSeek `length`、兴趣文案和关心文案结算用量测试；定向测试 **53 passed**；Python 全量 **316 passed in 54.39s**；`compileall` 和 `git diff --check` 通过。使用 Fake transport/provider，无网络请求。
+- **下一步：** 在累计授权 ¥2 内使用新上限再做一次真实生成；仅检查通过后才向 owner 微信发一条联调消息。若再次不完整/不合规则停止，不发送。
 
 ## ACTIVE-CARE-02 日程次日回访（本地实现完成；外部效果待验收）
 
