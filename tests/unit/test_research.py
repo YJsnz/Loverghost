@@ -35,7 +35,9 @@ class Provider:
         self.requests.append(request)
         data=json.loads(request.messages[-1].content)
         return ModelResult(text=json.dumps({'summary':'合成资料结论','evidence_ids':[data['evidence_id']],
-            'open_questions':['合成后续问题'],'next_action':'share'}),provider='mock',model='mock-v1',status='ok')
+            'open_questions':['合成后续问题'],'next_action':'share',
+            'share_text':'我刚读到合成资料结论，里面有个点挺有意思。你觉得这个方向值得继续看吗？'}),
+            provider='mock',model='mock-v1',status='ok')
 
 
 class CostedProvider(Provider):
@@ -201,6 +203,8 @@ def test_research_records_evidence_and_withdraws_derived_share_on_source_delete(
         allowed_categories=('cognitive_share',),timezone_name='UTC',channel='web')==1
     assert prepare_research_shares(c,now=NOW+timedelta(minutes=1),enabled=True,
         allowed_categories=('cognitive_share',),timezone_name='UTC',channel='web')==0
+    payload=json.loads(c.execute('SELECT payload_json FROM outbox').fetchone()[0])
+    assert payload['text']=='[Mock 演练] 我刚读到合成资料结论，里面有个点挺有意思。你觉得这个方向值得继续看吗？'
     source=c.execute('SELECT source_id FROM cognitive_research').fetchone()[0]
     delete_public_source(c,source_id=source,now=NOW)
     assert c.execute('SELECT count(*) FROM cognitive_research').fetchone()[0]==0
@@ -462,6 +466,22 @@ def test_invalid_model_evidence_does_not_create_conclusion_or_share(tmp_path,mon
             return result.model_copy(update={'text':json.dumps(value)})
     path,identity,settings=setup(tmp_path,monkeypatch)
     assert asyncio.run(ResearchWorker(path,FakeClock(NOW),settings,Invalid()).run_once())=='blocked'
+    c=open_database(path)
+    assert c.execute('SELECT result_json FROM cognitive_research').fetchone()[0] is None
+    assert c.execute('SELECT count(*) FROM outbox').fetchone()[0]==0
+    c.close()
+
+
+def test_ungrounded_research_share_text_does_not_create_conclusion_or_share(tmp_path,monkeypatch):
+    class Ungrounded(Provider):
+        async def generate(self,request):
+            result=await super().generate(request)
+            value=json.loads(result.text)
+            value['share_text']='今天天气不错，感觉适合出去走走。你今天想做什么？'
+            return result.model_copy(update={'text':json.dumps(value,ensure_ascii=False)})
+
+    path,identity,settings=setup(tmp_path,monkeypatch)
+    assert asyncio.run(ResearchWorker(path,FakeClock(NOW),settings,Ungrounded()).run_once())=='blocked'
     c=open_database(path)
     assert c.execute('SELECT result_json FROM cognitive_research').fetchone()[0] is None
     assert c.execute('SELECT count(*) FROM outbox').fetchone()[0]==0

@@ -6,6 +6,7 @@ from uuid import uuid5, UUID
 from app.memory.store import utc_text
 from app.autonomy.intentions import _time_segment
 from app.autonomy.preferences import current_profile_revision
+from app.cognition.research import validate_research_share_text
 
 
 def prepare_research_shares(
@@ -44,6 +45,18 @@ def prepare_research_shares(
             result=json.loads(row['result_json'])
             if result['next_action']!='share':
                 continue
+            if 'share_text' in result:
+                try:
+                    share_text=validate_research_share_text(
+                        result['share_text'], summary=result.get('summary','')
+                    )
+                except (TypeError, ValueError):
+                    continue
+            else:
+                # Keep already-completed pre-upgrade research readable without rewriting history.
+                share_text='我读了获准的资料，有一点进展：'+result['summary']
+                if result['open_questions']:
+                    share_text+=' 还没解决的问题：'+result['open_questions'][0]
             intention_id=str(uuid5(UUID(row['id']),'share-intention'))
             action_id=str(uuid5(UUID(row['id']),'share-action'))
             expiry=utc_text(now+timedelta(days=1))
@@ -68,9 +81,7 @@ def prepare_research_shares(
                 connection.execute("INSERT OR IGNORE INTO actions(id,intention_id,kind,score,reason_code,evidence_json,decision_json,status,expires_at,created_at) "
                     "VALUES (?,?,'notify',0.5,'research_evidence_available',?,?,'pending',?,?)",
                     (action_id,intention_id,json.dumps([row['tool_run_id']]),json.dumps(decision),expiry,utc_text(now)))
-                text=('[Mock 演练] ' if result.get('model_provider')=='mock' else '')+'我读了获准的资料，有一点进展：'+result['summary']
-                if result['open_questions']:
-                    text+=' 还没解决的问题：'+result['open_questions'][0]
+                text=('[Mock 演练] ' if result.get('model_provider')=='mock' else '')+share_text
                 payload=json.dumps({'category':'cognitive_share','text':text},ensure_ascii=False)
                 connection.execute("INSERT OR IGNORE INTO outbox(id,action_id,channel,target_ref,payload_json,status,expires_at,created_at,updated_at) "
                     "VALUES (?,?,?,?,?,'pending',?,?,?)",(str(uuid5(UUID(row['id']),'outbox')),action_id,channel,
