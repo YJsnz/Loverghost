@@ -50,6 +50,7 @@ class AutonomyProfile(_StrictModel):
             raise ValueError("WeChat proactive delivery requires the autonomy loop")
         if self.wechat_proactive_enabled and not (
             "cognitive_share" in self.allowed_categories
+            or "conversation_followup" in self.allowed_categories
             or {"world_followup", "intention_reminder"}.issubset(self.allowed_categories)
         ):
             raise ValueError(
@@ -202,6 +203,7 @@ def _limits(settings: Settings, *, restore_quarantined: bool) -> AutonomyProfile
             and settings.channels.wechat_proactive_enabled
             and (
                 "cognitive_share" in settings.autonomy.allowed_categories
+                or "conversation_followup" in settings.autonomy.allowed_categories
                 or {"world_followup", "intention_reminder"}.issubset(
                     settings.autonomy.allowed_categories
                 )
@@ -294,6 +296,7 @@ def _effective_profile(
             and limits.wechat_proactive_available
             and (
                 "cognitive_share" in categories
+                or "conversation_followup" in categories
                 or {"world_followup", "intention_reminder"}.issubset(categories)
             )
         ),
@@ -468,6 +471,13 @@ def _cancel_withdrawn_outbox(
                 (row["message_id"],),
             )
         cancelled += 1
+    if permissions_tightened:
+        connection.execute(
+            "UPDATE conversation_followups SET status='cancelled',"
+            "cancel_reason='authorization_withdrawn',updated_at=? "
+            "WHERE status IN ('scheduled','queued','sending')",
+            (now,),
+        )
     return cancelled
 
 

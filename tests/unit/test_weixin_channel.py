@@ -322,7 +322,7 @@ def test_prepare_rejection_clears_context_and_prevents_automatic_retry(tmp_path)
     assert attempts == 1
 
 
-def test_proactive_send_rejects_stale_context_without_network(tmp_path) -> None:
+def test_proactive_send_attempts_older_owner_context_and_leaves_expiry_to_upstream(tmp_path) -> None:
     api = FakeChannelApi()
     adapter = WeixinChannelAdapter(tmp_path / "weixin-account.json", api=api)
     adapter.credentials = _credentials()
@@ -337,9 +337,10 @@ def test_proactive_send_rejects_stale_context_without_network(tmp_path) -> None:
         "synthetic-stale-context",
     ))
 
-    assert result.status == "failed"
-    assert result.error_code == "weixin_proactive_context_stale"
-    assert api.sent == []
+    assert result.status == "sent"
+    assert result.error_code is None
+    assert api.sent[-1]["context_token"] == "synthetic-stale-context-token"
+    assert adapter.has_proactive_context() is True
     assert adapter.has_fresh_proactive_context() is False
 
 

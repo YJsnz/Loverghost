@@ -1803,9 +1803,9 @@ components:
         autonomy_enabled: {type: boolean, default: false}
         allowed_categories:
           type: array
-          maxItems: 6
+          maxItems: 7
           uniqueItems: true
-          items: {type: string, enum: [cognitive_research, cognitive_share, learning_practice, world_followup, intention_reminder, memory_consolidation]}
+          items: {type: string, enum: [cognitive_research, cognitive_share, learning_practice, world_followup, intention_reminder, memory_consolidation, conversation_followup]}
         max_nonessential_messages_daily: {type: integer, minimum: 0, maximum: 20}
         minimum_interval_minutes: {type: integer, minimum: 0, maximum: 10080}
         quiet_start: {type: string, pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$', default: '22:30'}

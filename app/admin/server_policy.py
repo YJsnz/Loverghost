@@ -23,6 +23,7 @@ ServerCategory = Literal[
     "world_followup",
     "intention_reminder",
     "memory_consolidation",
+    "conversation_followup",
 ]
 
 
@@ -33,7 +34,7 @@ class _StrictModel(BaseModel):
 class ServerPolicy(_StrictModel):
     full_context_access_enabled: bool = False
     autonomy_enabled: bool = False
-    allowed_categories: list[ServerCategory] = Field(default_factory=list, max_length=6)
+    allowed_categories: list[ServerCategory] = Field(default_factory=list, max_length=7)
     max_nonessential_messages_daily: int = Field(ge=0, le=20)
     minimum_interval_minutes: int = Field(ge=0, le=10_080)
     quiet_start: str = Field(default="22:30", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")

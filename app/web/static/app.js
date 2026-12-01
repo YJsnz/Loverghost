@@ -2193,6 +2193,7 @@ const autonomyCategoryLabels = {
   world_followup: "生活安排跟进",
   intention_reminder: "持续意图提醒",
   memory_consolidation: "夜间记忆整理",
+  conversation_followup: "聊天后关心",
 };
 
 function setAutonomyProfileStatus(message, kind = "normal") {

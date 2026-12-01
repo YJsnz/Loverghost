@@ -40,8 +40,6 @@ OWNER_CONVERSATION_ID = "personal-wechat"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_RETRIES_BEFORE_COOLDOWN = 3
 STALE_TOKEN_ERRCODE = -14
-# Local fail-closed heuristic; iLink does not document a context-token lifetime.
-MAX_PROACTIVE_CONTEXT_AGE_SECONDS = 90
 
 
 class WeixinError(RuntimeError):
@@ -691,7 +689,7 @@ class WeixinChannelAdapter:
             )
         context_token, received_at = context_record
         age_seconds = time.time() - received_at if received_at is not None else float("inf")
-        if age_seconds < 0 or age_seconds > MAX_PROACTIVE_CONTEXT_AGE_SECONDS:
+        if age_seconds < 0:
             self._latest_context_token = None
             self._latest_context_received_at = None
             try:
@@ -841,8 +839,8 @@ class WeixinChannelAdapter:
         finally:
             self._reply_routes.pop(event_id, None)
 
-    def has_fresh_proactive_context(self) -> bool:
-        """Whether an owner context is recent enough for one proactive send attempt."""
+    def has_proactive_context(self) -> bool:
+        """Whether a real owner-issued context token exists for a proactive attempt."""
         context_record = None
         if self._latest_context_token is not None:
             context_record = (self._latest_context_token, self._latest_context_received_at)
@@ -855,7 +853,25 @@ class WeixinChannelAdapter:
             return False
         token, received_at = context_record
         age_seconds = time.time() - received_at if received_at is not None else float("inf")
-        return bool(token and 0 <= age_seconds <= MAX_PROACTIVE_CONTEXT_AGE_SECONDS)
+        return bool(token and age_seconds >= 0)
+
+    def has_fresh_proactive_context(self) -> bool:
+        """Legacy short-window check for non-follow-up notifications."""
+        context_record = None
+        if self._latest_context_token is not None:
+            context_record = (self._latest_context_token, self._latest_context_received_at)
+        if context_record is None:
+            try:
+                context_record = _load_context_token(self.credentials_path)
+            except WeixinError:
+                return False
+        if context_record is None:
+            return False
+        token, received_at = context_record
+        if not token or received_at is None:
+            return False
+        age_seconds = time.time() - received_at
+        return 0 <= age_seconds <= 90
 
 
 async def login_weixin(

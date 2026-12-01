@@ -13,6 +13,10 @@ from app.cognition.topics import prepare_explicit_profile_topic_shares
 from app.autonomy.motivation import refresh_motivated_intentions
 from app.cognition.loop import cognitive_tick
 from app.autonomy.preferences import get_autonomy_profile
+from app.autonomy.conversation_followup import (
+    prepare_due_followups,
+    schedule_after_delivered_question,
+)
 from app.autonomy.care_message import compose_pending_care_messages
 from app.autonomy.topic_message import compose_pending_profile_topic_messages
 from app.autonomy.health import (
@@ -225,6 +229,18 @@ class AutonomyWorker:
         finally:
             connection.close()
 
+    def note_chat_reply_delivered(self, message_id: str) -> bool:
+        connection = open_database(self.db_path)
+        try:
+            return schedule_after_delivered_question(
+                connection,
+                message_id=message_id,
+                now=self.clock.now(),
+                settings=self.settings,
+            )
+        finally:
+            connection.close()
+
     def run_once(self) -> int:
         connection = open_database(self.db_path)
         try:
@@ -356,6 +372,7 @@ class AutonomyWorker:
                         "reason_code": "autonomy_policy_changed",
                     }
             learn_explicit_feedback(connection)
+            prepare_due_followups(connection, now=self.clock.now(), settings=self.settings)
             delivered = deliver_pending_web_outbox(
                 connection,
                 now=self.clock.now(),

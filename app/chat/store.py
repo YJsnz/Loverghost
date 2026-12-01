@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from app.autonomy.conversation_followup import cancel_for_new_user_message
+
 
 class IdempotencyConflict(ValueError):
     pass
@@ -101,6 +103,7 @@ def enqueue_message(
             "created_at,delivery_status) VALUES (?, ?, ?, 'user', ?, ?, ?, 'received')",
             (message_id, event_id, conversation_id, channel, text, timestamp),
         )
+        cancel_for_new_user_message(connection, conversation_id=conversation_id, now=now)
         connection.commit()
         return EnqueueResult(event_id, message_id, "pending", True)
     except Exception:

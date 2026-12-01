@@ -73,10 +73,12 @@ public final class MainActivity extends Activity {
     private static final int SUCCESS = Color.rgb(105, 214, 183);
     private static final String[] CATEGORY_IDS = {
             "cognitive_research", "cognitive_share", "learning_practice",
-            "world_followup", "intention_reminder", "memory_consolidation"
+            "world_followup", "intention_reminder", "memory_consolidation",
+            "conversation_followup"
     };
     private static final String[] CATEGORY_NAMES = {
-            "自主研究", "分享发现", "技能练习", "生活跟进", "意图提醒", "记忆整理"
+            "自主研究", "分享发现", "技能练习", "生活跟进", "意图提醒", "记忆整理",
+            "聊天后关心"
     };
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import asyncio
+import logging
 import sqlite3
 import time
 from contextlib import asynccontextmanager, suppress
@@ -53,6 +54,9 @@ from app.providers.factory import create_model_provider
 from app.settings import Settings, load_settings
 from app.storage.db import open_database, SCHEMA_VERSION
 from app.world_api import register_world_routes
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 def create_app(
@@ -276,6 +280,10 @@ def create_app(
                 finally:
                     connection.close()
             if delivery_status == "sent":
+                try:
+                    autonomy_worker.note_chat_reply_delivered(reply["message_id"])
+                except (sqlite3.Error, ValueError):
+                    LOGGER.warning("conversation_followup_schedule_failed")
                 with suppress(Exception):
                     await autonomy_worker.flush_pending_wechat()
 
