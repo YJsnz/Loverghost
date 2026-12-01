@@ -155,6 +155,15 @@ class WebSearchConfig(StrictConfig):
     estimated_cost_micro_cny_per_query: int = Field(default=100_000, ge=1, le=500_000)
 
 
+class CommuteConfig(StrictConfig):
+    enabled: bool = False
+    timeout_seconds: int = Field(default=8, ge=1, le=30)
+    max_response_bytes: int = Field(default=131_072, ge=1_024, le=524_288)
+    cache_ttl_seconds: int = Field(default=900, ge=60, le=3_600)
+    max_queries_daily: int = Field(default=5, ge=0, le=20)
+    max_queries_monthly: int = Field(default=50, ge=0, le=500)
+
+
 class MemoryConfig(StrictConfig):
     max_hits: int = Field(ge=1, le=100)
     max_context_tokens: int = Field(gt=0)
@@ -182,6 +191,7 @@ class Settings(StrictConfig):
     learning: LearningConfig
     web_read: WebReadConfig
     web_search: WebSearchConfig
+    commute: CommuteConfig
     memory: MemoryConfig
     retention: RetentionConfig
     channels: ChannelConfig
@@ -289,4 +299,15 @@ def load_settings(path: str | Path = DEFAULT_SETTINGS_PATH) -> Settings:
         if not isinstance(search_values, dict):
             raise ValueError("settings file must contain a web_search mapping")
         values["web_search"] = {**search_values, "enabled": enabled_values[normalized]}
+    commute_enabled = os.environ.get("LIFEAGENT_COMMUTE_ENABLED")
+    if commute_enabled is not None:
+        enabled_values = {"1": True, "true": True, "0": False, "false": False}
+        normalized = commute_enabled.strip().lower()
+        if normalized not in enabled_values:
+            raise ValueError("LIFEAGENT_COMMUTE_ENABLED must be true or false")
+        values = dict(values)
+        commute_values = values.get("commute")
+        if not isinstance(commute_values, dict):
+            raise ValueError("settings file must contain a commute mapping")
+        values["commute"] = {**commute_values, "enabled": enabled_values[normalized]}
     return Settings.model_validate(values)

@@ -21,7 +21,21 @@ def test_default_settings_keep_external_actions_off() -> None:
     assert settings.web_search.enabled is False
     assert settings.web_search.max_queries_daily == 1
     assert settings.web_search.max_queries_monthly == 20
+    assert settings.commute.enabled is False
+    assert settings.commute.timeout_seconds == 8
     assert settings.channels.wechat_enabled is False
+
+
+def test_commute_requires_an_explicit_environment_override(monkeypatch) -> None:
+    monkeypatch.delenv("LIFEAGENT_COMMUTE_ENABLED", raising=False)
+    assert load_settings().commute.enabled is False
+
+    monkeypatch.setenv("LIFEAGENT_COMMUTE_ENABLED", "true")
+    assert load_settings().commute.enabled is True
+
+    monkeypatch.setenv("LIFEAGENT_COMMUTE_ENABLED", "yes")
+    with pytest.raises(ValueError, match="LIFEAGENT_COMMUTE_ENABLED"):
+        load_settings()
 
 
 def test_wechat_channel_requires_an_explicit_environment_override(monkeypatch) -> None:

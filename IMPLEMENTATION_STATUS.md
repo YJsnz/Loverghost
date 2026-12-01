@@ -35,6 +35,13 @@
 - **验证：** 生命周期/聊天/迁移定向回归 **38 passed in 4.24s**；最终 Python 全量回归 **393 passed in 171.27s**；Python `compileall` 与 `git diff --check` 通过。仅使用 FakeClock、合成微信入站、Mock provider 和临时 SQLite，没有调用外网、DeepSeek、个人数据库或微信出站。
 - **限制：** 当前仅在微信聊天后端生成草案并确认；还没有通勤估算、提醒调度或日程查看/编辑 API。DeepSeek 对自然语言日期的实际提取、真实微信回执、schema v27 用户库备份迁移后启动及 Android 真机仍待独立验证；后续真实 API/外发需另行授权。
 
+## COMMUTE-ADAPTER-01 高德路线估时适配器（本地 Mock 通过；规划集成与外部调用待做，2026-12-01）
+
+- **实现：** schema v29 新增只保存 HMAC 路线摘要的短期缓存及无原始地点的请求账本。驾车与公交接入高德 Web Service 路径规划 2.0 固定 HTTPS 域名；需要 `LIFEAGENT_COMMUTE_ENABLED=true`、环境变量 `AMAP_WEB_SERVICE_KEY` 与调用方显式传入地点授权。默认关闭，转址拒绝；键、坐标、地址不进日志或缓存明文。每日最多 5 次、每月最多 50 次未缓存请求，失败尝试也计入限额；配额先由短 SQLite 写事务原子预留，网络请求不占数据库写锁。缓存默认 15 分钟；外部失败使用固定错误码且不自动重试。官方接口的参数/字段依据：[高德路径规划 2.0 Web 服务 API](https://lbs.amap.com/api/webservice/guide/api/newroute)。
+- **代码与验收映射：** `app/life_planning/routes.py`、`app/settings.py`、`config/defaults.yaml`、`migrations/0029_route_estimate_cache.sql`；`tests/unit/test_commute_routes.py`、`tests/unit/test_settings.py`、`tests/unit/test_storage.py`。
+- **验证：** 路线/设置/schema 定向回归 **32 passed in 1.26s**；Python 全量回归 **406 passed in 175.87s**；使用 FakeTransport 和临时数据库覆盖驾车/公交参数、时区化发车时间、明确授权、关闭状态、缺少 key、大小/响应/转址拒绝、原子配额预留及失败计数、活动事务拒绝、缓存过期与地点明文不落库。没有对高德发起请求。
+- **限制：** 当前没有地址地理编码、聊天里的地点授权/确认、日程候选生成或路线时间写入；因此不是完整通勤规划。真实 key、配额与可能费用、实际路线质量均未验证，T47 仍为 partial；地理数据出站只有在显式授权并自行开启配置后才可发生。
+
 ## R48 Android 原生状态与权限控制中心（APK/单测通过；真机验收待做，2026-12-01）
 
 目标：Android 应用不提供聊天入口；聊天只通过个人微信。主屏只提供真实运行统计、权限开关，以及可展开管理的“当前记忆”。本地局域网可用于当前联调，连接地址可由用户修改，后续可换成 HTTPS 服务器地址。
