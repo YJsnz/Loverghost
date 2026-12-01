@@ -12,6 +12,7 @@
 - **本地验证：** 先跑定向 pytest、Python compile、前端语法（若相关）和 `git diff --check`，再跑 Python 全量套件；保留命令、实际结果和失败项。完成后分别以中文提交每项独立功能。
 - **授权实验边界：** 用户已明确批准本轮 DeepSeek/微信实验累计不超过 **¥2**。预期仅执行一笔低 token 真实 DeepSeek 主动文案生成，记账实际 usage/cost；另使用临时 SQLite 和合成兴趣主题，通过本机微信直接发送一条明显标记的联调消息。生产数据库与正式权限配置保持不变；任一额度、预算、来源或通道检查失败则停止真实调用/发送并记录阻塞。
 - **待验证项：** 真人读感、手机实际收达、长期主动行为的时机与价值都不能由 mock 或单条联调证明；分别记录为外部体验验收，而不宣称已具备“灵魂”或真实情感。
+- **ACTIVE-TOPIC-02 本地结果：** 已实现兴趣主题排队、DeepSeek 生成、草稿/源修订/权限/预算校验、生成后 owner-only 发送，以及主动关心消息读取当前表达状态。定向测试 **60 passed**；Python 全量 **310 passed in 53.64s**；`compileall` 与 `git diff --check` 通过。测试使用隔离 SQLite 与 Fake provider/channel，没有真实 API 调用、真实微信发送或生产库迁移。代码路径：`app/cognition/topics.py`、`app/autonomy/topic_message.py`、`app/autonomy/worker.py`、`app/autonomy/intentions.py`；测试：`tests/unit/test_profile_topic_shares.py`。无 schema 迁移。
 
 ## ACTIVE-CARE-02 日程次日回访（本地实现完成；外部效果待验收）
 

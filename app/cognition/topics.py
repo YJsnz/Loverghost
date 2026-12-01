@@ -75,7 +75,6 @@ def prepare_explicit_profile_topic_shares(
             outbox_id = str(uuid5(NAMESPACE_URL, f"loverghost:profile-topic-outbox:{decision_id}:{channel}"))
             if connection.execute("SELECT 1 FROM outbox WHERE id=?", (outbox_id,)).fetchone():
                 continue
-            message_text = f"你之前提过「{topic}」，最近对它有什么新想法吗？我挺想听你展开聊聊。"
             decision_data = {
                 "category": "cognitive_share",
                 "time_segment": _time_segment(now, timezone_name),
@@ -101,13 +100,18 @@ def prepare_explicit_profile_topic_shares(
                 "expires_at,created_at,updated_at) VALUES (?,?,?,?,?,'pending',?,?,?)",
                 (
                     outbox_id, action_id, channel, "owner",
-                    json.dumps({"category": "cognitive_share", "text": message_text},
+                    json.dumps({"category": "cognitive_share"},
                                ensure_ascii=False, separators=(",", ":")),
                     expiry, timestamp, timestamp,
                 ),
             )
             if cursor.rowcount:
                 created += 1
+                connection.execute(
+                    "INSERT OR IGNORE INTO proactive_message_drafts"
+                    "(outbox_id,status,created_at,updated_at) VALUES (?,'queued',?,?)",
+                    (outbox_id, timestamp, timestamp),
+                )
                 connection.execute(
                     "INSERT OR IGNORE INTO audit_log(id,actor,operation,object_type,object_id,"
                     "correlation_id,result,created_at) VALUES (?,?,?,?,?,?,?,?)",

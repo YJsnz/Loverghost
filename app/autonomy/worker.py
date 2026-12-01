@@ -12,6 +12,7 @@ from app.autonomy.motivation import refresh_motivated_intentions
 from app.cognition.loop import cognitive_tick
 from app.autonomy.preferences import get_autonomy_profile
 from app.autonomy.care_message import compose_pending_care_messages
+from app.autonomy.topic_message import compose_pending_profile_topic_messages
 from app.providers.base import ModelProvider
 from app.clock import Clock
 from app.growth.learning import GrowthConflict, LearningTaskNotFound, start_learning_task
@@ -319,6 +320,14 @@ class AutonomyWorker:
                         and runtime["autonomy_enabled"]
                     ):
                         await compose_pending_care_messages(
+                            self.db_path,
+                            ledger_db_path=self.model_ledger_db_path,
+                            provider=self.provider,
+                            settings=self.settings,
+                            clock=self.clock,
+                            expected_profile_revision=policy_revision,
+                        )
+                        await compose_pending_profile_topic_messages(
                             self.db_path,
                             ledger_db_path=self.model_ledger_db_path,
                             provider=self.provider,

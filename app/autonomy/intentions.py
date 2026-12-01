@@ -970,6 +970,11 @@ async def deliver_pending_wechat_outbox(
                         reason='care_source_invalid'
             elif row['reason_code'] == 'explicit_profile_topic':
                 try:
+                    draft=connection.execute(
+                        "SELECT status FROM proactive_message_drafts WHERE outbox_id=?", (row['id'],)
+                    ).fetchone()
+                    if draft is None or draft['status'] != 'generated':
+                        reason = 'proactive_message_not_generated'
                     source = json.loads(row['decision_json'])
                     memory_id = source.get('source_memory_id')
                     memory_revision = source.get('source_memory_revision')
