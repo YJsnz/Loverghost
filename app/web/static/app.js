@@ -136,6 +136,7 @@ const adminAuditEmpty = document.querySelector("#admin-audit-empty");
 const serverPolicyForm = document.querySelector("#server-policy-form");
 const serverPolicyStatus = document.querySelector("#server-policy-status");
 const serverAutonomyEnabledInput = document.querySelector("#server-autonomy-enabled");
+const serverFullContextAccessInput = document.querySelector("#server-full-context-access");
 const serverCategoryList = document.querySelector("#server-category-list");
 const serverLearningEnabledInput = document.querySelector("#server-learning-enabled");
 const serverLearningLimitInput = document.querySelector("#server-learning-limit");
@@ -2056,6 +2057,7 @@ function renderServerPolicy(snapshot) {
   const { policy, capabilities } = snapshot;
   currentServerPolicy = policy;
   serverPolicyRevision = snapshot.revision;
+  serverFullContextAccessInput.checked = policy.full_context_access_enabled;
   serverAutonomyEnabledInput.checked = policy.autonomy_enabled;
   serverLearningEnabledInput.checked = policy.learning_enabled;
   serverLearningLimitInput.value = String(policy.max_learning_tasks_daily);
@@ -2119,6 +2121,7 @@ async function saveServerPolicy(event) {
     (input) => input.value,
   );
   const policy = {
+    full_context_access_enabled: serverFullContextAccessInput.checked,
     autonomy_enabled: serverAutonomyEnabledInput.checked,
     allowed_categories: allowedCategories,
     max_nonessential_messages_daily: Number(serverMaxMessagesInput.value),
@@ -2143,6 +2146,9 @@ async function saveServerPolicy(event) {
   }
   const confirmations = [];
   const wechatConnectionChanged = policy.wechat_enabled !== currentServerPolicy.wechat_enabled;
+  if (policy.full_context_access_enabled && !currentServerPolicy.full_context_access_enabled) {
+    confirmations.push("允许聊天检索全部未删除的记忆、生活记录和当前会话历史聊天；相关片段可能发送给当前模型提供方");
+  }
   if (policy.autonomy_enabled && !currentServerPolicy.autonomy_enabled) {
     confirmations.push("开放服务器自主认知总上限（个人自主开关仍独立关闭）");
   }

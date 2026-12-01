@@ -660,3 +660,10 @@ M0 当时不包含 readiness、Web 聊天与认证；其中 Web 聊天和认证�
 - **需求与实现：** R36 子项。schema v17 新增 `life_records.conversation_use_enabled`，迁移旧记录一律默认关闭；create 可显式授权，update 可撤销，旧客户端省略字段时保留现有值。API 响应和 OpenAPI 契约暴露布尔值；授权随记录 revision 和幂等请求一起保存。手机表单增加逐条授权框，清楚提示默认关闭、当前聊天关联尚未接入，以及 DeepSeek 配置下内容可能发送给 DeepSeek；记录列表显示授权状态。
 - **验证：** 后端迁移/CRUD/API/OpenAPI/备份/回顾定向 → **29 passed in 12.41s**；手机 UI/记录/OpenAPI 定向 → **6 passed in 3.67s**；JS 语法、Python compileall 和 `git diff --check` 通过。
 - **边界：** 仅在临时 SQLite 上验证迁移；手机 UI 的授权功能目前只保存偏好，还没有把记录内容加入聊天请求，未触及真实用户数据库。
+
+## 完整记忆与历史上下文访问（2026-12-01）
+
+- **需求与实现：** R43 / T43。用户明确授予完整上下文权限。手机服务器策略增加 `full_context_access_enabled`，当前单用户默认开启并可随时撤销；运行时切换即时更新 ChatWorker。开启时可跨类型检索所有有效记忆及待确认候选、所有相关生活记录，并按主题搜索当前会话完整历史（候选上限 5,000 条，输出最多 8 条/3,000 字符）；旧策略行缺失此字段时从当前默认配置兼容读取。历史摘录标注为不可信背景文本，提示旧助手内容可能不准确。主要路径：`app/admin/server_policy.py`、`app/chat/archive.py`、`app/chat/worker.py`、`app/memory/store.py`、`app/life_records.py`、`app/web/`。
+- **上下文边界：** 每次只检索相关项目，使用现有记忆字符预算、历史摘录上限和模型最大输入裁剪，不把整个数据库上传。删除/过期/拒绝或替代数据仍排除；关闭权限后生活记录恢复逐条授权，历史会话恢复原 90 天/12 轮范围。对话使用 DeepSeek 时，选中的个人摘录会发送给该模型提供方。
+- **验证：** T43 相关单测定向 **47 passed**；完整单测 **334 passed in 56.00s**；手机 Playwright E2E **10 passed in 40.25s**，含全局权限关闭/恢复及策略持久化。Python `compileall`、管理页与 Service Worker `node --check`、验收 JSON（43 项）和 OpenAPI YAML（47 路由）解析、`git diff --check` 均通过；没有跳过用例。验收契约位于 `spec/acceptance_cases.json` 的 T43。
+- **边界：** 使用合成记录、临时 SQLite 和 Mock；未调用 DeepSeek、未发送微信、未读取公网、未迁移用户数据库、未部署。全库内容并不会每轮全部发送，相关摘录受预算/模型输入上限限制；真人自然度、记忆正确率和真实 DeepSeek 数据传输仍需另行验收。

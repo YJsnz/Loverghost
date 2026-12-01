@@ -52,6 +52,6 @@ web_search:
   max_queries_monthly: 20
   max_results: 3
   estimated_cost_micro_cny_per_query: 100000
-memory: {max_hits: 8, max_context_tokens: 1500, raw_chat_retention_days: 90}
+memory: {max_hits: 100, max_context_tokens: 1500, raw_chat_retention_days: 90, full_context_access_enabled: true}
 retention: {audit_days: 90, backup_days: 7}
 channels: {web_enabled: true, wechat_enabled: false, wechat_proactive_enabled: false}

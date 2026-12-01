@@ -116,6 +116,40 @@ def test_profile_recall_filters_types_before_limiting_large_memory_tables(tmp_pa
     connection.close()
 
 
+def test_full_context_recall_searches_every_available_memory_type_and_marks_proposals(tmp_path) -> None:
+    connection = _database(tmp_path / "lifeagent.db")
+    _add_memory(connection, memory_id="profile-fact", memory_type="profile")
+    _add_memory(connection, memory_id="episodic-fact", memory_type="episodic", importance=1.0)
+    _add_memory(
+        connection,
+        memory_id="proposed-fact",
+        memory_type="skill",
+        status="proposed",
+        importance=0.9,
+    )
+    _add_memory(connection, memory_id="rejected-fact", memory_type="episodic", status="rejected")
+    _add_memory(connection, memory_id="superseded-fact", memory_type="episodic", status="superseded")
+    _add_memory(
+        connection,
+        memory_id="expired-fact",
+        memory_type="episodic",
+        expires_at="2026-11-01T00:00:00+00:00",
+    )
+
+    result = retrieve_active_context(
+        connection,
+        query="你记得我吗",
+        now=NOW,
+        max_hits=100,
+        include_all_types=True,
+    )
+    by_id = {item["evidence_id"]: item for item in result}
+    assert set(by_id) == {"profile-fact", "episodic-fact", "proposed-fact"}
+    assert by_id["proposed-fact"]["status"] == "proposed"
+    assert by_id["episodic-fact"]["status"] == "active"
+    connection.close()
+
+
 def test_system_prompt_explains_stored_history_without_claiming_verified_facts() -> None:
     prompt = self_system_instruction(
         {
@@ -128,6 +162,7 @@ def test_system_prompt_explains_stored_history_without_claiming_verified_facts()
     assert "当前仅使用本地 Mock 模型。" not in prompt
     assert "说明你能读取已保存的摘要" in prompt
     assert "active 仅表示可检索" in prompt
+    assert "proposed 表示未审核候选" in prompt
     assert "不要输出内部 evidence_id" in prompt
 
 

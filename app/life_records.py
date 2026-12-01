@@ -182,10 +182,13 @@ def retrieve_conversation_life_records(
     query: str,
     max_hits: int = 3,
     max_characters: int = 2400,
+    include_unapproved_records: bool = False,
 ) -> list[dict[str, str]]:
-    """Return a small, relevant subset of records explicitly approved for chat use."""
-    if not 1 <= max_hits <= 10 or max_characters < 1:
+    """Return relevant life records within the caller's explicit access scope."""
+    if not 1 <= max_hits <= 100 or max_characters < 1:
         raise ValueError("invalid conversation record limits")
+    if type(include_unapproved_records) is not bool:
+        raise ValueError("include_unapproved_records must be a boolean")
     if not isinstance(query, str) or not query.strip():
         return []
 
@@ -198,13 +201,14 @@ def retrieve_conversation_life_records(
     if not query_tokens and not recall_query:
         return []
 
-    rows = list(
-        connection.execute(
-            "SELECT id,entry_date,title,content,updated_at FROM life_records "
-            "WHERE conversation_use_enabled=1 "
-            "ORDER BY entry_date DESC,updated_at DESC,id DESC LIMIT 100"
-        )
-    )
+    permission_clause = "" if include_unapproved_records else "WHERE conversation_use_enabled=1 "
+    row_limit = "" if include_unapproved_records else "LIMIT 100"
+    rows = list(connection.execute(
+        "SELECT id,entry_date,title,content,updated_at FROM life_records "
+        + permission_clause
+        + "ORDER BY entry_date DESC,updated_at DESC,id DESC "
+        + row_limit
+    ))
     if not recall_query:
         ranked: list[tuple[float, str, str, str, sqlite3.Row]] = []
         for row in rows:

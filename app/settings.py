@@ -159,6 +159,7 @@ class MemoryConfig(StrictConfig):
     max_hits: int = Field(ge=1, le=100)
     max_context_tokens: int = Field(gt=0)
     raw_chat_retention_days: int = Field(ge=0)
+    full_context_access_enabled: bool = False
 
 
 class RetentionConfig(StrictConfig):

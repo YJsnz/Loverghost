@@ -506,6 +506,10 @@
               <p class="memory-notice" id="server-policy-status" role="status" aria-live="polite" hidden></p>
               <form class="autonomy-policy-form" id="server-policy-form">
                 <label class="autonomy-toggle">
+                  <input id="server-full-context-access" type="checkbox">
+                  <span><strong>允许完整记忆与历史上下文访问</strong><small>开启后可检索所有未删除的可用记忆、生活记录和当前会话历史聊天片段，包含未逐条授权的生活记录；相关片段按需发送给当前模型提供方。删除、过期和已驳回内容仍排除。</small></span>
+                </label>
+                <label class="autonomy-toggle">
                   <input id="server-autonomy-enabled" type="checkbox">
                   <span><strong>允许服务器自主认知循环</strong><small>只开放系统上限；个人自主设置关闭时不会执行。</small></span>
                 </label>

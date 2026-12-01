@@ -31,6 +31,7 @@ class _StrictModel(BaseModel):
 
 
 class ServerPolicy(_StrictModel):
+    full_context_access_enabled: bool = False
     autonomy_enabled: bool = False
     allowed_categories: list[ServerCategory] = Field(default_factory=list, max_length=6)
     max_nonessential_messages_daily: int = Field(ge=0, le=20)
@@ -96,6 +97,7 @@ class ServerPolicyViolation(ValueError):
 
 def _default_policy(settings: Settings) -> ServerPolicy:
     return ServerPolicy(
+        full_context_access_enabled=settings.memory.full_context_access_enabled,
         autonomy_enabled=settings.autonomy.enabled,
         allowed_categories=list(settings.autonomy.allowed_categories),
         max_nonessential_messages_daily=settings.autonomy.max_nonessential_messages_daily,
@@ -127,9 +129,17 @@ def _read_policy(
     payload = json.loads(row["value_json"])
     if not isinstance(payload, dict) or payload.get("version") != 1:
         raise ValueError("stored server policy has an unsupported version")
+    policy_payload = payload.get("policy")
+    if not isinstance(policy_payload, dict):
+        raise ValueError("stored server policy payload is invalid")
+    if "full_context_access_enabled" not in policy_payload:
+        policy_payload = {
+            **policy_payload,
+            "full_context_access_enabled": settings.memory.full_context_access_enabled,
+        }
     return (
         int(row["revision"]),
-        ServerPolicy.model_validate(payload.get("policy")),
+        ServerPolicy.model_validate(policy_payload),
         "configured",
     )
 
@@ -212,8 +222,9 @@ def apply_server_policy(settings: Settings, policy: ServerPolicy) -> None:
     values["budget"].update(
         {"daily_micro": policy.daily_model_budget_micro, "monthly_micro": policy.monthly_model_budget_micro}
     )
+    values["memory"].update({"full_context_access_enabled": policy.full_context_access_enabled})
     updated = Settings.model_validate(values)
-    for name in ("autonomy", "learning", "web_read", "web_search", "channels", "budget"):
+    for name in ("autonomy", "learning", "web_read", "web_search", "channels", "budget", "memory"):
         setattr(settings, name, getattr(updated, name))
 
 

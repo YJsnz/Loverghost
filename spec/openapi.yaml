@@ -1651,6 +1651,7 @@ components:
       type: object
       additionalProperties: false
       properties:
+        full_context_access_enabled: {type: boolean, default: false}
         autonomy_enabled: {type: boolean, default: false}
         allowed_categories:
           type: array

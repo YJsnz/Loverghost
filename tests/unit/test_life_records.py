@@ -276,6 +276,15 @@ def test_conversation_retrieval_uses_only_relevant_authorized_records(tmp_path) 
             "allowed-match",
             "allowed-unrelated",
         ]
+        full_context = retrieve_conversation_life_records(
+            connection,
+            query="操作系统考试安排是什么时候",
+            include_unapproved_records=True,
+        )
+        assert {item["source_id"] for item in full_context} >= {
+            "allowed-match",
+            "denied-match",
+        }
         assert retrieve_conversation_life_records(
             connection,
             query="操作系统考试安排是什么时候",

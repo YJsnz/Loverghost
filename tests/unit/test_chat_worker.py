@@ -202,6 +202,13 @@ def _enqueue(
         connection.close()
 
 
+def _settings_with_full_context(enabled: bool) -> Settings:
+    settings = load_settings()
+    return settings.model_copy(update={
+        "memory": settings.memory.model_copy(update={"full_context_access_enabled": enabled})
+    })
+
+
 def test_mock_worker_completes_event_and_persists_zero_cost_call(tmp_path) -> None:
     database = tmp_path / "lifeagent.db"
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -951,7 +958,12 @@ def test_user_daily_records_are_not_added_to_chat_model_context(tmp_path) -> Non
 
     _enqueue(database, now, "life-record-chat-isolation", text="你好")
     provider = CapturingProvider()
-    worker = ChatWorker(database, FakeClock(now), provider=provider)
+    worker = ChatWorker(
+        database,
+        FakeClock(now),
+        provider=provider,
+        settings=_settings_with_full_context(False),
+    )
     assert asyncio.run(worker.run_once()) is True
     assert provider.request is not None
     serialized_messages = "\n".join(message.content for message in provider.request.messages)
@@ -1010,7 +1022,12 @@ def test_chat_context_includes_only_relevant_authorized_life_records(tmp_path) -
         text="操作系统考试安排是什么时候",
     )
     provider = CapturingProvider()
-    worker = ChatWorker(database, FakeClock(now), provider=provider)
+    worker = ChatWorker(
+        database,
+        FakeClock(now),
+        provider=provider,
+        settings=_settings_with_full_context(False),
+    )
     assert asyncio.run(worker.run_once()) is True
     assert provider.request is not None
     serialized_messages = "\n".join(message.content for message in provider.request.messages)
@@ -1035,11 +1052,78 @@ def test_chat_context_includes_only_relevant_authorized_life_records(tmp_path) -
         text="操作系统考试安排是什么时候",
     )
     next_provider = CapturingProvider()
-    next_worker = ChatWorker(database, FakeClock(now), provider=next_provider)
+    next_worker = ChatWorker(
+        database,
+        FakeClock(now),
+        provider=next_provider,
+        settings=_settings_with_full_context(False),
+    )
     assert asyncio.run(next_worker.run_once()) is True
     assert next_provider.request is not None
     next_request = "\n".join(message.content for message in next_provider.request.messages)
     assert "十二月五日" not in next_request
+
+
+def test_full_context_permission_includes_unapproved_life_records_and_old_chat_turns(tmp_path) -> None:
+    from datetime import timedelta
+
+    database = tmp_path / "full-context-chat.db"
+    now = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+    old_time = now - timedelta(days=180)
+    connection = open_database(database)
+    try:
+        migrate(connection)
+        connection.execute(
+            "INSERT INTO life_records(id,entry_date,timezone,title,content,conversation_use_enabled,"
+            "revision,created_at,updated_at) VALUES ('full-private','2026-12-01','Asia/Shanghai',"
+            "'考试安排','我在准备操作系统考试。',0,1,?,?)",
+            (now.isoformat(), now.isoformat()),
+        )
+        old_turn = enqueue_message(
+            connection,
+            conversation_id="primary",
+            text="我之前说过要复习进程调度和内存管理。",
+            idempotency_key="old-topic-turn",
+            now=old_time,
+        )
+        old_timestamp = old_time.isoformat(timespec="microseconds")
+        connection.execute(
+            "UPDATE events SET status='done',received_at=?,occurred_at=? WHERE id=?",
+            (old_timestamp, old_timestamp, old_turn.event_id),
+        )
+        connection.execute(
+            "UPDATE messages SET created_at=? WHERE id=?",
+            (old_timestamp, old_turn.message_id),
+        )
+        connection.execute(
+            "INSERT INTO messages(id,event_id,conversation_id,role,channel,content,created_at,delivery_status) "
+            "VALUES ('old-assistant',?,'primary','assistant','web','当时制定了复习安排。',?,'available')",
+            (old_turn.event_id, old_timestamp),
+        )
+    finally:
+        connection.close()
+
+    _enqueue(
+        database,
+        now,
+        key="full-context-request",
+        text="之前的操作系统考试复习安排是什么",
+    )
+    provider = CapturingProvider()
+    worker = ChatWorker(
+        database,
+        FakeClock(now),
+        provider=provider,
+        settings=_settings_with_full_context(True),
+    )
+    assert asyncio.run(worker.run_once()) is True
+    assert provider.request is not None
+    prompt = "\n".join(message.content for message in provider.request.messages)
+    assert '"source_id":"full-private"' in prompt
+    assert "我在准备操作系统考试" in prompt
+    assert '"conversation_archive"' in prompt
+    assert "进程调度和内存管理" in prompt
+    assert "过往助手回答也不保证正确" in provider.request.messages[0].content
 
 
 def test_recent_turns_are_isolated_and_deleted_content_is_excluded(tmp_path):

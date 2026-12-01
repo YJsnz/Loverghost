@@ -399,6 +399,9 @@ def test_mobile_can_adjust_server_ceiling_without_enabling_personal_autonomy(
     mobile_server: str,
 ) -> None:
     with mobile_page(mobile_server) as (page, page_errors, resource_failures):
+        full_context_toggle = page.locator("#server-full-context-access")
+        save_server_policy = page.locator("#save-server-policy")
+        expect(full_context_toggle).to_be_checked()
         server_toggle = page.locator("#server-autonomy-enabled")
         personal_toggle = page.locator("#autonomy-enabled-input")
         expect(server_toggle).not_to_be_checked()
@@ -417,19 +420,29 @@ def test_mobile_can_adjust_server_ceiling_without_enabling_personal_autonomy(
         expect(personal_toggle).to_be_enabled()
         expect(personal_toggle).not_to_be_checked()
 
+        full_context_toggle.uncheck()
+        save_server_policy.click()
+        expect(save_server_policy).to_be_enabled()
+        expect(full_context_toggle).not_to_be_checked()
+        full_context_toggle.check()
+        save_server_policy.click()
+        expect(save_server_policy).to_be_enabled()
+        expect(full_context_toggle).to_be_checked()
+
         connection = open_database(mobile_server.database)
         try:
             row = connection.execute(
                 "SELECT revision,value_json FROM settings WHERE key='admin.server_policy.v1'"
             ).fetchone()
-            assert row["revision"] == 1
+            assert row["revision"] == 3
             policy = json.loads(row["value_json"])["policy"]
             assert policy["autonomy_enabled"] is True
+            assert policy["full_context_access_enabled"] is True
             assert policy["allowed_categories"] == ["intention_reminder"]
             assert policy["max_nonessential_messages_daily"] == 4
             assert connection.execute(
                 "SELECT COUNT(*) FROM audit_log WHERE operation='server_policy.updated'"
-            ).fetchone()[0] == 1
+            ).fetchone()[0] == 3
             assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
         finally:
             connection.close()

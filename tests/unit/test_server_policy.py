@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 import pytest
@@ -7,9 +8,11 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.admin.server_policy import (
+    SERVER_POLICY_KEY,
     ServerPolicy,
     ServerPolicyCapabilities,
     ServerPolicyViolation,
+    _default_policy,
     validate_server_policy_dependencies,
 )
 from app.auth.admin import initialize_admin
@@ -59,6 +62,7 @@ def test_mobile_server_policy_is_authenticated_audited_runtime_applied_and_resto
         assert initial.headers["cache-control"] == "no-store"
         assert initial.json()["state"] == "default"
         assert initial.json()["policy"]["autonomy_enabled"] is False
+        assert initial.json()["policy"]["full_context_access_enabled"] is True
 
         policy = ServerPolicy.model_validate({
             **initial.json()["policy"],
@@ -110,6 +114,7 @@ def test_mobile_server_policy_is_authenticated_audited_runtime_applied_and_resto
         disabled_policy = policy.model_copy(update={
             "autonomy_enabled": False,
             "allowed_categories": [],
+            "full_context_access_enabled": False,
         })
         disabled = client.put(
             "/v1/admin/server-policy",
@@ -119,6 +124,7 @@ def test_mobile_server_policy_is_authenticated_audited_runtime_applied_and_resto
         assert disabled.status_code == 200
         assert client.app.state.autonomy_worker.enabled is False
         assert client.app.state.autonomy_worker_task is None
+        assert client.app.state.settings.memory.full_context_access_enabled is False
         after_ceiling_change = client.get("/v1/admin/autonomy-profile").json()
         assert after_ceiling_change["state"] == "review_required"
         assert after_ceiling_change["effective"]["autonomy_enabled"] is False
@@ -134,6 +140,7 @@ def test_mobile_server_policy_is_authenticated_audited_runtime_applied_and_resto
         assert restarted_policy.status_code == 200
         assert client.app.state.autonomy_worker.enabled is True
         assert client.app.state.autonomy_worker_task is not None
+        assert client.app.state.settings.memory.full_context_access_enabled is True
 
         stale = client.put(
             "/v1/admin/server-policy",
@@ -163,6 +170,33 @@ def test_mobile_server_policy_is_authenticated_audited_runtime_applied_and_resto
         assert restored["policy"]["max_search_queries_monthly"] == 19
         assert client.app.state.settings.budget.daily_micro == 200_000
         assert client.get("/v1/admin/autonomy-profile").json()["effective"]["autonomy_enabled"] is False
+
+
+def test_legacy_server_policy_inherits_the_configured_full_context_grant(tmp_path) -> None:
+    database = tmp_path / "legacy-server-policy.db"
+    _database(database)
+    settings = _settings()
+    legacy_policy = _default_policy(settings).model_dump(exclude={"full_context_access_enabled"})
+    connection = open_database(database)
+    try:
+        connection.execute(
+            "INSERT INTO settings(key,value_json,revision,updated_at) VALUES (?,?,1,?)",
+            (
+                SERVER_POLICY_KEY,
+                json.dumps({"version": 1, "policy": legacy_policy}),
+                NOW.isoformat(),
+            ),
+        )
+    finally:
+        connection.close()
+
+    with TestClient(create_app(settings=settings, db_path=database, clock=FakeClock(NOW))) as client:
+        client.post("/v1/auth/login", json={"password": PASSWORD})
+        snapshot = client.get("/v1/admin/server-policy")
+        assert snapshot.status_code == 200
+        assert snapshot.json()["state"] == "configured"
+        assert snapshot.json()["policy"]["full_context_access_enabled"] is True
+        assert client.app.state.settings.memory.full_context_access_enabled is True
 
 
 def test_server_policy_hard_limits_and_capability_dependencies() -> None:

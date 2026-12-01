@@ -114,6 +114,7 @@ def test_auth_openapi_contract_matches_registered_routes() -> None:
     assert "SkillPreviewRequest" in contract["components"]["schemas"]
     assert "SkillPreviewResponse" in contract["components"]["schemas"]
     assert "AdminOverview" in contract["components"]["schemas"]
+    assert contract["components"]["schemas"]["ServerPolicy"]["properties"]["full_context_access_enabled"]["type"] == "boolean"
     assert "AutonomyProfile" in contract["components"]["schemas"]
     assert "AutonomyProfileLimits" in contract["components"]["schemas"]
     assert "AutonomyProfileSnapshot" in contract["components"]["schemas"]

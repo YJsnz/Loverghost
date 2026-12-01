@@ -17,6 +17,7 @@ _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]+")
 _MEMORY_RECALL_QUERY = re.compile(
     r"(?:你.{0,3}(?:记得|记住)(?:我|什么|哪些)|我给你的记忆|关于我的记忆|"
     r"你.{0,4}(?:获取|读取|查看).{0,6}记忆|你对我的了解|"
+    r"(?:所有|全部|完整).{0,4}记忆|(?:列出|总结|回顾).{0,4}记忆|记忆.{0,4}(?:哪些|全部|所有)|"
     r"do you remember me|what do you remember about me|what do you know about me)",
     re.IGNORECASE,
 )
@@ -218,9 +219,12 @@ def list_memories(
     status: str | None = None,
     memory_types: tuple[str, ...] | None = None,
     limit: int = 30,
+    all_matches: bool = False,
 ) -> list[dict[str, Any]]:
     if not 1 <= limit <= 100:
         raise ValueError("limit must be between 1 and 100")
+    if type(all_matches) is not bool:
+        raise ValueError("all_matches must be a boolean")
     parameters: list[Any] = [utc_text(now)]
     clauses = [
         "m.status!='deleted'",
@@ -252,9 +256,11 @@ def list_memories(
     sql = (
         "SELECT m.* FROM memories m WHERE "
         + " AND ".join(clauses)
-        + " ORDER BY m.importance DESC,m.updated_at DESC,m.id LIMIT ?"
+        + " ORDER BY m.importance DESC,m.updated_at DESC,m.id"
     )
-    parameters.append(1000 if tokens else limit)
+    if not (tokens and all_matches):
+        sql += " LIMIT ?"
+        parameters.append(1000 if tokens else limit)
     rows = list(connection.execute(sql, parameters))
     records = [_row_to_memory(row) for row in rows]
     if tokens:
@@ -295,23 +301,30 @@ def retrieve_active_context(
     now: datetime,
     max_hits: int = 8,
     max_characters: int = 6000,
+    include_all_types: bool = False,
 ) -> list[dict[str, Any]]:
+    if max_hits < 1 or max_hits > 100 or max_characters < 1:
+        raise ValueError("invalid memory retrieval limits")
+    if type(include_all_types) is not bool:
+        raise ValueError("include_all_types must be a boolean")
     if _is_memory_recall_query(query):
         candidates = list_memories(
             connection,
             now=now,
             query="",
-            status="active",
-            memory_types=("profile", "relationship"),
-            limit=min(max_hits, 4),
+            status=None if include_all_types else "active",
+            memory_types=None if include_all_types else ("profile", "relationship"),
+            limit=max_hits if include_all_types else min(max_hits, 4),
+            all_matches=include_all_types,
         )
     else:
         candidates = list_memories(
             connection,
             now=now,
             query=query,
-            status="active",
+            status=None if include_all_types else "active",
             limit=max_hits,
+            all_matches=include_all_types,
         )
     selected: list[dict[str, Any]] = []
     used = 0
@@ -323,6 +336,7 @@ def retrieve_active_context(
             "object": item["object"],
             "source_event_id": item["source_event_id"],
             "type": item["type"],
+            "status": item["status"],
             "explicit": item["explicit"],
             "confidence": item["confidence"],
             "valid_from": item["valid_from"],

@@ -16,6 +16,7 @@ def test_default_settings_keep_external_actions_off() -> None:
     assert settings.autonomy.allowed_categories == []
     assert settings.learning.enabled is False
     assert settings.learning.code_execution_enabled is False
+    assert settings.memory.full_context_access_enabled is True
     assert settings.web_read.enabled is False
     assert settings.web_search.enabled is False
     assert settings.web_search.max_queries_daily == 1
