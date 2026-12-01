@@ -26,6 +26,12 @@
 - 代码：`app/memory/store.py`、`app/memory/api.py`、`app/memory/schemas.py`、`app/web/index.html`、`app/web/static/app.js`、`app/web/static/app.css`、`app/web/service-worker.js`、`spec/openapi.yaml`。测试：`tests/unit/test_memory.py`、`tests/unit/test_openapi.py`、`tests/unit/test_web.py`、`tests/e2e/test_mobile_workbench.py::test_mobile_requires_explicit_confirmation_before_merging_memory_candidates`。
 - 验证：记忆/API/OpenAPI/Web 定向 **19 passed in 5.85s**；手机浏览器 E2E **1 passed in 4.42s**；JS 与 Service Worker 语法及 `git diff --check` 通过。全量回归待本轮最后执行。合成 SQLite，无真实库迁移、模型调用或外发。
 
+### SKILL-PRACTICE-01 受限技能练习与结果评估（本地实现完成；能力成长未证明，2026-12-01）
+
+- schema v25 新增版本绑定的练习结果表。管理页可对固定 `safe_text_excerpt.v1` 输入练习文本和期望输出，服务端即时运行确定性纯文本变换、逐字对照，并返回实际输出。数据库只记录 skill/version、字数、请求摘要、通过标记和时间，不存练习正文/输出；同一幂等键重放不重复计数，改用其他请求体返回冲突。固定样例评估与用户样例通过率分别显示；生产执行仍关闭。
+- 代码：`migrations/0025_skill_practice_records.sql`、`app/storage/db.py`、`app/growth/skills.py`、`app/growth/api.py`、`app/growth/schemas.py`、`app/web/static/app.js`、`app/web/static/app.css`、`app/web/service-worker.js`、`spec/openapi.yaml`；测试：`tests/unit/test_growth_skills.py`、`tests/unit/test_openapi.py`、`tests/unit/test_storage.py`、`tests/e2e/test_mobile_workbench.py::test_mobile_growth_panel_can_preview_only_manually_approved_skill`。
+- 验证：技能/学习/OpenAPI/Web/迁移定向 **30 passed in 9.73s**；手机浏览器 E2E **1 passed in 4.75s**；JS/Service Worker 语法与差异空白检查通过。迁移只作用于临时测试库。用户提供的预期结果可自行定义，所以通过率只是该固定变换与用户标签逐项一致的比例，不等于独立能力评估；没有模型训练，也未证明任务迁移或自主学习。
+
 
 ## AUTONOMY-OBS-01 后台自主循环故障可观测性（本地实现完成；运行时待验收，2026-12-01）
 

@@ -1522,9 +1522,69 @@ function renderSkillPreviewForm(skill, root) {
   return form;
 }
 
+function renderSkillPracticeForm(skill, root) {
+  const form = document.createElement("form");
+  form.className = "growth-form skill-practice-form";
+  const input = document.createElement("textarea");
+  input.maxLength = 12000;
+  input.rows = 3;
+  input.required = true;
+  input.setAttribute("aria-label", "练习输入");
+  const inputLabel = document.createElement("label");
+  inputLabel.textContent = "练习输入（最多 12,000 字符）";
+  inputLabel.append(input);
+  const expected = document.createElement("textarea");
+  expected.maxLength = 3000;
+  expected.rows = 2;
+  expected.required = true;
+  expected.setAttribute("aria-label", "期望输出");
+  const expectedLabel = document.createElement("label");
+  expectedLabel.textContent = "你期望的输出（最多 3,000 字符）";
+  expectedLabel.append(expected);
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "primary-button";
+  submit.textContent = "练习并对照";
+  const output = document.createElement("pre");
+  output.className = "growth-excerpt skill-preview-result";
+  output.setAttribute("aria-live", "polite");
+  output.hidden = true;
+  form.append(inputLabel, expectedLabel, submit, output);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    output.hidden = true;
+    try {
+      const result = await growthPost(`${root}/practice`, {
+        input_text: input.value,
+        expected_output: expected.value,
+      }, `practice:${skill.implementation_hash}`);
+      const outputText = `${result.passed ? "这次练习通过" : "这次练习未通过"} · 实际输出：\n${result.output}`;
+      await loadGrowth();
+      const currentSkill = [...skillList.querySelectorAll(".growth-record")]
+        .find((element) => element.dataset.skillKey === `${skill.skill_id}:${skill.version}`);
+      const currentOutput = currentSkill?.querySelector(".skill-practice-form .skill-preview-result");
+      if (currentOutput) {
+        currentOutput.textContent = outputText;
+        currentOutput.hidden = false;
+      }
+      setGrowthNotice(
+        `已记录本版本第 ${result.practice_count} 次练习，与用户预期完全一致 ${(result.practice_success_rate * 100).toFixed(0)}%。原文和输出没有保存；这只评估当前受限变换，不代表通用学习能力。`,
+        result.passed ? "normal" : "error",
+      );
+    } catch (error) {
+      setGrowthNotice(error.message || "技能练习失败。", "error");
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  return form;
+}
+
 function renderSkill(skill) {
   const item = document.createElement("li");
   item.className = "growth-record";
+  item.dataset.skillKey = `${skill.skill_id}:${skill.version}`;
   const heading = document.createElement("div");
   heading.className = "growth-record-heading";
   const title = document.createElement("h4");
@@ -1544,9 +1604,21 @@ function renderSkill(skill) {
     evaluation.textContent = `固定评估 ${skill.evaluation.passed}/${skill.evaluation.cases} · 安全样例 ${skill.evaluation.security_passed}/${skill.evaluation.cases}`;
     item.append(evaluation);
   }
+  if (skill.practice_count > 0) {
+    const practice = document.createElement("p");
+    practice.className = "growth-meta";
+    practice.textContent = `用户样例练习 ${skill.practice_count} 次 · 与预期完全一致 ${(skill.practice_success_rate * 100).toFixed(0)}%`;
+    item.append(practice);
+  }
   const actions = document.createElement("div");
   actions.className = "growth-actions";
   const root = `/v1/skills/${encodeURIComponent(skill.skill_id)}/${skill.version}`;
+  if (["candidate", "pending_review", "approved", "active"].includes(skill.status)) {
+    const practiceHint = document.createElement("p");
+    practiceHint.className = "growth-meta";
+    practiceHint.textContent = "输入和期望输出只用于本次本地对照；服务器仅保存练习结果、字数和版本关联，不保存正文。";
+    item.append(practiceHint, renderSkillPracticeForm(skill, root));
+  }
   if (skill.status === "approved" || skill.status === "active") {
     item.append(renderSkillPreviewForm(skill, root));
   }

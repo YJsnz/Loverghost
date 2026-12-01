@@ -641,6 +641,12 @@ def test_mobile_growth_panel_can_preview_only_manually_approved_skill(
 
         skill = page.locator("#skill-list .growth-record").filter(has_text="合成文本摘录")
         expect(skill).to_contain_text("待评估")
+        practice = skill.locator(".skill-practice-form")
+        practice.get_by_label("练习输入").fill("hello\tworld")
+        practice.get_by_label("期望输出").fill("hello world")
+        practice.get_by_role("button", name="练习并对照").click()
+        expect(practice.locator(".skill-preview-result")).to_contain_text("这次练习通过")
+        expect(skill).to_contain_text("用户样例练习 1 次")
         skill.get_by_role("button", name="运行固定评估").click()
         expect(skill).to_contain_text("待人工审核")
         skill.get_by_role("button", name="人工批准此版本").click()
@@ -649,7 +655,7 @@ def test_mobile_growth_panel_can_preview_only_manually_approved_skill(
         source = "<img src=x onerror=alert(1)> Hello <b>world</b>"
         skill.locator(".skill-preview-form textarea").fill(source)
         skill.get_by_role("button", name="预览文本").click()
-        output = skill.locator(".skill-preview-result")
+        output = skill.locator(".skill-preview-form .skill-preview-result")
         expect(output).to_have_text("<img src=x onerror=alert(1)> Hello <b>world</b>")
         expect(output.locator("img, b")).to_have_count(0)
         expect(skill).to_contain_text("输入和结果不会保存")

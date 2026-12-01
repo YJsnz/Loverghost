@@ -1585,6 +1585,30 @@ paths:
         '403': {description: CSRF failed}
         '404': {description: Skill version not found}
         '409': {description: Skill state or hash conflict}
+  /v1/skills/{skill_id}/{version}/practice:
+    post:
+      summary: Compare a bounded skill output with a user-provided expected output
+      parameters:
+      - {name: skill_id, in: path, required: true, schema: {type: string, minLength: 1, maxLength: 80}}
+      - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+      - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SkillPracticeRequest'}
+      responses:
+        '200':
+          description: Practice result; raw text is not persisted and runtime remains disabled
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkillPracticeResponse'}
+        '400': {description: Input exceeds the server bound}
+        '401': {description: Unauthorized}
+        '403': {description: CSRF failed}
+        '404': {description: Skill version not found}
+        '409': {description: Skill or idempotency conflict}
   /v1/skills/{skill_id}/{version}/approve:
     post:
       summary: Explicitly approve an evaluated skill version
@@ -2504,7 +2528,9 @@ components:
         evaluation: {type: [object, 'null'], additionalProperties: true}
         approval_id: {type: [string, 'null']}
         created_at: {type: string, format: date-time}
-      required: [skill_id, version, name, status, dsl, max_chars, implementation_hash, evaluation, approval_id, created_at]
+        practice_count: {type: integer, minimum: 0}
+        practice_success_rate: {type: [number, 'null'], minimum: 0, maximum: 1}
+      required: [skill_id, version, name, status, dsl, max_chars, implementation_hash, evaluation, approval_id, created_at, practice_count, practice_success_rate]
     SkillList:
       type: object
       additionalProperties: false
@@ -2541,6 +2567,29 @@ components:
         output_chars: {type: integer, minimum: 0, maximum: 3000}
         execution_enabled: {type: boolean, const: false}
       required: [skill_id, version, preview, input_chars, output_chars, execution_enabled]
+    SkillPracticeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        input_text: {type: string, maxLength: 12000}
+        expected_output: {type: string, maxLength: 3000}
+      required: [input_text, expected_output]
+    SkillPracticeResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        skill_id: {type: string}
+        version: {type: integer, minimum: 1}
+        practice_id: {type: string}
+        output: {type: string, maxLength: 3000}
+        passed: {type: boolean}
+        input_chars: {type: integer, minimum: 0, maximum: 12000}
+        output_chars: {type: integer, minimum: 0, maximum: 3000}
+        practice_count: {type: integer, minimum: 1}
+        practice_success_rate: {type: number, minimum: 0, maximum: 1}
+        raw_content_persisted: {type: boolean, const: false}
+        execution_enabled: {type: boolean, const: false}
+      required: [skill_id, version, practice_id, output, passed, input_chars, output_chars, practice_count, practice_success_rate, raw_content_persisted, execution_enabled]
     SkillRollbackRequest:
       type: object
       additionalProperties: false

@@ -19,6 +19,8 @@ from app.growth.schemas import (
     SkillList,
     SkillPreviewRequest,
     SkillPreviewResponse,
+    SkillPracticeRequest,
+    SkillPracticeResponse,
     SkillRecord,
     SkillRollbackRequest,
     ToolRunList,
@@ -43,6 +45,7 @@ from app.growth.skills import (
     evaluate_skill,
     list_skills,
     preview_skill,
+    practice_skill,
     rollback_skill,
 )
 from app.growth.sources import (
@@ -526,6 +529,46 @@ def register_growth_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> N
             connection.close()
         response.headers["Cache-Control"] = "no-store"
         return SkillEvaluation(**result)
+
+    @app.post(
+        "/v1/skills/{skill_id}/{version}/practice",
+        response_model=SkillPracticeResponse,
+        summary="用用户给定期望结果练习并评估受限技能",
+    )
+    def practice_skill_candidate(
+        payload: SkillPracticeRequest,
+        request: Request,
+        response: Response,
+        skill_id: str = PathParameter(..., min_length=1, max_length=80),
+        version: int = PathParameter(..., ge=1),
+        idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=128),
+    ) -> SkillPracticeResponse | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            if not request_csrf_is_valid(session, request):
+                return error_response(403, "csrf_invalid", "CSRF 令牌无效")
+            result = practice_skill(
+                connection,
+                skill_id=skill_id,
+                version=version,
+                input_text=payload.input_text,
+                expected_output=payload.expected_output,
+                idempotency_key=idempotency_key,
+                now=clock.now(),
+            )
+        except SkillNotFound:
+            return error_response(404, "skill_not_found", "没有找到该技能版本")
+        except GrowthConflict:
+            return error_response(409, "skill_practice_conflict", "技能版本或幂等请求已变化，无法完成练习")
+        except ValueError:
+            return error_response(400, "invalid_skill_practice", "练习输入超出安全范围")
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return SkillPracticeResponse(**result)
 
     @app.post("/v1/skills/{skill_id}/{version}/approve", response_model=SkillRecord, summary="人工批准通过评估的技能版本")
     def approve_skill_candidate(

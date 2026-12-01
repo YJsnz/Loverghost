@@ -112,6 +112,81 @@ def test_candidate_passes_fixed_tests_but_production_execution_is_denied(tmp_pat
         connection.close()
 
 
+def test_practice_records_only_versioned_result_and_not_user_text(tmp_path) -> None:
+    database = tmp_path / "skill-practice.db"
+    input_text = "SYNTHETIC_PRIVATE_INPUT\t Hello\nworld"
+    expected_output = "SYNTHETIC_PRIVATE_INPUT Hello world"
+    with _client(database) as client:
+        csrf = client.post("/v1/auth/login", json={"password": PASSWORD}).json()["csrf_token"]
+        skill = _create(client, csrf, "practice-create", skill_id="practice_excerpt", max_chars=300)
+        payload = {"input_text": input_text, "expected_output": expected_output}
+        denied = client.post(
+            "/v1/skills/practice_excerpt/1/practice", json=payload,
+            headers={"Idempotency-Key": "practice-a"},
+        )
+        assert denied.status_code == 403
+        first = client.post(
+            "/v1/skills/practice_excerpt/1/practice", json=payload,
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "practice-a"},
+        )
+        assert first.status_code == 200, first.text
+        assert first.json() == {
+            "skill_id": "practice_excerpt",
+            "version": 1,
+            "practice_id": first.json()["practice_id"],
+            "output": expected_output,
+            "passed": True,
+            "input_chars": len(input_text),
+            "output_chars": len(expected_output),
+            "practice_count": 1,
+            "practice_success_rate": 1.0,
+            "raw_content_persisted": False,
+            "execution_enabled": False,
+        }
+        replay = client.post(
+            "/v1/skills/practice_excerpt/1/practice", json=payload,
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "practice-a"},
+        )
+        assert replay.json() == first.json()
+
+        failed = client.post(
+            "/v1/skills/practice_excerpt/1/practice",
+            json={"input_text": input_text, "expected_output": "incorrect expectation"},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "practice-b"},
+        )
+        assert failed.status_code == 200
+        assert failed.json()["passed"] is False
+        assert failed.json()["practice_count"] == 2
+        assert failed.json()["practice_success_rate"] == 0.5
+        reused = client.post(
+            "/v1/skills/practice_excerpt/1/practice",
+            json={"input_text": "different", "expected_output": "different"},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "practice-a"},
+        )
+        assert reused.status_code == 409
+        assert client.post(
+            "/v1/skills/practice_excerpt/1/practice",
+            json={"input_text": "x" * 12001, "expected_output": ""},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": "practice-oversized"},
+        ).status_code == 400
+        listed = client.get("/v1/skills").json()["skills"][0]
+        assert listed["practice_count"] == 2
+        assert listed["practice_success_rate"] == 0.5
+
+    connection = open_database(database)
+    try:
+        rows = list(connection.execute("SELECT * FROM skill_practice_attempts ORDER BY created_at,id"))
+        assert len(rows) == 2
+        assert input_text not in repr([tuple(row) for row in rows])
+        assert expected_output not in repr([tuple(row) for row in rows])
+        audit = list(connection.execute("SELECT result FROM audit_log WHERE operation='skill.practiced'"))
+        assert [row[0] for row in audit] == ["version:1:passed", "version:1:not_passed"]
+        assert connection.execute("SELECT COUNT(*) FROM tool_runs").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
 def test_approved_skill_manual_preview_is_bounded_and_not_persisted(tmp_path) -> None:
     database = tmp_path / "skill-preview.db"
     with _client(database) as client:

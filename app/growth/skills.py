@@ -50,6 +50,8 @@ def _skill_record(row: sqlite3.Row) -> dict[str, Any]:
         "evaluation": json.loads(row["evaluation_json"]) if row["evaluation_json"] else None,
         "approval_id": row["approval_id"],
         "created_at": row["created_at"],
+        "practice_count": 0,
+        "practice_success_rate": None,
     }
 
 
@@ -101,7 +103,16 @@ def list_skills(connection: sqlite3.Connection, limit: int = 50) -> list[dict[st
         "FROM skills ORDER BY id,version DESC LIMIT ?",
         (limit,),
     )
-    return [_skill_record(row) for row in rows]
+    records = [_skill_record(row) for row in rows]
+    for record in records:
+        summary = connection.execute(
+            "SELECT COUNT(*) AS count,AVG(passed) AS success_rate FROM skill_practice_attempts "
+            "WHERE skill_id=? AND skill_version=?",
+            (record["skill_id"], record["version"]),
+        ).fetchone()
+        record["practice_count"] = summary["count"]
+        record["practice_success_rate"] = summary["success_rate"]
+    return records
 
 
 def create_skill(
@@ -207,6 +218,99 @@ def evaluate_skill(
         save_request(connection, operation="skill.evaluate", idempotency_key=idempotency_key,
                      payload=payload, result=result, now_text=now_text)
         _audit(connection, "skill.evaluated", skill_id, f"version:{version}", now_text)
+        connection.commit()
+        return result
+    except Exception:
+        connection.rollback()
+        raise
+
+
+def practice_skill(
+    connection: sqlite3.Connection,
+    *,
+    skill_id: str,
+    version: int,
+    input_text: str,
+    expected_output: str,
+    idempotency_key: str,
+    now: datetime,
+) -> dict[str, Any]:
+    """Run the fixed safe DSL against a user-labelled example; never persist its text."""
+    if not idempotency_key or len(idempotency_key) > 128:
+        raise ValueError("invalid idempotency key")
+    if len(input_text) > 12000 or len(expected_output) > 3000:
+        raise ValueError("practice input is too large")
+    now_text = _utc_text(now)
+    request_payload = {
+        "skill_id": skill_id,
+        "version": version,
+        "input_text": input_text,
+        "expected_output": expected_output,
+    }
+    request_hash = hashlib.sha256(_canonical(request_payload).encode("utf-8")).hexdigest()
+    idempotency_hash = hashlib.sha256(idempotency_key.encode("utf-8")).digest()
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        row = _load_skill(connection, skill_id, version)
+        if row["status"] not in {"candidate", "pending_review", "approved", "active"}:
+            raise GrowthConflict("this skill version cannot be practiced")
+        if not _manifest_matches_hash(row):
+            raise GrowthConflict("skill implementation hash does not match its manifest")
+        manifest = json.loads(row["manifest_json"])
+        if set(manifest) != {"dsl", "max_chars"} or manifest["dsl"] != "safe_text_excerpt.v1":
+            raise GrowthConflict("unsupported skill DSL")
+        max_chars = manifest["max_chars"]
+        if not isinstance(max_chars, int) or not 1 <= max_chars <= 3000:
+            raise GrowthConflict("invalid bounded DSL parameters")
+
+        existing = connection.execute(
+            "SELECT id,request_hash FROM skill_practice_attempts WHERE idempotency_key_hash=?",
+            (idempotency_hash,),
+        ).fetchone()
+        if existing is not None:
+            if existing["request_hash"] != request_hash:
+                raise GrowthConflict("idempotency key reused with different practice data")
+            practice_id = existing["id"]
+        else:
+            practice_id = str(uuid4())
+            output = _run_safe_excerpt_dsl(input_text, max_chars)
+            passed = output == expected_output
+            connection.execute(
+                "INSERT INTO skill_practice_attempts(id,skill_id,skill_version,idempotency_key_hash,"
+                "request_hash,input_chars,output_chars,passed,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (practice_id, skill_id, version, idempotency_hash, request_hash,
+                 len(input_text), len(output), int(passed), now_text),
+            )
+            _audit(
+                connection,
+                "skill.practiced",
+                skill_id,
+                f"version:{version}:{'passed' if passed else 'not_passed'}",
+                now_text,
+            )
+        output = _run_safe_excerpt_dsl(input_text, max_chars)
+        summary = connection.execute(
+            "SELECT COUNT(*) AS count,AVG(passed) AS success_rate FROM skill_practice_attempts "
+            "WHERE skill_id=? AND skill_version=?",
+            (skill_id, version),
+        ).fetchone()
+        attempt = connection.execute(
+            "SELECT passed,input_chars,output_chars FROM skill_practice_attempts WHERE id=?",
+            (practice_id,),
+        ).fetchone()
+        result = {
+            "skill_id": skill_id,
+            "version": version,
+            "practice_id": practice_id,
+            "output": output,
+            "passed": bool(attempt["passed"]),
+            "input_chars": attempt["input_chars"],
+            "output_chars": attempt["output_chars"],
+            "practice_count": summary["count"],
+            "practice_success_rate": summary["success_rate"],
+            "raw_content_persisted": False,
+            "execution_enabled": False,
+        }
         connection.commit()
         return result
     except Exception:

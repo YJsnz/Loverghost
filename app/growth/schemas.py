@@ -112,6 +112,8 @@ class SkillRecord(StrictSchema):
     evaluation: dict[str, object] | None
     approval_id: str | None
     created_at: str
+    practice_count: int = Field(default=0, ge=0)
+    practice_success_rate: float | None = Field(default=None, ge=0, le=1)
 
 
 class SkillList(StrictSchema):
@@ -139,6 +141,25 @@ class SkillPreviewResponse(StrictSchema):
     preview: str = Field(max_length=3000)
     input_chars: int = Field(ge=0, le=12000)
     output_chars: int = Field(ge=0, le=3000)
+    execution_enabled: Literal[False]
+
+
+class SkillPracticeRequest(StrictSchema):
+    input_text: str = Field(max_length=12000)
+    expected_output: str = Field(max_length=3000)
+
+
+class SkillPracticeResponse(StrictSchema):
+    skill_id: str
+    version: int
+    practice_id: str
+    output: str = Field(max_length=3000)
+    passed: bool
+    input_chars: int = Field(ge=0, le=12000)
+    output_chars: int = Field(ge=0, le=3000)
+    practice_count: int = Field(ge=1)
+    practice_success_rate: float = Field(ge=0, le=1)
+    raw_content_persisted: Literal[False]
     execution_enabled: Literal[False]
 
 

@@ -425,6 +425,11 @@ h1 { margin: 0; font: 500 clamp(34px, 5vw, 57px)/1.28 var(--display); letter-spa
 .skill-preview-form textarea { width: 100%; min-width: 0; resize: vertical; border: 1px solid var(--line); border-radius: 3px; padding: 8px 9px; background: var(--surface); color: var(--ink); font: inherit; font-size: 11px; }
 .skill-preview-form .primary-button { justify-self: start; min-height: 36px; }
 .skill-preview-form .primary-button:disabled { opacity: .55; cursor: wait; }
+.skill-practice-form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; margin: 10px 0 4px; }
+.skill-practice-form label, .skill-practice-form textarea, .skill-practice-form .skill-preview-result { grid-column: 1 / -1; }
+.skill-practice-form textarea { width: 100%; min-width: 0; resize: vertical; border: 1px solid var(--line); border-radius: 3px; padding: 8px 9px; background: var(--surface); color: var(--ink); font: inherit; font-size: 11px; }
+.skill-practice-form .primary-button { justify-self: start; min-height: 36px; }
+.skill-practice-form .primary-button:disabled { opacity: .55; cursor: wait; }
 .skill-preview-result { max-height: 240px; margin: 0; border: 1px solid var(--line); border-radius: 3px; padding: 9px; background: var(--surface); font: 10px/1.7 var(--utility); }
 .growth-meta { margin: 7px 0 0 !important; color: var(--muted); font: 9px/1.6 var(--utility); overflow-wrap: anywhere; }
 .growth-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
