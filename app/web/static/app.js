@@ -294,6 +294,8 @@ function setWorkspace(tab) {
   const showCognition = tab === "cognition";
   const showGrowth = tab === "growth";
   const showAdmin = tab === "admin";
+  const adminWasAlreadySelected = showAdmin
+    && adminTab.getAttribute("aria-selected") === "true";
   chatPanel.hidden = showMemories || showState || showCognition || showGrowth || showAdmin;
   memoryPanel.hidden = !showMemories;
   statePanel.hidden = !showState;
@@ -316,7 +318,7 @@ function setWorkspace(tab) {
   if (showState) return loadWorldState();
   if (showCognition) return loadCognition();
   if (showGrowth) return loadGrowth();
-  if (showAdmin) return loadAdmin();
+  if (showAdmin) return adminWasAlreadySelected ? Promise.resolve() : loadAdmin();
   return Promise.resolve();
 }
 

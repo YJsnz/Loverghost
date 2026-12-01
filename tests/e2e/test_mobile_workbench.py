@@ -800,7 +800,15 @@ def test_mobile_autonomy_revocation_cancels_pending_outbound_action(
         expect(effective).to_contain_text("已启用")
 
         enabled.uncheck()
-        page.locator("#save-autonomy-profile").click()
+        expect(enabled).not_to_be_checked()
+        with page.expect_response(
+            lambda response: response.url.endswith("/v1/admin/autonomy-profile")
+            and response.request.method == "PUT"
+        ) as save_response:
+            page.locator("#save-autonomy-profile").click()
+        saved = save_response.value
+        assert saved.request.post_data_json["profile"]["autonomy_enabled"] is False
+        assert saved.json()["profile"]["autonomy_enabled"] is False
 
         expect(effective).to_have_text("自主行为当前关闭。")
         expect(page.locator("#autonomy-profile-status")).to_contain_text("已撤销 1 条待发送消息")
