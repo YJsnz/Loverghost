@@ -23,7 +23,7 @@ from app.channels.base import DeliveryResult, OutboundMessage
 from app.channels.weixin import OWNER_CONVERSATION_ID
 from app.chat.store import enqueue_message
 from app.settings import load_settings
-from app.storage.db import migrate, open_database
+from app.storage.db import SCHEMA_VERSION, migrate, open_database
 
 
 NOW = datetime(2026, 11, 30, 9, tzinfo=timezone.utc)
@@ -356,7 +356,7 @@ def test_v26_database_migrates_followup_storage(tmp_path) -> None:
         assert migrate(connection) is True
         assert connection.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 27
+        ).fetchone()[0] == SCHEMA_VERSION
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_followups'"
         ).fetchone() is not None

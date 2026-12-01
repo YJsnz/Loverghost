@@ -28,6 +28,13 @@
 
 **外部待验证：** 个人需配置 `AMAP_WEB_SERVICE_KEY` 和/或 `BRAVE_SEARCH_API_KEY` 才能真实查询；不注册账户、不试探密钥、不调用付费 API、不向微信发送、不迁移个人数据库。真实路线质量、供应商费用、DeepSeek 周报语义质量、旧微信上下文在计划时延后的有效性及真实送达均需单独验证。
 
+## LIFE-PLANNING-01 微信事项草案与显式确认（本地实现完成；外部验收待做，2026-12-01）
+
+- **实现：** schema v28 增加待确认草案及已确认事项表。聊天仅在检测到安排线索或已有待确认草案时向模型索取严格结构化候选；使用 Pydantic 严格字段校验、IANA 时区和带偏移 ISO 时间校验。模型不能直接写日程。候选按来源消息保存为 24 小时待确认草案；用户补充信息会替换旧草案并保留两轮来源。只接受精确“确认/确认安排/就这样”等命令落库，明确取消、超时、无效模型输出、过往时间和不匹配时区都不会产生正式事项。确认不再调用模型，且同一入站事件重复处理不会重复建项。
+- **代码与验收映射：** `app/life_planning/schemas.py`、`app/life_planning/service.py`、`app/chat/worker.py`、`migrations/0028_life_planning_proposals.sql`、`app/storage/db.py`；T46 与 `tests/unit/test_life_planning.py`、`tests/unit/test_chat_worker.py`、`tests/unit/test_storage.py`。
+- **验证：** 生命周期/聊天/迁移定向回归 **38 passed in 4.24s**；最终 Python 全量回归 **393 passed in 171.27s**；Python `compileall` 与 `git diff --check` 通过。仅使用 FakeClock、合成微信入站、Mock provider 和临时 SQLite，没有调用外网、DeepSeek、个人数据库或微信出站。
+- **限制：** 当前仅在微信聊天后端生成草案并确认；还没有通勤估算、提醒调度或日程查看/编辑 API。DeepSeek 对自然语言日期的实际提取、真实微信回执、schema v27 用户库备份迁移后启动及 Android 真机仍待独立验证；后续真实 API/外发需另行授权。
+
 ## R48 Android 原生状态与权限控制中心（APK/单测通过；真机验收待做，2026-12-01）
 
 目标：Android 应用不提供聊天入口；聊天只通过个人微信。主屏只提供真实运行统计、权限开关，以及可展开管理的“当前记忆”。本地局域网可用于当前联调，连接地址可由用户修改，后续可换成 HTTPS 服务器地址。

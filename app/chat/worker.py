@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import secrets
 import sqlite3
 from dataclasses import dataclass
@@ -9,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid5
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -27,6 +29,13 @@ from app.chat.archive import retrieve_conversation_archive
 from app.emotion.continuity import ToneUpdate, get_affective_state, record_tone_update, tone_guidance
 from app.clock import Clock
 from app.life_records import retrieve_conversation_life_records
+from app.life_planning.schemas import PlanningCandidate
+from app.life_planning.service import (
+    get_pending_proposal,
+    render_proposal,
+    resolve_pending_command,
+    save_candidate,
+)
 from app.memory.extraction import propose_from_chat
 from app.memory.store import retrieve_active_context
 from app.providers.base import ChatMessage, ModelProvider, ModelRequest, ModelResult
@@ -40,6 +49,12 @@ from app.world import record_explicit_chat_event, retrieve_world_context
 
 ASSISTANT_MESSAGE_NAMESPACE = UUID("0d2de167-2d46-4718-9f40-3c0c13e72364")
 MODEL_CALL_NAMESPACE = UUID("3946274a-38d8-4ea2-9003-559ed773fdbb")
+_PLANNING_REQUEST = re.compile(
+    r"帮我.{0,8}(?:安排|规划|记|加到日程)|"
+    r"(?:安排一下|记一下|记住|提醒|日程|待办|任务|事项|预约|改期|改到|改为|改成|计划在|打算在)|"
+    r"(?:今天|明天|后天|大后天|下周[一二三四五六日天]?|周[一二三四五六日天]|星期[一二三四五六日天]|"
+    r"\d{1,2}月\d{1,2}日).{0,16}(?:去|要|得|有|开会|参加|处理|办理|见|看|吃|考试|上课|出发|复习)"
+)
 
 
 def _chat_input_bytes(messages: list[ChatMessage]) -> int:
@@ -144,6 +159,7 @@ class StructuredChatOutput(BaseModel):
 
     reply: str = Field(min_length=1, max_length=16_000)
     affect: ToneUpdate
+    schedule_candidate: PlanningCandidate | None = None
 
 
 @dataclass(frozen=True)
@@ -299,6 +315,8 @@ class ChatWorker:
         payload: ChatEventPayload,
         reply: ChatReply,
         tone_update: ToneUpdate | None = None,
+        schedule_candidate: PlanningCandidate | None = None,
+        schedule_candidate_invalid: bool = False,
     ) -> bool:
         finished_at = self.clock.now()
         timestamp = _utc_text(finished_at)
@@ -344,6 +362,29 @@ class ChatWorker:
                 event_id=job.event_id,
                 text=payload.text,
                 now=finished_at,
+            )
+            if schedule_candidate is not None:
+                try:
+                    save_candidate(
+                        connection,
+                        candidate=schedule_candidate,
+                        conversation_id=payload.conversation_id,
+                        source_event_id=job.event_id,
+                        now=finished_at,
+                    )
+                except ValueError:
+                    reply = ChatReply(
+                        text="我先不把这条当成已安排，因为日期或时区没核对准。你把日期和时间说明确些，我再帮你整理。"
+                    )
+                else:
+                    reply = ChatReply(text=render_proposal(schedule_candidate))
+            elif schedule_candidate_invalid:
+                reply = ChatReply(
+                    text="我没能把这条事项的时间信息核对完整，所以没有加入日程。你把日期、时间和地点再说具体些，我重新整理。"
+                )
+            connection.execute(
+                "UPDATE messages SET content=? WHERE id=? AND role='assistant'",
+                (reply.text, assistant_message_id),
             )
             record_explicit_chat_event(
                 connection,
@@ -417,6 +458,20 @@ class ChatWorker:
             payload = ChatEventPayload.model_validate(job.payload)
             connection = open_database(self.db_path)
             try:
+                resolution = resolve_pending_command(
+                    connection,
+                    conversation_id=payload.conversation_id,
+                    message_text=payload.text,
+                    user_event_id=job.event_id,
+                    now=started_at,
+                )
+            finally:
+                connection.close()
+            if resolution is not None:
+                self._complete(job, payload, ChatReply(text=resolution.reply))
+                return True
+            connection = open_database(self.db_path)
+            try:
                 memory_context = retrieve_active_context(
                     connection,
                     query=payload.text,
@@ -449,6 +504,15 @@ class ChatWorker:
                 cognitive_tasks = list_thoughts(connection, now=started_at)[:4]
                 self_state = get_self_state(connection, now=started_at)
                 affective_state = get_affective_state(connection, now=started_at)
+                pending_life_planning = get_pending_proposal(
+                    connection,
+                    conversation_id=payload.conversation_id,
+                    now=started_at,
+                )
+                planning_mode = (
+                    pending_life_planning is not None
+                    or _PLANNING_REQUEST.search(payload.text) is not None
+                )
                 history = recent_conversation(connection, conversation_id=payload.conversation_id,
                                               event_id=job.event_id, now=started_at,
                                               retention_days=self.history_retention_days)
@@ -456,6 +520,16 @@ class ChatWorker:
                 connection.close()
             self_state["runtime_model_provider"] = self.provider_name
             self_state["runtime_model_id"] = self.provider_model
+            planning_prompt = (
+                f"现在是 {started_at.astimezone(ZoneInfo(self.user_timezone)).isoformat()}，"
+                f"时区 {self.user_timezone}。只按本轮真实安排或 pending_life_planning 补充提取，不从记忆推断。"
+                "输出 json；schedule_candidate 仅安排事项时非 null，字段 entry_type,title,starts_at,due_at,"
+                "timezone_name,location,duration_minutes,reminder_before_minutes,time_unspecified,"
+                "clarification_question。appointment 用 starts_at，task 用 due_at；时间含偏移且匹配 IANA 时区。"
+                "未提可选信息填 null；日期时间含糊就提问不猜。不得声称已保存，只有用户明确确认后才写入。"
+                "明确说不设时间才设 time_unspecified=true。"
+                if planning_mode else ""
+            )
             system_parts = [
                 self_system_instruction(self_state, persona=self.settings.identity.persona),
                 tone_guidance(affective_state),
@@ -470,9 +544,9 @@ class ChatWorker:
                     '{"reply":"给用户的自然中文回复","affect":{"tone":"neutral"}}。'
                     "affect.tone 只能取 neutral、warm、calm、serious、playful、boundary。"
                     "它只记录本轮回复适合延续的表达语气，不判断或描述用户的真实情绪；"
-                    "如果无法按示例生成有效 JSON，就直接给出自然中文最终答复。"
                     "不要使用 Markdown 代码块、输出思维过程或其他解释。"
                 ),
+                planning_prompt,
             ]
             system_message = "\n\n".join(part for part in system_parts if part)
             context_data = {
@@ -481,6 +555,7 @@ class ChatWorker:
                 "conversation_archive": conversation_archive,
                 "internal_tasks": cognitive_tasks,
                 "planned_events": world_context,
+                "pending_life_planning": pending_life_planning,
                 "active_intentions": self_state["active_intentions"],
                 "verified_activities": self_state["recent_verified_activities"],
             }
@@ -556,25 +631,40 @@ class ChatWorker:
                 return True
             reply = None
             tone_update = None
+            schedule_candidate = None
+            schedule_candidate_invalid = False
             invalid_structured_output = False
+            valid_structured_output = False
             try:
                 decoded = json.loads(result.text)
             except json.JSONDecodeError:
                 decoded = None
             if isinstance(decoded, dict) and "reply" in decoded and "affect" in decoded:
                 try:
-                    structured = StructuredChatOutput.model_validate(decoded)
+                    core_output = dict(decoded)
+                    candidate_output = core_output.pop("schedule_candidate", None)
+                    structured = StructuredChatOutput.model_validate(core_output)
+                    valid_structured_output = True
                     reply = ChatReply(text=structured.reply)
                     tone_update = structured.affect
+                    if candidate_output is not None:
+                        try:
+                            schedule_candidate = PlanningCandidate.model_validate(candidate_output)
+                        except ValidationError:
+                            schedule_candidate_invalid = True
                 except ValidationError:
-                    invalid_structured_output = result.provider == "deepseek"
+                    invalid_structured_output = result.provider == "deepseek" and not planning_mode
             elif result.provider == "deepseek" and isinstance(decoded, (dict, list)):
-                invalid_structured_output = True
+                invalid_structured_output = not planning_mode
             elif isinstance(decoded, str):
                 reply = ChatReply(text=decoded)
             else:
                 # Plain final text remains usable when a model does not follow the JSON example.
                 reply = ChatReply(text=result.text)
+            if planning_mode and not valid_structured_output:
+                schedule_candidate_invalid = True
+                if reply is None:
+                    reply = ChatReply(text="我先核对一下这条事项。")
             cost_for_usage = getattr(self.provider, "cost_for_usage_micro", None)
             actual_micro = cost_for_usage(result.usage) if callable(cost_for_usage) else 0
             mode = "mock" if self.provider_name == "mock" else "external"
@@ -599,7 +689,14 @@ class ChatWorker:
             if invalid_structured_output or reply is None:
                 self._dead(job, "invalid_structured_chat_output")
                 return True
-            self._complete(job, payload, reply, tone_update)
+            self._complete(
+                job,
+                payload,
+                reply,
+                tone_update,
+                schedule_candidate,
+                schedule_candidate_invalid,
+            )
         except BudgetExceeded:
             self._dead(job, "budget_exhausted")
         except asyncio.CancelledError:
