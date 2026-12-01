@@ -3,6 +3,18 @@
 评估日期：2026-12-01
 范围：仓库文档、接口/事件/数据库契约、验收样例及当前本机环境。阶段状态只依据本机代码和可复现测试更新；外部能力单独标为 `BLOCKED_EXTERNAL`。本文件顶部是当前结论，下面带日期的实现记录保留历史过程；历史描述与最新状态冲突时以顶部为准。
 
+## R48 Android 原生状态与权限控制中心（APK/单测通过；真机验收待做，2026-12-01）
+
+目标：Android 应用不提供聊天入口；聊天只通过个人微信。主屏只提供真实运行统计、权限开关，以及可展开管理的“当前记忆”。本地局域网可用于当前联调，连接地址可由用户修改，后续可换成 HTTPS 服务器地址。
+
+实现：以 Material Components for Android 1.14.0 原生控件替换 WebView；按 Logo 使用深海军蓝、冷紫与心跳绿配色，窗口内容应用系统状态栏/导航栏/display cutout insets，页面使用纵向滚动与易触控组件。APK 不再含聊天入口，微信承担日常对话；Android 只显示真实总览/费用/Worker/微信状态、服务器权限上限、个人权限和折叠式“当前记忆”。管理员密码仅用于本次登录，Cookie/CSRF 保存在内存；服务地址单独写入 app preferences，API 调用限制在已配置同源。
+
+记忆管理复用真实 API，支持查看并检索 active/proposed、确认/拒绝、修改结构化内容、显示人工判断的归并候选并要求显式确认，以及选择来源范围后先预览删除数量再二次确认。页面保留刷新、改服务器地址、返回、退出和登出；原有 PWA、后端生活管理及其他数据能力保留，但不显示在 APK。
+
+验证证据：仓库脚本 `scripts/build-android-apk.ps1` 成功完成 `assembleDebug testDebugUnitTest`（Gradle 46 秒）；Java 编译通过，`ServerAddressTest` **3 passed / 0 failed**；Material 1.14.0 依赖解析成功；9 个 Android XML 资源/Manifest 可解析；`git diff --check` 通过；源代码检索确认原生 Activity 不再包含 WebView、CookieManager 或聊天输入/页面。APK `mobile/android/app/build/outputs/apk/debug/app-debug.apk` 已生成，package `com.loverghost.mobile`，versionCode 2 / versionName 0.2.0，大小约 6.45 MiB。构建有 SDK XML v4 版本提示及 Gradle 未来兼容性提示，但不影响本次成功结果。
+
+未完成项：`adb devices -l` 没有发现已连接设备，仓库 SDK 未安装 emulator；因此无法在真机上核对异形屏 cutout、横屏、IME/键盘、触控观感、管理员登录后 API 页面及 Android 返回/退出。上述设备验收仍为 `BLOCKED_EXTERNAL`，生成 debug APK 不等于手机端体验全部验收。请安装 APK 后重点检查 R48 列出的本机 URL 连接/HTTPS 切换、登录登出、两层权限保存/撤权、记忆更正/归并/删除范围与异形屏布局。
+
 ## 本轮实施计划：记忆归并、技能练习、自然对话与持续运行（2026-12-01）
 
 用户提出四项仍未完善的能力，本轮按以下顺序补齐可本机验收的闭环，每个独立功能分别使用中文 Git 提交：

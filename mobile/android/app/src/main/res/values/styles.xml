@@ -1,10 +1,21 @@
 <resources>
-    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="AppTheme" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#2D6A61</item>
-        <item name="android:statusBarColor">#102321</item>
-        <item name="android:navigationBarColor">#102321</item>
+        <item name="colorPrimary">@color/lg_primary</item>
+        <item name="colorOnPrimary">@color/lg_background</item>
+        <item name="colorPrimaryContainer">@color/lg_primary_container</item>
+        <item name="colorSecondary">@color/lg_secondary</item>
+        <item name="colorTertiary">@color/lg_tertiary</item>
+        <item name="colorSurface">@color/lg_surface</item>
+        <item name="colorOnSurface">@color/lg_on_surface</item>
+        <item name="colorOnSurfaceVariant">@color/lg_on_surface_variant</item>
+        <item name="colorOutline">@color/lg_outline</item>
+        <item name="colorError">@color/lg_error</item>
+        <item name="android:colorAccent">@color/lg_primary</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">@color/lg_background</item>
     </style>
 </resources>

@@ -57,9 +57,9 @@ uv run pytest tests/e2e/test_mobile_workbench.py -m browser_e2e
 
 ### Android 管理端 APK（本地联调）
 
-`mobile/android/` 是现有响应式管理 PWA 的原生 WebView 外壳；手机通过管理员登录使用现有日程、生活、认知、审计和自主权限页面。自主权限页能调整服务器开放类别内的全部个人策略参数，服务器仍校验上限。APK 不保存 DeepSeek/iLink 密钥，也不申请通讯录、短信或文件权限。服务地址只保存在手机应用偏好中；HTTP 只允许私有局域网地址，首次连接会提示未加密传输风险。公网连接应配置可信 HTTPS。
+`mobile/android/` 是原生 Material 管理控制中心，不含聊天界面，也不嵌入管理 PWA。日常聊天只通过个人微信；APK 只展示服务运行统计、服务器/个人权限开关，以及可展开的“当前记忆”管理。日程、生活记录、认知、审计等其他管理功能仍保留在电脑端管理页面/API，不显示在这个精简手机应用中。记忆支持查看、确认/拒绝、更正、同义候选人工归并和带范围预览的删除。APK 不保存管理员密码、DeepSeek/iLink 密钥或会话 Cookie，也不申请通讯录、短信或文件权限。服务地址只保存在手机应用偏好中；HTTP 只允许私有局域网地址，首次连接会提示未加密传输风险。公网服务器应配置可信 HTTPS。
 
-调试 APK 由 `scripts/build-android-apk.ps1` 构建，并运行 Android URL 校验单元测试。工程固定使用 Gradle 8.13（Wrapper 校验 SHA-256）、Android Gradle Plugin 8.13.2、JDK 17、SDK 36 和 Build Tools 35.0.0。首次构建需由操作者阅读并接受 Android SDK 许可证，再安装组件：
+调试 APK 由 `scripts/build-android-apk.ps1` 构建，并运行 Android URL 校验单元测试。原生 UI 使用 Material Components for Android 1.14.0。工程固定使用 Gradle 8.13（Wrapper 校验 SHA-256）、Android Gradle Plugin 8.13.2、JDK 17、SDK 36 和 Build Tools 35.0.0。首次构建需由操作者阅读并接受 Android SDK 许可证，再安装组件：
 
 ```powershell
 $env:JAVA_HOME = (Resolve-Path .local\android-toolchain\jdk-17).Path

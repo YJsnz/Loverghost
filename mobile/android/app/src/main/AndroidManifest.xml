@@ -6,7 +6,7 @@
         android:usesCleartextTraffic="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:icon="@drawable/loverghost_icon"
-        android:label="LoverGhost 控制台"
+        android:label="LoverGhost 状态与权限"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
         <activity

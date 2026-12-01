@@ -1,0 +1,15 @@
+<resources>
+    <color name="lg_background">#090C18</color>
+    <color name="lg_surface">#12182A</color>
+    <color name="lg_surface_container">#19213A</color>
+    <color name="lg_surface_high">#222C49</color>
+    <color name="lg_primary">#B9C3FF</color>
+    <color name="lg_primary_container">#343F72</color>
+    <color name="lg_secondary">#98DCCB</color>
+    <color name="lg_tertiary">#CFB4FF</color>
+    <color name="lg_on_surface">#F2F3FF</color>
+    <color name="lg_on_surface_variant">#B1B8D0</color>
+    <color name="lg_outline">#3C4666</color>
+    <color name="lg_error">#FFB4AB</color>
+    <color name="lg_success">#69D6B7</color>
+</resources>
