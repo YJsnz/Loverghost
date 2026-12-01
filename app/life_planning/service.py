@@ -10,6 +10,7 @@ from uuid import uuid4, uuid5, UUID
 from zoneinfo import ZoneInfo
 
 from app.life_planning.schemas import PlanningCandidate
+from app.life_planning.reminders import create_calendar_reminder
 from app.memory.store import utc_text
 
 
@@ -147,7 +148,16 @@ def render_proposal(candidate: PlanningCandidate) -> str:
     if candidate.duration_minutes:
         lines.append(f"预计时长：{candidate.duration_minutes} 分钟")
     if candidate.reminder_before_minutes is not None:
-        lines.append(f"提醒：提前 {candidate.reminder_before_minutes} 分钟（目前只是偏好，尚未创建提醒）")
+        if candidate.starts_at or candidate.due_at:
+            lines.append(
+                f"提醒：确认后提前 {candidate.reminder_before_minutes} 分钟准备微信提醒；"
+                "实际发送仍受自主消息权限、静默时段和频率限制。"
+            )
+        else:
+            lines.append(
+                f"提醒：你希望提前 {candidate.reminder_before_minutes} 分钟收到提醒；"
+                "确定日期和时间后才能创建微信提醒。"
+            )
     if candidate.clarification_question:
         lines.append(candidate.clarification_question)
         lines.append("你补充后我再整理；目前还没有写入正式日程。")
@@ -239,6 +249,21 @@ def resolve_pending_command(
                 _canonical(evidence_ids), timestamp, timestamp,
             ),
         )
+        if candidate.reminder_before_minutes is not None:
+            reminder_event_time = starts_at or due_at
+            if reminder_event_time is not None:
+                create_calendar_reminder(
+                    connection,
+                    planned_item_id=item_id,
+                    item_revision=1,
+                    event_at=reminder_event_time,
+                    reminder_before_minutes=candidate.reminder_before_minutes,
+                    now=now,
+                )
+                reply += (
+                    f"我也设好了提前 {candidate.reminder_before_minutes} 分钟的微信提醒；"
+                    "发送会遵守你设置的权限和免打扰时段。"
+                )
         connection.execute(
             "UPDATE life_planning_proposals SET status='confirmed',resolved_by_event_id=?,"
             "resolution_reply=?,updated_at=? WHERE id=? AND status='pending'",

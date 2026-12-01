@@ -23,7 +23,7 @@ budget:
 autonomy:
   enabled: false
   tick_seconds: 180
-  allowed_categories: []
+  allowed_categories: [calendar_reminder]
   quiet_start: '22:30'
   quiet_end: '08:00'
   max_nonessential_messages_daily: 2

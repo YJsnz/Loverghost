@@ -74,11 +74,11 @@ public final class MainActivity extends Activity {
     private static final String[] CATEGORY_IDS = {
             "cognitive_research", "cognitive_share", "learning_practice",
             "world_followup", "intention_reminder", "memory_consolidation",
-            "conversation_followup"
+            "conversation_followup", "calendar_reminder"
     };
     private static final String[] CATEGORY_NAMES = {
             "自主研究", "分享发现", "技能练习", "生活跟进", "意图提醒", "记忆整理",
-            "聊天后关心"
+            "聊天后关心", "日程微信提醒"
     };
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();

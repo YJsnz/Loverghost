@@ -77,6 +77,14 @@ def _profile(
     )
 
 
+def test_calendar_reminder_can_be_authorized_as_its_own_wechat_category() -> None:
+    settings = _settings(categories=["calendar_reminder"], wechat=True)
+    profile = _profile(categories=["calendar_reminder"], wechat=True)
+    assert profile.allowed_categories == ["calendar_reminder"]
+    assert profile.wechat_proactive_enabled is True
+    assert "calendar_reminder" in settings.autonomy.allowed_categories
+
+
 def test_profile_api_requires_auth_and_csrf_and_persists_revision_across_restart(tmp_path) -> None:
     database = tmp_path / "autonomy-profile.db"
     _database(database)

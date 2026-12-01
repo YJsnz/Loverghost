@@ -51,6 +51,7 @@ class AutonomyProfile(_StrictModel):
         if self.wechat_proactive_enabled and not (
             "cognitive_share" in self.allowed_categories
             or "conversation_followup" in self.allowed_categories
+            or "calendar_reminder" in self.allowed_categories
             or {"world_followup", "intention_reminder"}.issubset(self.allowed_categories)
         ):
             raise ValueError(
@@ -204,6 +205,7 @@ def _limits(settings: Settings, *, restore_quarantined: bool) -> AutonomyProfile
             and (
                 "cognitive_share" in settings.autonomy.allowed_categories
                 or "conversation_followup" in settings.autonomy.allowed_categories
+                or "calendar_reminder" in settings.autonomy.allowed_categories
                 or {"world_followup", "intention_reminder"}.issubset(
                     settings.autonomy.allowed_categories
                 )

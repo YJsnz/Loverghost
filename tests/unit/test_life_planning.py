@@ -103,6 +103,16 @@ def test_candidate_is_only_a_pending_proposal_until_explicit_confirmation(tmp_pa
         assert item["starts_at"] == "2026-12-02T07:00:00.000000+00:00"
         assert item["timezone_name"] == "Asia/Hong_Kong"
         assert json.loads(item["evidence_event_ids_json"]) == [source.event_id]
+        reminder = connection.execute(
+            "SELECT due_at,expires_at,status FROM life_calendar_reminders WHERE planned_item_id=?",
+            (item["id"],),
+        ).fetchone()
+        assert tuple(reminder) == (
+            "2026-12-02T06:30:00.000000+00:00",
+            "2026-12-02T07:15:00.000000+00:00",
+            "scheduled",
+        )
+        assert "微信提醒" in result.reply
 
         replay = resolve_pending_command(
             connection,

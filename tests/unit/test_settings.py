@@ -13,7 +13,7 @@ def test_default_settings_keep_external_actions_off() -> None:
     assert settings.model.output_price_micro_cny_per_million_tokens == 0
     assert settings.model.prices_verified is False
     assert settings.autonomy.enabled is False
-    assert settings.autonomy.allowed_categories == []
+    assert settings.autonomy.allowed_categories == ["calendar_reminder"]
     assert settings.learning.enabled is False
     assert settings.learning.code_execution_enabled is False
     assert settings.memory.full_context_access_enabled is True

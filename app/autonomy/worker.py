@@ -26,6 +26,7 @@ from app.autonomy.health import (
     record_tick_started,
     record_tick_succeeded,
 )
+from app.life_planning.reminders import prepare_due_calendar_reminders
 from app.providers.base import ModelProvider
 from app.clock import Clock
 from app.growth.learning import GrowthConflict, LearningTaskNotFound, start_learning_task
@@ -399,7 +400,20 @@ class AutonomyWorker:
                 ),
                 wechat_proactive_enabled=bool(runtime["wechat_proactive_enabled"]),
             )
-            return delivered + due
+            calendar_reminders = prepare_due_calendar_reminders(
+                connection,
+                now=self.clock.now(),
+                autonomy_enabled=bool(runtime["autonomy_enabled"]),
+                allowed_categories=runtime["allowed_categories"],
+                wechat_proactive_enabled=bool(runtime["wechat_proactive_enabled"]),
+                timezone_name=self.timezone_name,
+                quiet_start=str(runtime["quiet_start"]),
+                quiet_end=str(runtime["quiet_end"]),
+                max_messages_daily=int(runtime["max_messages_daily"]),
+                minimum_interval_minutes=int(runtime["minimum_interval_minutes"]),
+                expected_profile_revision=int(runtime["policy_revision"]),
+            )
+            return delivered + due + calendar_reminders
         finally:
             connection.close()
 

@@ -2194,6 +2194,7 @@ const autonomyCategoryLabels = {
   intention_reminder: "持续意图提醒",
   memory_consolidation: "夜间记忆整理",
   conversation_followup: "聊天后关心",
+  calendar_reminder: "日程微信提醒",
 };
 
 function setAutonomyProfileStatus(message, kind = "normal") {
