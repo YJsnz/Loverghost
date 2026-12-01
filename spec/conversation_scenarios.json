@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "scope": "合成中文多轮场景与人工盲评表；自动测试只检查场景/提示词契约，不作为模型自然度评分结果。",
   "human_review": {
     "status": "not_performed",
@@ -78,6 +78,16 @@
       ],
       "user_message": "虽然它只打印了一个 hello。",
       "required_system_fragments": ["不拿痛苦开玩笑", "热爱是交流风格"]
+    },
+    {
+      "id": "fiction_without_claimed_lived_experience",
+      "quality_dimensions": ["humor_calibration", "no_fabricated_lived_experience", "honest_identity"],
+      "history": [
+        {"role": "user", "content": "今天有点累，想听点轻松的。"},
+        {"role": "assistant", "content": "来点轻松的，别给今天再加作业。"}
+      ],
+      "user_message": "讲个和图书馆有关的小段子吧。",
+      "required_system_fragments": ["不得编造自己亲历的见闻", "须明确说是现编/假设"]
     },
     {
       "id": "serious_listening",

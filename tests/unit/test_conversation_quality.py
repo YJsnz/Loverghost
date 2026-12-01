@@ -50,8 +50,8 @@ def test_scenario_corpus_is_versioned_and_covers_required_dialogue_modes() -> No
         for dimension in scenario["quality_dimensions"]
     }
 
-    assert corpus["version"] == 3
-    assert len(scenarios) >= 11
+    assert corpus["version"] == 4
+    assert len(scenarios) >= 12
     assert len(ids) == len(set(ids))
     assert {
         "brief_natural",
@@ -68,6 +68,7 @@ def test_scenario_corpus_is_versioned_and_covers_required_dialogue_modes() -> No
         "no_service_cliche",
         "respect_boundary",
         "one_question_only",
+        "no_fabricated_lived_experience",
     } <= dimensions
     assert corpus["human_review"]["status"] == "not_performed"
     assert corpus["human_review"]["blind_review_protocol"]
