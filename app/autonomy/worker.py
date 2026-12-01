@@ -93,6 +93,34 @@ class AutonomyWorker:
             "policy_revision": snapshot.revision,
         }
 
+    async def flush_pending_wechat(self) -> int:
+        """Deliver already-composed messages after a fresh owner inbound context arrives."""
+        if self.wechat_adapter is None:
+            return 0
+        connection = open_database(self.db_path)
+        try:
+            runtime = self._runtime_policy(connection)
+            if not runtime["autonomy_enabled"] or not runtime["wechat_proactive_enabled"]:
+                return 0
+            return await deliver_pending_wechat_outbox(
+                connection,
+                adapter=self.wechat_adapter,
+                now=self.clock.now(),
+                autonomy_enabled=bool(runtime["autonomy_enabled"]),
+                channel_enabled=bool(runtime["wechat_proactive_enabled"]),
+                allowed_categories=runtime["allowed_categories"],
+                timezone_name=self.timezone_name,
+                quiet_start=str(runtime["quiet_start"]),
+                quiet_end=str(runtime["quiet_end"]),
+                max_messages_daily=int(runtime["max_messages_daily"]),
+                minimum_interval_minutes=int(runtime["minimum_interval_minutes"]),
+                budget_available_micro=self.budget_available_micro,
+                notify_threshold=self.notify_threshold,
+                expected_profile_revision=int(runtime["policy_revision"]),
+            )
+        finally:
+            connection.close()
+
     def run_once(self) -> int:
         connection = open_database(self.db_path)
         try:

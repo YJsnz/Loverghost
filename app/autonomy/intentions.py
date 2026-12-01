@@ -923,6 +923,9 @@ async def deliver_pending_wechat_outbox(
     """Claim under policy, send once, and retain unknown results without retry."""
     if not autonomy_enabled or not channel_enabled:
         return 0
+    context_check = getattr(adapter, "has_fresh_proactive_context", None)
+    if callable(context_check) and not context_check():
+        return 0
     now_text=utc_text(now)
     connection.execute('BEGIN IMMEDIATE')
     try:
@@ -954,7 +957,8 @@ async def deliver_pending_wechat_outbox(
                 expires_at=datetime.fromisoformat(row['expires_at']) if row['expires_at'] else None))
             if row['target_ref'] != 'owner':
                 reason='channel_target_rejected'
-            if not isinstance(payload.get('text'),str) or not payload['text'].strip():
+            if (reason == 'allowed'
+                    and (not isinstance(payload.get('text'),str) or not payload['text'].strip())):
                 reason='message_text_missing'
             if intention and intention['status']!='waiting': reason='intention_no_longer_eligible'
             if category == 'world_followup':
@@ -962,7 +966,8 @@ async def deliver_pending_wechat_outbox(
                     "SELECT status FROM proactive_message_drafts WHERE outbox_id=?",(row['id'],)
                 ).fetchone()
                 if draft is None or draft['status']!='generated' or row['intention_origin']!='motivation.care':
-                    reason='proactive_message_not_generated'
+                    if reason in {'allowed','message_text_missing'}:
+                        reason='proactive_message_not_generated'
                 else:
                     try:
                         scope=json.loads(row['scope_json'])
@@ -997,7 +1002,8 @@ async def deliver_pending_wechat_outbox(
                         "SELECT status FROM proactive_message_drafts WHERE outbox_id=?", (row['id'],)
                     ).fetchone()
                     if draft is None or draft['status'] != 'generated':
-                        reason = 'proactive_message_not_generated'
+                        if reason in {'allowed','message_text_missing'}:
+                            reason = 'proactive_message_not_generated'
                     source = json.loads(row['decision_json'])
                     memory_id = source.get('source_memory_id')
                     memory_revision = source.get('source_memory_revision')
@@ -1012,6 +1018,8 @@ async def deliver_pending_wechat_outbox(
                     reason = 'proactive_topic_source_invalid'
             adjustment=feedback_score_adjustment(connection,category=category,time_segment=_time_segment(now,timezone_name)) if isinstance(category,str) else 0
             if reason=='allowed' and max(0.0,min(1.0,0.5+adjustment))<notify_threshold: reason='score_below_threshold'
+            if reason == 'proactive_message_not_generated':
+                continue
             if reason!='allowed':
                 connection.execute("UPDATE outbox SET status='cancelled',updated_at=? WHERE id=? AND status='pending'",(now_text,row['id']))
                 connection.execute("UPDATE actions SET status='denied',reason_code=? WHERE id=?",(reason,row['action_id']))
@@ -1040,6 +1048,38 @@ async def deliver_pending_wechat_outbox(
             status='unknown'
             provider_message_id=None
             delivery_error_code='channel_exception'
+        if status == 'failed' and delivery_error_code in {
+            'weixin_proactive_context_unavailable', 'weixin_proactive_context_stale'
+        }:
+            connection.execute('BEGIN IMMEDIATE')
+            try:
+                connection.execute(
+                    "UPDATE messages SET delivery_status='available' "
+                    "WHERE id=? AND delivery_status='sending'",
+                    (message_id,),
+                )
+                connection.execute(
+                    "UPDATE outbox SET status='pending',attempts=max(0,attempts-1),"
+                    "updated_at=? WHERE id=? AND status='sending'",
+                    (utc_text(now), outbox_id),
+                )
+                connection.execute(
+                    "UPDATE actions SET status='pending',decision_json=json_remove(json_set(decision_json,"
+                    "'$.message_sent',false,'$.outcome','waiting_for_fresh_wechat_context'),"
+                    "'$.delivery_error_code') WHERE id=? AND status='sending'",
+                    (action_id,),
+                )
+                connection.execute(
+                    "INSERT INTO audit_log(id,actor,operation,object_type,object_id,correlation_id,result,created_at) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (str(uuid4()),'scheduler','outbox.wechat_deferred','outbox',outbox_id,
+                     message_id,delivery_error_code,utc_text(now)),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            continue
         connection.execute('BEGIN IMMEDIATE')
         try:
             connection.execute("UPDATE outbox SET status=?,provider_message_id=?,lease_token=NULL,lease_until=NULL,updated_at=? WHERE id=? AND status='sending'",(status,provider_message_id,utc_text(now),outbox_id))

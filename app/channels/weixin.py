@@ -679,7 +679,12 @@ class WeixinChannelAdapter:
         if self._latest_context_token is not None:
             context_record = (self._latest_context_token, self._latest_context_received_at)
         if context_record is None:
-            context_record = _load_context_token(self.credentials_path)
+            try:
+                context_record = _load_context_token(self.credentials_path)
+            except WeixinError:
+                return DeliveryResult(
+                    status='failed', mode='real', error_code='weixin_proactive_context_unavailable'
+                )
         if context_record is None:
             return DeliveryResult(
                 status='failed', mode='real', error_code='weixin_proactive_context_unavailable'
@@ -810,7 +815,7 @@ class WeixinChannelAdapter:
         if not isinstance(context_token, str) or not context_token.strip() or len(context_token) > 4096:
             context_token = None
         self._latest_context_token = context_token
-        received_at = timestamp.timestamp()
+        received_at = time.time()
         self._latest_context_received_at = received_at if context_token is not None else None
         try:
             _save_context_token(
@@ -835,6 +840,22 @@ class WeixinChannelAdapter:
             )
         finally:
             self._reply_routes.pop(event_id, None)
+
+    def has_fresh_proactive_context(self) -> bool:
+        """Whether an owner context is recent enough for one proactive send attempt."""
+        context_record = None
+        if self._latest_context_token is not None:
+            context_record = (self._latest_context_token, self._latest_context_received_at)
+        if context_record is None:
+            try:
+                context_record = _load_context_token(self.credentials_path)
+            except WeixinError:
+                return False
+        if context_record is None:
+            return False
+        token, received_at = context_record
+        age_seconds = time.time() - received_at if received_at is not None else float("inf")
+        return bool(token and 0 <= age_seconds <= MAX_PROACTIVE_CONTEXT_AGE_SECONDS)
 
 
 async def login_weixin(

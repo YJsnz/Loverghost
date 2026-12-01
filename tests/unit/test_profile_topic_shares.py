@@ -308,10 +308,45 @@ def test_un_generated_profile_topic_is_never_sent(tmp_path):
         adapter = FakeAdapter()
         assert _deliver(connection, adapter) == 0
         assert adapter.messages == []
-        assert connection.execute("SELECT status FROM outbox").fetchone()[0] == "cancelled"
-        assert connection.execute("SELECT error_code FROM proactive_message_drafts").fetchone()[0] == (
-            "proactive_message_not_generated"
+        assert connection.execute("SELECT status FROM outbox").fetchone()[0] == "pending"
+        assert tuple(connection.execute(
+            "SELECT status,error_code FROM proactive_message_drafts"
+        ).fetchone()) == ("queued", None)
+    finally:
+        connection.close()
+
+
+def test_un_generated_profile_topic_is_cancelled_when_category_permission_is_revoked(tmp_path):
+    connection = _database(tmp_path / "ungenerated-revoked-topic.db")
+    try:
+        _select_topic(connection)
+        prepare_explicit_profile_topic_shares(
+            connection,
+            now=NOW,
+            enabled=True,
+            allowed_categories=("cognitive_share",),
+            channel="personal_wechat",
+            timezone_name="UTC",
         )
+        adapter = FakeAdapter()
+        assert asyncio.run(
+            deliver_pending_wechat_outbox(
+                connection,
+                adapter=adapter,
+                now=NOW,
+                autonomy_enabled=True,
+                channel_enabled=True,
+                allowed_categories=(),
+                timezone_name="UTC",
+                quiet_start="22:30",
+                quiet_end="08:00",
+                max_messages_daily=1,
+                minimum_interval_minutes=120,
+                budget_available_micro=1,
+            )
+        ) == 0
+        assert connection.execute("SELECT status FROM outbox").fetchone()[0] == "cancelled"
+        assert adapter.messages == []
     finally:
         connection.close()
 

@@ -275,6 +275,9 @@ def create_app(
                     )
                 finally:
                     connection.close()
+            if delivery_status == "sent":
+                with suppress(Exception):
+                    await autonomy_worker.flush_pending_wechat()
 
         worker_task = asyncio.create_task(worker.serve(stop), name="loverghost-chat-worker")
         _app.state.chat_worker_task = worker_task

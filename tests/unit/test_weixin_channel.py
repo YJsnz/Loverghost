@@ -253,6 +253,7 @@ def test_inbound_only_accepts_scanned_owner_direct_messages_and_replies_in_conte
     assert api.sent[0]["context_token"] == "synthetic-context-token"
     assert api.sent[0]["text"] == "合成 Mock 回复"
     assert len(api.sent[0]["client_id"]) == len("loverghost-") + 32
+    assert adapter.has_fresh_proactive_context() is True
 
 
 def test_proactive_send_preserves_sanitized_upstream_rejection_code() -> None:
@@ -339,6 +340,7 @@ def test_proactive_send_rejects_stale_context_without_network(tmp_path) -> None:
     assert result.status == "failed"
     assert result.error_code == "weixin_proactive_context_stale"
     assert api.sent == []
+    assert adapter.has_fresh_proactive_context() is False
 
 
 def test_proactive_send_reuses_persisted_owner_context_after_restart(tmp_path) -> None:

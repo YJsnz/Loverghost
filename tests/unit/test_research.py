@@ -557,6 +557,110 @@ def test_crashed_wechat_outbox_becomes_unknown_and_is_not_replayed(tmp_path):
     c.close()
 
 
+def test_wechat_outbox_waits_for_fresh_context_and_defers_local_staleness(tmp_path):
+    from app.autonomy.intentions import deliver_pending_wechat_outbox
+    from app.channels.base import DeliveryResult
+
+    class Adapter:
+        fresh = False
+        status = 'failed'
+        error_code = 'weixin_proactive_context_stale'
+        calls = 0
+
+        def has_fresh_proactive_context(self):
+            return self.fresh
+
+        async def send_proactive(self, _message, _key):
+            self.calls += 1
+            return DeliveryResult(status=self.status, mode='real', error_code=self.error_code)
+
+    c=open_database(tmp_path/'deferred-context.db'); migrate(c)
+    c.execute("INSERT INTO actions(id,kind,reason_code,evidence_json,decision_json,status,created_at) "
+        "VALUES ('a','notify','test','[]',?,'pending',?)",
+        (json.dumps({'category':'cognitive_share','time_segment':'morning'}),NOW.isoformat()))
+    c.execute("INSERT INTO outbox(id,action_id,channel,target_ref,payload_json,status,created_at,updated_at) "
+        "VALUES ('o','a','personal_wechat','owner',?,'pending',?,?)",
+        (json.dumps({'category':'cognitive_share','text':'合成分享消息'}),NOW.isoformat(),NOW.isoformat()))
+    adapter=Adapter()
+    args=dict(adapter=adapter,now=NOW,autonomy_enabled=True,channel_enabled=True,
+        allowed_categories=('cognitive_share',),timezone_name='UTC',quiet_start='22:30',quiet_end='08:00',
+        max_messages_daily=2,minimum_interval_minutes=0,budget_available_micro=100)
+
+    assert asyncio.run(deliver_pending_wechat_outbox(c,**args))==0
+    assert adapter.calls==0
+    assert c.execute("SELECT status FROM outbox WHERE id='o'").fetchone()[0]=='pending'
+
+    adapter.fresh=True
+    assert asyncio.run(deliver_pending_wechat_outbox(c,**args))==0
+    assert adapter.calls==1
+    assert tuple(c.execute("SELECT status,attempts FROM outbox WHERE id='o'").fetchone())==('pending',0)
+    assert tuple(c.execute("SELECT delivery_status FROM messages").fetchone())==('available',)
+    assert c.execute("SELECT status FROM actions WHERE id='a'").fetchone()[0]=='pending'
+
+    adapter.status='sent'; adapter.error_code=None
+    assert asyncio.run(deliver_pending_wechat_outbox(c,**args))==1
+    assert c.execute("SELECT status FROM outbox WHERE id='o'").fetchone()[0]=='sent'
+    assert adapter.calls==2
+    c.close()
+
+
+def test_worker_flushes_composed_outbox_using_current_authorization(tmp_path):
+    from app.channels.base import DeliveryResult
+
+    settings_data=load_settings().model_dump()
+    settings_data['autonomy'].update({
+        'enabled':True,'allowed_categories':['cognitive_share'],
+        'max_nonessential_messages_daily':2,'min_message_interval_minutes':0,
+    })
+    settings_data['channels'].update({
+        'wechat_enabled':True,'wechat_proactive_enabled':True,
+    })
+    settings=type(load_settings()).model_validate(settings_data)
+    path=tmp_path/'worker-flush.db'; connection=open_database(path); migrate(connection)
+    current=get_autonomy_profile(connection,settings=settings,runtime_enabled=True)
+    profile=AutonomyProfile(
+        autonomy_enabled=True,
+        allowed_categories=['cognitive_share'],
+        max_nonessential_messages_daily=2,
+        minimum_interval_minutes=0,
+        quiet_start=settings.autonomy.quiet_start,
+        quiet_end=settings.autonomy.quiet_end,
+        wechat_proactive_enabled=True,
+        daily_model_budget_micro=settings.budget.daily_micro,
+        monthly_model_budget_micro=settings.budget.monthly_micro,
+    )
+    update_autonomy_profile(
+        connection,
+        update=AutonomyProfileUpdate(
+            revision=current.revision,
+            ceiling_fingerprint=current.ceiling_fingerprint,
+            profile=profile,
+        ),
+        settings=settings,
+        now=NOW,
+    )
+    connection.execute("INSERT INTO actions(id,kind,reason_code,evidence_json,decision_json,status,created_at) "
+        "VALUES ('a','notify','test','[]',?,'pending',?)",
+        (json.dumps({'category':'cognitive_share','time_segment':'morning'}),NOW.isoformat()))
+    connection.execute("INSERT INTO outbox(id,action_id,channel,target_ref,payload_json,status,created_at,updated_at) "
+        "VALUES ('o','a','personal_wechat','owner',?,'pending',?,?)",
+        (json.dumps({'category':'cognitive_share','text':'合成分享消息'}),NOW.isoformat(),NOW.isoformat()))
+    connection.close()
+
+    class Adapter:
+        async def send_proactive(self, _message, _key):
+            return DeliveryResult(status='sent',mode='mock',provider_message_id='synthetic')
+
+    worker=AutonomyWorker(
+        path,FakeClock(NOW),enabled=True,settings=settings,
+        wechat_adapter=Adapter(),budget_available_micro=100,
+    )
+    assert asyncio.run(worker.flush_pending_wechat())==1
+    connection=open_database(path)
+    assert connection.execute("SELECT status FROM outbox WHERE id='o'").fetchone()[0]=='sent'
+    connection.close()
+
+
 def test_recovery_marks_reserved_research_call_uncertain(tmp_path,monkeypatch):
     path,identity,settings=setup(tmp_path,monkeypatch)
     c=open_database(path)
