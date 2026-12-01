@@ -13,6 +13,21 @@ def seed(connection):
     connection.execute("INSERT INTO world_events(id,title,status,start_at,time_precision,timezone,evidence_json,confidence,updated_at) VALUES ('world','合成机器学习计划','planned',NULL,'unknown','UTC','[]',1,?)", (NOW.isoformat(),))
 
 
+def seed_profile_interest(connection, *, explicit=1, sensitivity="normal"):
+    connection.execute(
+        "INSERT INTO memories(id,type,subject,predicate,object_json,explicit,confidence,importance,"
+        "status,sensitivity,created_at,updated_at,revision) VALUES "
+        "('interest-memory','profile','user','兴趣',?, ?,1,0.9,'active',?,?,?,1)",
+        (
+            json.dumps({"topic": "自主智能体研究"}, ensure_ascii=False),
+            explicit,
+            sensitivity,
+            NOW.isoformat(),
+            NOW.isoformat(),
+        ),
+    )
+
+
 def test_disabled_tick_writes_nothing(tmp_path):
     c = open_database(tmp_path/'disabled.db')
     migrate(c)
@@ -21,6 +36,60 @@ def test_disabled_tick_writes_nothing(tmp_path):
     assert c.execute('SELECT count(*) FROM thought_pool').fetchone()[0]==0
     assert c.execute('SELECT count(*) FROM cognitive_drives').fetchone()[0]==0
     c.close()
+
+
+def test_explicit_interest_queues_one_budgeted_public_discovery(tmp_path):
+    c = open_database(tmp_path / "interest-discovery.db")
+    migrate(c)
+    seed(c)
+    seed_profile_interest(c)
+
+    for minute in (0, 1, 2):
+        cognitive_tick(
+            c,
+            now=NOW + timedelta(minutes=minute),
+            enabled=True,
+            research_allowed=True,
+            research_discovery_allowed=True,
+            research_max_tasks_daily=3,
+            timezone_name="UTC",
+        )
+
+    rows = c.execute(
+        "SELECT thought_id,question,source_mode,status FROM cognitive_research"
+    ).fetchall()
+    assert len(rows) == 1
+    assert rows[0]["source_mode"] == "discover"
+    assert rows[0]["status"] == "queued"
+    assert "自主智能体研究" in rows[0]["question"]
+    c.close()
+
+
+def test_interest_discovery_requires_search_gate_and_non_sensitive_explicit_memory(tmp_path):
+    for name, options in (
+        ("search-disabled", {"research_discovery_allowed": False}),
+        ("private-interest", {"research_discovery_allowed": True, "sensitivity": "sensitive"}),
+        ("unconfirmed-interest", {"research_discovery_allowed": True, "explicit": 0}),
+    ):
+        c = open_database(tmp_path / f"{name}.db")
+        migrate(c)
+        seed(c)
+        seed_profile_interest(
+            c,
+            explicit=options.get("explicit", 1),
+            sensitivity=options.get("sensitivity", "normal"),
+        )
+        cognitive_tick(
+            c,
+            now=NOW,
+            enabled=True,
+            research_allowed=True,
+            research_discovery_allowed=options["research_discovery_allowed"],
+            research_max_tasks_daily=3,
+            timezone_name="UTC",
+        )
+        assert c.execute("SELECT COUNT(*) FROM cognitive_research").fetchone()[0] == 0
+        c.close()
 
 
 def test_persistent_thoughts_resume_and_then_wait_without_spam(tmp_path):
@@ -219,14 +288,14 @@ def test_approved_research_competes_with_reflection_using_current_drives(tmp_pat
     )
     assert choice == {
         'action': 'research',
-        'reason_code': 'approved_research_selected',
+        'reason_code': 'research_task_selected_by_competition',
         'thought_id': thought_id,
         'research_id': 'approved-research',
     }
     decision = c.execute(
         "SELECT action,reason_code FROM cognitive_decisions WHERE action='research'"
     ).fetchone()
-    assert tuple(decision) == ('research', 'approved_research_selected')
+    assert tuple(decision) == ('research', 'research_task_selected_by_competition')
     assert c.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
 
     # If the external runner has not claimed the task yet, repeated arbitration

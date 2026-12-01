@@ -12,6 +12,7 @@ from app.autonomy.preferences import current_profile_revision
 from app.growth.learning import select_learning_task
 from app.memory.store import _search_tokens, utc_text
 from app.cognition.topics import profile_topic_for_thought
+from app.cognition.discovery import queue_interest_discovery
 
 
 def cognitive_tick(
@@ -21,6 +22,8 @@ def cognitive_tick(
     enabled: bool,
     expected_profile_revision: int | None = None,
     research_allowed: bool = False,
+    research_discovery_allowed: bool = False,
+    research_max_tasks_daily: int = 0,
     learning_allowed: bool = False,
     learning_max_tasks_daily: int = 0,
     learning_budget_micro: int = 0,
@@ -48,6 +51,14 @@ def cognitive_tick(
         drives = advance_drives(
             connection, now=now, novelty=created, open_count=len(actionable_thoughts)
         )
+        if research_allowed and research_discovery_allowed and drives.energy >= 0.1:
+            queue_interest_discovery(
+                connection,
+                thoughts=thoughts,
+                now=now,
+                timezone_name=timezone_name,
+                max_tasks_daily=research_max_tasks_daily,
+            )
 
         thought = (
             max(actionable_thoughts, key=lambda item: (item['priority'] + drives.goal * 0.2, item['id']))
@@ -223,12 +234,12 @@ def cognitive_tick(
             ))
             connection.execute(
                 "INSERT OR IGNORE INTO cognitive_decisions(id,thought_id,action,reason_code,created_at) "
-                "VALUES (?,?, 'research','approved_research_selected',?)",
+                "VALUES (?,?, 'research','research_task_selected_by_competition',?)",
                 (decision_id, research_job['thought_id'], utc_text(now)),
             )
             result = {
                 'action': 'research',
-                'reason_code': 'approved_research_selected',
+                'reason_code': 'research_task_selected_by_competition',
                 'thought_id': research_job['thought_id'],
                 'research_id': research_job['id'],
             }

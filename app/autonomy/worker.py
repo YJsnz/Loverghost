@@ -117,6 +117,11 @@ class AutonomyWorker:
                 and int(runtime["max_research_tasks_daily"]) > 0
                 and "cognitive_research" in runtime["allowed_categories"]
             )
+            research_discovery_allowed = (
+                research_allowed
+                and self.settings.web_search.enabled
+                and getattr(self.research_worker, "search_provider", None) is not None
+            )
             world_followup_allowed = (
                 bool(runtime["autonomy_enabled"])
                 and {"world_followup", "intention_reminder"}.issubset(
@@ -144,6 +149,8 @@ class AutonomyWorker:
                 enabled=bool(runtime["autonomy_enabled"]),
                 expected_profile_revision=int(runtime["policy_revision"]),
                 research_allowed=research_allowed,
+                research_discovery_allowed=research_discovery_allowed,
+                research_max_tasks_daily=int(runtime["max_research_tasks_daily"]),
                 learning_allowed=(
                     bool(runtime["autonomy_enabled"])
                     and self.settings.learning.enabled
