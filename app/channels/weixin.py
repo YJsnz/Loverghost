@@ -40,6 +40,8 @@ OWNER_CONVERSATION_ID = "personal-wechat"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_RETRIES_BEFORE_COOLDOWN = 3
 STALE_TOKEN_ERRCODE = -14
+# Local fail-closed heuristic; iLink does not document a context-token lifetime.
+MAX_PROACTIVE_CONTEXT_AGE_SECONDS = 90
 
 
 class WeixinError(RuntimeError):
@@ -453,18 +455,27 @@ def _context_token_path(credentials_path: str | Path) -> Path:
     return path.with_name(f"{path.stem}.context.json")
 
 
-def _load_context_token(credentials_path: str | Path) -> str | None:
+def _load_context_token(credentials_path: str | Path) -> tuple[str, float] | None:
     try:
         raw = json.loads(_context_token_path(credentials_path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
     token = raw.get("context_token") if isinstance(raw, dict) else None
-    if isinstance(token, str) and token.strip() and len(token) <= 4096:
-        return token
+    received_at = raw.get("received_at") if isinstance(raw, dict) else None
+    if (
+        isinstance(token, str) and token.strip() and len(token) <= 4096
+        and isinstance(received_at, (int, float)) and not isinstance(received_at, bool)
+    ):
+        return token, float(received_at)
     return None
 
 
-def _save_context_token(credentials_path: str | Path, context_token: str | None) -> None:
+def _save_context_token(
+    credentials_path: str | Path,
+    context_token: str | None,
+    *,
+    received_at: float | None = None,
+) -> None:
     target = _context_token_path(credentials_path)
     if context_token is None:
         try:
@@ -481,7 +492,14 @@ def _save_context_token(credentials_path: str | Path, context_token: str | None)
         handle = os.fdopen(fd, "w", encoding="utf-8")
         fd = -1
         with handle:
-            json.dump({"context_token": context_token}, handle, separators=(",", ":"))
+            json.dump(
+                {
+                    "context_token": context_token,
+                    "received_at": time.time() if received_at is None else received_at,
+                },
+                handle,
+                separators=(",", ":"),
+            )
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_name, target)
@@ -569,6 +587,7 @@ class WeixinChannelAdapter:
         self._reply_routes: dict[str, _ReplyRoute] = {}
         self._delivered: dict[str, DeliveryResult] = {}
         self._latest_context_token: str | None = None
+        self._latest_context_received_at: float | None = None
         self.connected = False
 
     async def start(self, on_inbound: InboundHandler) -> None:
@@ -656,12 +675,29 @@ class WeixinChannelAdapter:
         if message.channel != 'personal_wechat' or message.target_ref != 'owner':
             return DeliveryResult(status='failed',mode='real',error_code='channel_target_rejected')
         credentials = self.credentials or load_credentials(self.credentials_path)
-        context_token = self._latest_context_token or _load_context_token(self.credentials_path)
-        if not context_token:
+        context_record = None
+        if self._latest_context_token is not None:
+            context_record = (self._latest_context_token, self._latest_context_received_at)
+        if context_record is None:
+            context_record = _load_context_token(self.credentials_path)
+        if context_record is None:
             return DeliveryResult(
                 status='failed', mode='real', error_code='weixin_proactive_context_unavailable'
             )
+        context_token, received_at = context_record
+        age_seconds = time.time() - received_at if received_at is not None else float("inf")
+        if age_seconds < 0 or age_seconds > MAX_PROACTIVE_CONTEXT_AGE_SECONDS:
+            self._latest_context_token = None
+            self._latest_context_received_at = None
+            try:
+                _save_context_token(self.credentials_path, None)
+            except WeixinError:
+                LOGGER.warning('weixin_context_cache_clear_failed')
+            return DeliveryResult(
+                status='failed', mode='real', error_code='weixin_proactive_context_stale'
+            )
         self._latest_context_token = context_token
+        self._latest_context_received_at = received_at
         try:
             response = await self.api.send_text(credentials,recipient=credentials.owner_user_id,
                 text=message.text,context_token=context_token,
@@ -670,6 +706,7 @@ class WeixinChannelAdapter:
         except WeixinSendRejected as exc:
             if str(exc) == 'weixin_send_rejected_-2':
                 self._latest_context_token = None
+                self._latest_context_received_at = None
                 try:
                     _save_context_token(self.credentials_path, None)
                 except WeixinError:
@@ -773,8 +810,12 @@ class WeixinChannelAdapter:
         if not isinstance(context_token, str) or not context_token.strip() or len(context_token) > 4096:
             context_token = None
         self._latest_context_token = context_token
+        received_at = timestamp.timestamp()
+        self._latest_context_received_at = received_at if context_token is not None else None
         try:
-            _save_context_token(self.credentials_path, context_token)
+            _save_context_token(
+                self.credentials_path, context_token, received_at=received_at
+            )
         except WeixinError:
             LOGGER.warning("weixin_context_cache_failed")
         self._reply_routes[event_id] = _ReplyRoute(

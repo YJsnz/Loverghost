@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import time
 from datetime import timezone
 from uuid import UUID
 
@@ -261,6 +262,7 @@ def test_proactive_send_preserves_sanitized_upstream_rejection_code() -> None:
     adapter = WeixinChannelAdapter(api=api)
     adapter.credentials = _credentials()
     adapter._latest_context_token = "synthetic-context-token"
+    adapter._latest_context_received_at = time.time()
     result = asyncio.run(adapter.send_proactive(
         OutboundMessage(
             message_id=UUID("6109d0cc-8256-4f6c-b1b5-7501c630a8ac"),
@@ -302,6 +304,7 @@ def test_prepare_rejection_clears_context_and_prevents_automatic_retry(tmp_path)
     adapter = WeixinChannelAdapter(tmp_path / "weixin-account.json", api=api)
     adapter.credentials = _credentials()
     adapter._latest_context_token = "synthetic-context-token"
+    adapter._latest_context_received_at = time.time()
     message = OutboundMessage(
         message_id=UUID("6109d0cc-8256-4f6c-b1b5-7501c630a8af"),
         channel="personal_wechat", target_ref="owner", text="合成主动消息",
@@ -316,6 +319,26 @@ def test_prepare_rejection_clears_context_and_prevents_automatic_retry(tmp_path)
     assert second.error_code == "weixin_proactive_context_unavailable"
     assert adapter._latest_context_token is None
     assert attempts == 1
+
+
+def test_proactive_send_rejects_stale_context_without_network(tmp_path) -> None:
+    api = FakeChannelApi()
+    adapter = WeixinChannelAdapter(tmp_path / "weixin-account.json", api=api)
+    adapter.credentials = _credentials()
+    adapter._latest_context_token = "synthetic-stale-context-token"
+    adapter._latest_context_received_at = time.time() - 120
+
+    result = asyncio.run(adapter.send_proactive(
+        OutboundMessage(
+            message_id=UUID("6109d0cc-8256-4f6c-b1b5-7501c630a8b0"),
+            channel="personal_wechat", target_ref="owner", text="合成主动消息",
+        ),
+        "synthetic-stale-context",
+    ))
+
+    assert result.status == "failed"
+    assert result.error_code == "weixin_proactive_context_stale"
+    assert api.sent == []
 
 
 def test_proactive_send_reuses_persisted_owner_context_after_restart(tmp_path) -> None:

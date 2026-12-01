@@ -32,11 +32,11 @@
 
 ## WEIXIN-AUTONOMOUS-DELIVERY-01 主动发送会话上下文（本地修复完成；外部验证待上下文）
 
-- **外部失败记录：** 三次获准的 iLink 联调请求均收到明确 `ret=-2` 拒绝；前两次没有传上下文 token，第三次带了从 owner 私聊入站数据取得的 token。都没有成功应答或消息 ID，微信未确认收到任何测试消息。错误码已脱敏，不输出账号令牌、上下文令牌或聊天正文。
-- **协议核对与原因状态：** 腾讯 [iLink 协议文档](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md) 的 sendMessage 示例包含 `context_token`，并建议回复时回传入站 token；文档没有规定 token 生命周期，也没有给出 `ret=-2` 错误对照表。因此“缺少或过期 token”仍是可能原因，不能当成已确认根因。带入站 token 仍被拒，当前发送链路为 `BLOCKED_EXTERNAL`。
-- **本地修复：** 仅从已验证的 owner 私聊入站事件读取 token，使用同目录、Windows 当前用户 ACL 限制的原子文件跨进程保存；重启后发送时才惰性读取。没有 token 时不调用外部发送 API；新的 owner 入站若不带 token 会清除旧缓存。`ret=-2` 后也清除缓存，避免重复用可能失效的上下文重发。群聊和其他发送目标不写入缓存。
-- **验证：** 微信通道/主动话题/自主调度定向测试 **47 passed in 6.73s**；Python 全量 **322 passed in 54.09s**；`compileall`、管理 JS `node --check`、`git diff --check` 通过。全部外部通道单测使用合成 token 和临时目录。
-- **后续限制：** 适配器在一个 `ret=-2` 后清除可能失效的 token，不自动重试或改发第二条消息。现有 cache 只保存收到过的上下文，不能刷新 token；当前 token 虽已清除，需要用户在微信发一条新消息后才能做下一次且仅一次诊断。即使之后服务商 ACK 成功，也仍需确认手机端实际可见送达。
+- **外部联调结果：** 前三次获准的 iLink 发送均收到明确 `ret=-2`，未确认送达。收到用户新入站后，第四次在上下文年龄约 69 秒时发送成功，取得服务商成功应答及消息 ID；没有产生新 DeepSeek 调用。同步游标未推进，用户发来的消息仍会留给下次正式服务运行处理。手机端是否实际显示仍待用户确认。未输出账号令牌、上下文令牌或聊天正文。
+- **协议核对与原因状态：** 腾讯 [iLink 协议文档](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md) 的 sendMessage 示例包含 `context_token`，并建议回复时回传入站 token；文档没有规定 token 生命周期，也没有给出 `ret=-2` 错误对照表。因此“缺少或过期 token”仍是可能原因，不能当成已确认根因。现在已验证近期入站上下文可获服务商接受；长期无人入站时自主开新会话仍未验证，标记为 `BLOCKED_EXTERNAL`。
+- **本地修复：** 仅从已验证的 owner 私聊入站事件读取 token，使用同目录、Windows 当前用户 ACL 限制的原子文件跨进程保存及入站时间。主动发送最多使用 90 秒内的缓存上下文；这是本地 fail-closed 启发式，不是官方寿命承诺。没有 token 或 token 过旧时不调用外部发送 API；新的 owner 入站若不带 token会清除旧缓存。`ret=-2` 后也清除缓存且不自动重试。群聊和其他发送目标不写入缓存。
+- **验证：** 首版微信上下文修复定向 **47 passed**、全量 **322 passed**；加入 90 秒过期前置拦截后，定向回归 **48 passed in 7.02s**、Python 全量 **323 passed in 55.80s**；`compileall`、管理 JS `node --check`、`git diff --check` 通过。全部外部通道单测使用合成 token 和临时目录。
+- **后续限制：** cache 只能复用近期入站 token，无法刷新或凭空创建新会话；因此“完全脱离近期微信入站、任意时刻主动开启新会话”仍 `BLOCKED_EXTERNAL`。当前服务商 ACK 成功也不等于手机端可见送达；用户确认后才算完成手机验收。
 
 ## ACTIVE-CARE-02 日程次日回访（本地实现完成；外部效果待验收）
 
