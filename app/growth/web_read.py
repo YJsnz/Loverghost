@@ -4,10 +4,12 @@ import hashlib
 import http.client
 import html.parser
 import ipaddress
+import json
 import re
 import socket
 import ssl
 from dataclasses import dataclass
+from datetime import date, datetime
 from typing import Callable, Mapping
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
@@ -24,6 +26,7 @@ class ReadResult:
     title: str
     excerpt: str
     content_sha256: str
+    published_date: str | None = None
 
 
 @dataclass(frozen=True)
@@ -163,10 +166,28 @@ class _ReadableHTML(html.parser.HTMLParser):
         super().__init__(convert_charrefs=True)
         self.title_parts: list[str] = []
         self.text_parts: list[str] = []
+        self.published_values: list[str] = []
+        self._jsonld_parts: list[list[str]] = []
         self._title_depth = 0
         self._omit_stack: list[str] = []
 
-    def handle_starttag(self, tag: str, _attrs: list[tuple[str, str | None]]) -> None:
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key.lower(): value for key, value in attrs if value is not None}
+        if tag == "meta":
+            key = (values.get("property") or values.get("name") or values.get("itemprop") or "").lower()
+            if key in {
+                "article:published_time", "datepublished", "date", "pubdate",
+                "publish-date", "dc.date.issued", "parsely-pub-date",
+            }:
+                value = values.get("content")
+                if value:
+                    self.published_values.append(value.strip())
+        if tag == "time" and values.get("itemprop", "").lower() == "datepublished":
+            value = values.get("datetime")
+            if value:
+                self.published_values.append(value.strip())
+        if tag == "script" and values.get("type", "").split(";", 1)[0].strip().lower() == "application/ld+json":
+            self._jsonld_parts.append([])
         if tag == "title":
             self._title_depth += 1
         if tag in self._OMIT:
@@ -175,6 +196,26 @@ class _ReadableHTML(html.parser.HTMLParser):
             self.text_parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "script" and self._jsonld_parts:
+            raw = "".join(self._jsonld_parts.pop())
+            try:
+                payload = json.loads(raw)
+            except (json.JSONDecodeError, TypeError):
+                payload = None
+
+            def collect_published(value: object) -> None:
+                if isinstance(value, dict):
+                    published = value.get("datePublished")
+                    if isinstance(published, str):
+                        self.published_values.append(published.strip())
+                    for nested in value.values():
+                        if isinstance(nested, (dict, list)):
+                            collect_published(nested)
+                elif isinstance(value, list):
+                    for nested in value:
+                        collect_published(nested)
+
+            collect_published(payload)
         if tag == "title" and self._title_depth:
             self._title_depth -= 1
         if tag in self._omit_stack:
@@ -184,6 +225,8 @@ class _ReadableHTML(html.parser.HTMLParser):
             self.text_parts.append("\n")
 
     def handle_data(self, data: str) -> None:
+        if self._jsonld_parts:
+            self._jsonld_parts[-1].append(data)
         if self._title_depth:
             self.title_parts.append(data)
         if not self._omit_stack:
@@ -199,7 +242,20 @@ def _decode(body: bytes, content_type: str) -> str:
         return body.decode("utf-8", errors="replace")
 
 
-def _extract(body: bytes, content_type: str, host: str) -> tuple[str, str]:
+def _normalize_published_date(values: list[str]) -> str | None:
+    for raw in values:
+        candidate = raw.strip()
+        try:
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", candidate):
+                return date.fromisoformat(candidate).isoformat()
+            parsed = datetime.fromisoformat(candidate.replace("Z", "+00:00"))
+            return parsed.date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+def _extract(body: bytes, content_type: str, host: str) -> tuple[str, str, str | None]:
     text = _decode(body, content_type)
     media_type = content_type.split(";", 1)[0].strip().lower()
     if media_type in {"text/html", "application/xhtml+xml"}:
@@ -207,12 +263,14 @@ def _extract(body: bytes, content_type: str, host: str) -> tuple[str, str]:
         parser.feed(text)
         title = " ".join(" ".join(parser.title_parts).split())
         readable = " ".join(" ".join(parser.text_parts).split())
+        published_date = _normalize_published_date(parser.published_values)
     else:
         title = ""
         readable = " ".join(text.split())
+        published_date = None
     title = title[:300] or host[:300]
     excerpt = "".join(char for char in readable if char in "\n\t" or ord(char) >= 32).strip()[:12_000]
-    return title, excerpt
+    return title, excerpt, published_date
 
 
 def read_public_url(
@@ -256,12 +314,12 @@ def read_public_url(
             media_type.startswith("application/") and media_type.endswith("+json")
         ):
             raise PublicReadError("unsupported_content_type")
-        title, excerpt = _extract(response.body, content_type, host)
+        title, excerpt, published_date = _extract(response.body, content_type, host)
         if not excerpt:
             raise PublicReadError("empty_text_content")
         digest = hashlib.sha256(response.body).hexdigest()
         final = urlsplit(url)
         redacted_query = urlencode([(key, "[redacted]") for key, _ in parse_qsl(final.query, keep_blank_values=True)])
         display_url = urlunsplit((final.scheme, final.netloc, final.path, redacted_query, ""))
-        return ReadResult(display_url, title, excerpt, digest)
+        return ReadResult(display_url, title, excerpt, digest, published_date)
     raise PublicReadError("redirect_limit")

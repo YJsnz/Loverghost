@@ -22,6 +22,7 @@ class PublicSourceRecord(StrictSchema):
     sha256: str
     fetched_at: str
     evidence_id: str
+    published_date: str | None = None
 
 
 class PublicSourceList(StrictSchema):

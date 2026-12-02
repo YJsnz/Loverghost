@@ -33,7 +33,7 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _source_record(row: sqlite3.Row) -> dict[str, str]:
+def _source_record(row: sqlite3.Row) -> dict[str, str | None]:
     return {
         "id": row["id"],
         "url": row["source_url"],
@@ -42,6 +42,7 @@ def _source_record(row: sqlite3.Row) -> dict[str, str]:
         "sha256": row["content_sha256"],
         "fetched_at": row["fetched_at"],
         "evidence_id": row["tool_run_id"],
+        "published_date": row["published_date"],
     }
 
 
@@ -153,9 +154,10 @@ def read_and_record_source(
     connection.execute("BEGIN IMMEDIATE")
     try:
         connection.execute(
-            "INSERT INTO public_sources(id,source_url,title,excerpt,content_sha256,tool_run_id,fetched_at) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (source_id, result.url, result.title, result.excerpt, result.content_sha256, tool_run_id, now_text),
+            "INSERT INTO public_sources(id,source_url,title,excerpt,content_sha256,tool_run_id,fetched_at,published_date) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (source_id, result.url, result.title, result.excerpt, result.content_sha256,
+             tool_run_id, now_text, result.published_date),
         )
         evidence = [{"kind": "public_source", "id": source_id, "sha256": result.content_sha256}]
         connection.execute(
@@ -210,7 +212,7 @@ def _finish_failed_read(
 
 def list_public_sources(
     connection: sqlite3.Connection, limit: int = 30, query: str | None = None
-) -> list[dict[str, str]]:
+) -> list[dict[str, str | None]]:
     if query:
         escaped = query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         rows = connection.execute(

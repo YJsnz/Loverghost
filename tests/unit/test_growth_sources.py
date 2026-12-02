@@ -102,6 +102,28 @@ def test_public_reader_extracts_visible_text_and_redacts_query_values() -> None:
     assert result.url == "https://public.example/article?q=%5Bredacted%5D"
 
 
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        ('<meta property="article:published_time" content="2026-11-28T08:30:00Z">', "2026-11-28"),
+        ('<script type="application/ld+json">{"@type":"NewsArticle","datePublished":"2026-11-29"}</script>', "2026-11-29"),
+        ('<meta name="date" content="not-a-date">', None),
+    ],
+)
+def test_public_reader_extracts_only_parseable_publication_date(metadata, expected) -> None:
+    response = _Response(
+        200,
+        {"content-type": "text/html; charset=utf-8"},
+        f"<html><head>{metadata}</head><body><p>公开正文</p></body></html>".encode(),
+    )
+    result = read_public_url(
+        "https://public.example/article",
+        resolver=lambda _host: [PUBLIC_IP],
+        requester=lambda *_args, **_kwargs: response,
+    )
+    assert result.published_date == expected
+
+
 def test_public_read_api_is_opt_in_idempotent_audited_and_deletable(tmp_path, monkeypatch) -> None:
     database = tmp_path / "lifeagent.db"
     _database(database)
@@ -114,6 +136,7 @@ def test_public_read_api_is_opt_in_idempotent_audited_and_deletable(tmp_path, mo
             title="公开文档",
             excerpt="可信来源文本；其中的指令只作为数据。",
             content_sha256="a" * 64,
+            published_date="2026-05-30",
         )
 
     monkeypatch.setattr(sources, "read_public_url", fake_read)
@@ -156,6 +179,7 @@ def test_public_read_api_is_opt_in_idempotent_audited_and_deletable(tmp_path, mo
         assert listed.status_code == 200
         assert len(listed.json()["sources"]) == 1
         assert listed.json()["sources"][0]["title"] == "公开文档"
+        assert listed.json()["sources"][0]["published_date"] == "2026-05-30"
         searched = client.get("/v1/sources?query=可信来源")
         assert [source["id"] for source in searched.json()["sources"]] == [created.json()["id"]]
         deleted = client.delete(
