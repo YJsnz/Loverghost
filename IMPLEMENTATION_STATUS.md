@@ -6,20 +6,21 @@
 ## 当前进展：生活管理构建（2026-12-02）
 
 - **R56 / T51 日程候选排程：** 微信可按明确日期和可用时间窗请求当天规划；规则引擎只读取当前会话已确认事项，将已有时长的待办按截止时间优先排入空档，并绕开已确认预约。建议只进入本轮模型上下文，不写入日历、不自动改期、不创建提醒。
+- **R54 / T49 每周具身智能周报：** 增加默认关闭、按用户时区运行的持久周报配置；每周对上一完整周期进行有界搜索，安全读取并筛选发布日期在该周期内的公开来源，去重后才让模型基于严格 evidence ID 生成摘要。配置和报告经认证 API 管理，Android 权限页可设置主题、周几/时间、时区及是否自动投递；默认不启用、不自动发微信。
 - **边界：** 没有明确可用窗口时先询问；事项时长未知不猜；固定预约冲突或时长未知时停止给出排程；路线耗时尚未接入本候选计算，回复需提示通勤未计入。查询和计划均受会话隔离及模型输入预算限制。
-- **本地验收完成：** R56/T51 的定向回归 **37 passed in 3.47s**；Python 全量回归 **419 passed in 65.84s**（Python 3.12.16）；`compileall`、验收 JSON 解析和 `git diff --check` 通过。仅使用 Mock/FakeClock/临时 SQLite，没有外部调用或个人数据库操作。T51 标记 `passed_local`，改动将单独中文提交。
-- **剩余工作：** 真实 DeepSeek 对话质量、高德地点授权/地理编码及真实路线调用、周报真实来源覆盖与微信投递仍未验收；外部调用保持关闭。
+- **本地验收：** R56/T51 原定向回归 **37 passed**；周报、OpenAPI 和来源回归 **20 passed in 4.85s**；本次 Python 全量回归 **433 passed in 95.03s**。Python 版本为 3.12；`compileall`、验收 JSON 解析及 `git diff --check` 通过。仅使用 Mock/FakeClock/临时 SQLite，没有外部调用或个人数据库操作。
+- **限制与阻塞：** 通勤路线尚未接入日程建议；本机缺少 Android SDK，无法构建/验收 APK。真实 DeepSeek 摘要质量、Brave 来源覆盖、微信投递及服务器运行均未验收；外部调用保持关闭。
 
 ## 本轮实施计划：生活规划通勤联动与每周专题周报（2026-12-02）
 
-1. **R52 / T47 通勤进入日程候选：** 检查已确认预约地点与路线授权合同；只复用明确授权且仍新鲜的路线估时，不自动读取设备定位、不猜坐标、不把过期估时用于排程。若当前数据结构不能安全连接路线两端，则保留清晰阻塞并完善可调用的地点授权接口，不虚报“已纳入通勤”。
-2. **R54 / T49 周报闭环：** 增加默认关闭的持久周报配置和按用户时区触发的幂等周任务；复用 Brave 与安全网页读取，抽取并核验页面发布日期，只使用目标周内的去重来源；结构化模型摘要只允许引用输入的 evidence ID。预算、搜索/读取开关、服务器/个人 `weekly_digest` 权限任一关闭时不联网、不调用模型、不发送。
-3. **送达和管理：** 周报只保存在 owner-only 报告记录；用户明确开启微信自动投递且现有通道/总权限/频率/静默规则均通过时才进入 outbox。提供经管理员认证、CSRF、版本检查和审计的配置/历史 API；手机端保留自主类别开关，默认不启用周报。
-4. **验收：** T47 仅在路线证据可安全关联已确认日程后更新状态；新增 T49 实现用 FakeClock、FakeSearch、FakeReader、MockProvider、临时 SQLite 覆盖时区调度、日期过滤、引用校验、预算/权限关闭、重启幂等、暂停/撤权和 owner-only outbox。先定向再全量运行测试，分别中文提交功能，最后按用户授权推送 `origin/main`。
+1. **R52 / T47 通勤进入日程候选：** 仍待路线估时与候选排程集成。先取得明确的出发/到达地点与查询授权，再复用新鲜路线；不读取设备定位、不猜坐标、不把过期结果用于排程。T47 保持部分完成。
+2. **R54 / T49 周报闭环：** 已实现默认关闭的持久周报配置和按用户时区触发的幂等周任务；复用 Brave 与安全网页读取，筛选上一完整周内有明确发布日期且去重的来源；结构化摘要只可引用输入的 evidence ID。预算、搜索/读取开关或服务器/个人 `weekly_digest` 权限任一关闭时不进行对应外部操作。
+3. **送达和管理：** 已提供 owner-only 报告、认证/CSRF/版本检查/审计 API 和 Android 管理设置。自动微信投递默认关闭；只有显式启用，且既有服务器/个人权限、通道、频率和静默门均通过时才建立 owner-only outbox。真实投递仍待外部验收。
+4. **验收与发布：** T49 的 FakeClock、FakeSearch、FakeReader、MockProvider、临时 SQLite 定向和全量验收通过；文档/静态检查通过。下一步中文提交并按本轮授权推送 `origin/main`。
 
 **外部边界：** 不使用真实 AMap/Brave/DeepSeek 密钥、不产生付费调用、不迁移个人数据库、不发送真实微信消息。测试只能证明本地闭环；真实来源质量、API 成本与 iLink 投递仍标记 `BLOCKED_EXTERNAL`。
 
-**R54 基础能力进度：** 公开来源读取已支持抽取 HTML `article:published_time` / `datePublished` 与 JSON-LD `datePublished`，只将可解析的明确发布日期写入来源记录；没有发布日期时为 `null`。代码：`app/growth/web_read.py`、`app/growth/sources.py`、`app/growth/schemas.py`、`migrations/0031_source_publication_date.sql`。定向回归：`tests/unit/test_growth_sources.py` **8 passed in 2.50s**。该能力尚未实现周报生成/调度，也未验证真实来源。
+**R54/T49 当前交付：** schema v32（迁移 0031/0032）保存来源发布日期、周期运行及来源关联；`app/cognition/weekly_digest.py` 实现用户时区周计划、上一个完整周范围、搜索预算与去重、发布日期窗口过滤、严格 evidence ID 摘要校验、暂停/撤权、未知结果不盲重试、owner-only 草稿/投递和来源删除失效。`GET/PUT /v1/admin/weekly-digest` 管理配置与运行历史；Android 面板提供主题、周几、时间、时区及自动投递开关。定向回归 `tests/unit/test_weekly_digest.py tests/unit/test_openapi.py tests/unit/test_growth_sources.py` **20 passed**。真实 Brave/DeepSeek/微信均未调用；Android APK 因本机没有 SDK 标记 `BLOCKED_ENV`。
 
 ## 本轮实施计划：记忆连续性与时间感知主动场景（2026-12-01）
 

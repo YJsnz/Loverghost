@@ -23,6 +23,13 @@ from app.admin.server_policy import (
     update_server_policy,
 )
 from app.admin.research_readiness import build_research_readiness
+from app.cognition.weekly_digest import (
+    WeeklyDigestConfigUpdate,
+    WeeklyDigestConflict,
+    WeeklyDigestSnapshot,
+    get_weekly_digest_snapshot,
+    update_weekly_digest_config,
+)
 from app.autonomy.preferences import (
     AutonomyProfileConflict,
     AutonomyProfileSnapshot,
@@ -183,6 +190,58 @@ def register_admin_routes(app: FastAPI, db_path: str | Path, clock: Clock) -> No
             return error_response(409, "profile_revision_conflict", "自主策略已被更新，请刷新后再保存。")
         except AutonomyProfileViolation as exc:
             return error_response(exc.status_code, exc.code, str(exc))
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
+    @app.get(
+        "/v1/admin/weekly-digest",
+        response_model=WeeklyDigestSnapshot,
+        summary="读取每周专题周报设置与生成记录",
+    )
+    def get_admin_weekly_digest(request: Request, response: Response) -> WeeklyDigestSnapshot | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            result = get_weekly_digest_snapshot(
+                connection, timezone_name=request.app.state.settings.identity.timezone
+            )
+        finally:
+            connection.close()
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
+    @app.put(
+        "/v1/admin/weekly-digest",
+        response_model=WeeklyDigestSnapshot,
+        summary="更新每周专题周报计划；保存时不会调用外部服务",
+    )
+    def update_admin_weekly_digest(
+        payload: WeeklyDigestConfigUpdate, request: Request, response: Response
+    ) -> WeeklyDigestSnapshot | JSONResponse:
+        connection = open_database(db_path)
+        try:
+            session = require_session(connection, request, clock.now())
+            if isinstance(session, JSONResponse):
+                return session
+            if not request_csrf_is_valid(session, request):
+                return error_response(403, "csrf_invalid", "CSRF 令牌无效")
+            _revision, _config, cancelled = update_weekly_digest_config(
+                connection,
+                update=payload,
+                now=clock.now(),
+                timezone_name=request.app.state.settings.identity.timezone,
+            )
+            result = get_weekly_digest_snapshot(
+                connection,
+                timezone_name=request.app.state.settings.identity.timezone,
+                cancelled_pending_count=cancelled,
+            )
+        except WeeklyDigestConflict:
+            return error_response(409, "weekly_digest_revision_conflict", "周报设置已在其他页面更新，请刷新后重试。")
         finally:
             connection.close()
         response.headers["Cache-Control"] = "no-store"

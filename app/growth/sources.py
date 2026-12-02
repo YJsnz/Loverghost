@@ -243,6 +243,29 @@ def delete_public_source(
         ).fetchone()
         if row is None:
             raise SourceNotFound(source_id)
+        affected_digests = [item[0] for item in connection.execute(
+            "SELECT run_id FROM weekly_digest_run_sources WHERE source_id=?", (source_id,)
+        ).fetchall()]
+        if affected_digests:
+            connection.execute(
+                "UPDATE outbox SET status='cancelled',updated_at=? WHERE status='pending' "
+                "AND id IN (SELECT outbox_id FROM weekly_digest_runs WHERE id IN "
+                "(SELECT run_id FROM weekly_digest_run_sources WHERE source_id=?))",
+                (now_text, source_id),
+            )
+            connection.execute(
+                "UPDATE actions SET status='cancelled' WHERE id IN "
+                "(SELECT action_id FROM outbox WHERE status='cancelled' AND id IN "
+                "(SELECT outbox_id FROM weekly_digest_runs WHERE id IN "
+                "(SELECT run_id FROM weekly_digest_run_sources WHERE source_id=?)))",
+                (source_id,),
+            )
+            connection.execute(
+                "UPDATE weekly_digest_runs SET status='invalidated',report_json=NULL,"
+                "error_code='source_deleted',updated_at=? WHERE id IN "
+                "(SELECT run_id FROM weekly_digest_run_sources WHERE source_id=?)",
+                (now_text, source_id),
+            )
         connection.execute("DELETE FROM public_sources WHERE id=?", (source_id,))
         connection.execute(
             "UPDATE tool_runs SET status='redacted',result_ref=NULL,evidence_json='[]',error_code='source_deleted' "

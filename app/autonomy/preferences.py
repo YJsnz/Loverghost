@@ -52,6 +52,7 @@ class AutonomyProfile(_StrictModel):
             "cognitive_share" in self.allowed_categories
             or "conversation_followup" in self.allowed_categories
             or "calendar_reminder" in self.allowed_categories
+            or "weekly_digest" in self.allowed_categories
             or {"world_followup", "intention_reminder"}.issubset(self.allowed_categories)
         ):
             raise ValueError(
@@ -186,6 +187,10 @@ def _limits(settings: Settings, *, restore_quarantined: bool) -> AutonomyProfile
         allowed_categories = [
             category for category in allowed_categories if category != "cognitive_research"
         ]
+    if not settings.web_read.enabled or not settings.web_search.enabled:
+        allowed_categories = [
+            category for category in allowed_categories if category != "weekly_digest"
+        ]
     return AutonomyProfileLimits(
         autonomy_ceiling_enabled=settings.autonomy.enabled,
         restore_quarantined=restore_quarantined,
@@ -206,6 +211,7 @@ def _limits(settings: Settings, *, restore_quarantined: bool) -> AutonomyProfile
                 "cognitive_share" in settings.autonomy.allowed_categories
                 or "conversation_followup" in settings.autonomy.allowed_categories
                 or "calendar_reminder" in settings.autonomy.allowed_categories
+                or "weekly_digest" in settings.autonomy.allowed_categories
                 or {"world_followup", "intention_reminder"}.issubset(
                     settings.autonomy.allowed_categories
                 )
@@ -299,6 +305,7 @@ def _effective_profile(
             and (
                 "cognitive_share" in categories
                 or "conversation_followup" in categories
+                or "weekly_digest" in categories
                 or {"world_followup", "intention_reminder"}.issubset(categories)
             )
         ),

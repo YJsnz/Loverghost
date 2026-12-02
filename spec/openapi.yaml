@@ -390,6 +390,65 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /v1/admin/weekly-digest:
+    get:
+      summary: Read weekly digest schedule and owner-only report history
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Current schedule, recent reports and delivery state
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WeeklyDigestSnapshot'}
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+    put:
+      summary: Update weekly digest schedule without triggering external calls
+      security:
+      - sessionCookie: []
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WeeklyDigestConfigUpdate'}
+      responses:
+        '200':
+          description: Schedule saved; pending report delivery is cancelled on edits
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WeeklyDigestSnapshot'}
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '403':
+          description: CSRF token mismatch
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '409':
+          description: Stale configuration revision
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '422':
+          description: Invalid weekly schedule, timezone, topic or time
   /v1/admin/audit:
     get:
       summary: Redacted audit metadata
@@ -1897,6 +1956,56 @@ components:
         ceiling_fingerprint: {type: string, pattern: '^[a-f0-9]{64}$'}
         profile: {$ref: '#/components/schemas/AutonomyProfile'}
       required: [revision, ceiling_fingerprint, profile]
+    WeeklyDigestConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: {type: boolean, default: false}
+        auto_send: {type: boolean, default: false}
+        topic: {type: string, minLength: 4, maxLength: 200}
+        weekday: {type: integer, minimum: 0, maximum: 6}
+        local_time: {type: string, pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'}
+        timezone_name: {type: string, minLength: 1, maxLength: 100}
+    WeeklyDigestConfigUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: {type: integer, minimum: 0}
+        config: {$ref: '#/components/schemas/WeeklyDigestConfig'}
+      required: [revision, config]
+    WeeklyDigestSource:
+      type: object
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        evidence_id: {type: string}
+        title: {type: string}
+        url: {type: string, format: uri}
+        published_date: {type: string, format: date}
+      required: [id, evidence_id, title, url, published_date]
+    WeeklyDigestReport:
+      type: object
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        status: {type: string, enum: [running, ready, blocked, failed, unknown, invalidated]}
+        delivery_status: {type: string, enum: [not_requested, pending, sent, unknown, failed, cancelled]}
+        error_code: {type: [string, 'null']}
+        report_text: {type: [string, 'null']}
+        sources: {type: array, items: {$ref: '#/components/schemas/WeeklyDigestSource'}}
+        updated_at: {type: string, format: date-time}
+      required: [id, period_start, period_end, status, delivery_status, error_code, report_text, sources, updated_at]
+    WeeklyDigestSnapshot:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: {type: integer, minimum: 0}
+        config: {$ref: '#/components/schemas/WeeklyDigestConfig'}
+        reports: {type: array, items: {$ref: '#/components/schemas/WeeklyDigestReport'}}
+        cancelled_pending_count: {type: integer, minimum: 0}
+      required: [revision, config, reports, cancelled_pending_count]
     AuditRecord:
       type: object
       additionalProperties: false

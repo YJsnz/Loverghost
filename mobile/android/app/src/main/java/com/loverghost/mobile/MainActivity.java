@@ -5,11 +5,13 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -19,6 +21,7 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.ArrayAdapter;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -36,6 +39,7 @@ import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
+import com.google.android.material.textfield.MaterialAutoCompleteTextView;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -74,11 +78,11 @@ public final class MainActivity extends Activity {
     private static final String[] CATEGORY_IDS = {
             "cognitive_research", "cognitive_share", "learning_practice",
             "world_followup", "intention_reminder", "memory_consolidation",
-            "conversation_followup", "calendar_reminder"
+            "conversation_followup", "calendar_reminder", "weekly_digest"
     };
     private static final String[] CATEGORY_NAMES = {
             "自主研究", "分享发现", "技能练习", "生活跟进", "意图提醒", "记忆整理",
-            "聊天后关心", "日程微信提醒"
+            "聊天后关心", "日程微信提醒", "具身智能周报"
     };
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -95,14 +99,23 @@ public final class MainActivity extends Activity {
     private FrameLayout body;
     private LinearProgressIndicator progress;
     private MaterialButton savePermissionsButton;
+    private MaterialButton saveWeeklyDigestButton;
+    private LinearLayout weeklySaveBar;
     private ScrollView dashboardScroll;
     private JSONObject overviewSnapshot;
     private JSONObject serverPolicySnapshot;
     private JSONObject profileSnapshot;
+    private JSONObject weeklyDigestSnapshot;
+    private SwitchMaterial weeklyDigestEnabledSwitch;
+    private SwitchMaterial weeklyDigestAutoSendSwitch;
+    private TextInputEditText weeklyDigestTopicInput;
+    private TextInputEditText weeklyDigestTimeInput;
+    private MaterialAutoCompleteTextView weeklyDigestWeekdayInput;
     private boolean memoryExpanded;
     private boolean permissionDirty;
     private boolean serverDirty;
     private boolean profileDirty;
+    private boolean weeklyDigestDirty;
     private boolean busy;
     private String memoryQuery = "";
     private String lastError;
@@ -350,21 +363,23 @@ public final class MainActivity extends Activity {
             result.put("overview", api.get("/v1/admin/overview"));
             result.put("server_policy", api.get("/v1/admin/server-policy"));
             result.put("profile", api.get("/v1/admin/autonomy-profile"));
+            result.put("weekly_digest", api.get("/v1/admin/weekly-digest"));
             return result;
         }, result -> {
             overviewSnapshot = result.optJSONObject("overview");
             serverPolicySnapshot = result.optJSONObject("server_policy");
             profileSnapshot = result.optJSONObject("profile");
+            weeklyDigestSnapshot = result.optJSONObject("weekly_digest");
             resetPermissionDrafts();
             renderDashboard();
         });
     }
 
     private void refreshDashboard() {
-        if (permissionDirty) {
+        if (hasUnsavedChanges()) {
             new MaterialAlertDialogBuilder(this)
-                    .setTitle("权限变更尚未保存")
-                    .setMessage("刷新会丢弃当前尚未保存的开关修改。")
+                    .setTitle("设置尚未保存")
+                    .setMessage("刷新会丢弃当前尚未保存的权限或周报设置。")
                     .setNegativeButton("继续编辑", null)
                     .setPositiveButton("放弃并刷新", (dialog, which) -> {
                         resetPermissionDrafts();
@@ -395,6 +410,7 @@ public final class MainActivity extends Activity {
         renderStatusHero(content, management);
         renderStats(content, management);
         renderRuntimeDetails(content, management);
+        renderWeeklyDigest(content);
         renderPermissions(content);
         renderCurrentMemory(content);
         TextView footer = paragraph("会话仅保存在本次运行内；密码和管理员 Cookie 不会写入手机存储。日常交流仍由个人微信承担。\n服务器：" + (baseUri == null ? "未连接" : baseUri.getHost()));
@@ -415,6 +431,17 @@ public final class MainActivity extends Activity {
         saveBar.addView(savePermissionsButton, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
         root.addView(saveBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        saveWeeklyDigestButton = button("保存周报计划", true);
+        saveWeeklyDigestButton.setVisibility(weeklyDigestDirty ? View.VISIBLE : View.GONE);
+        saveWeeklyDigestButton.setOnClickListener(v -> confirmWeeklyDigestSave());
+        weeklySaveBar = new LinearLayout(this);
+        weeklySaveBar.setPadding(dp(16), dp(4), dp(16), dp(4));
+        weeklySaveBar.setBackgroundColor(SURFACE);
+        weeklySaveBar.setVisibility(weeklyDigestDirty ? View.VISIBLE : View.GONE);
+        weeklySaveBar.addView(saveWeeklyDigestButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        root.addView(weeklySaveBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         if (memoryExpanded) loadMemoryData(memoryQuery);
     }
@@ -496,6 +523,193 @@ public final class MainActivity extends Activity {
         addDetail(column, "自主外发", management.optBoolean("wechat_proactive_enabled") ? "服务端已开启" : "关闭");
         addDetail(column, "学习执行", management.optBoolean("learning_enabled") ? "服务端已开启" : "关闭");
         content.addView(card);
+    }
+
+    private void renderWeeklyDigest(LinearLayout content) {
+        MaterialCardView card = sectionCard(
+                "每周机器人与具身智能周报",
+                "按所选时区汇总公开来源；保存设置不会触发搜索或模型调用。"
+        );
+        LinearLayout column = cardColumn(card);
+        JSONObject config = weeklyDigestSnapshot == null
+                ? new JSONObject() : weeklyDigestSnapshot.optJSONObject("config");
+        if (config == null) config = new JSONObject();
+        weeklyDigestEnabledSwitch = permissionSwitch(
+                "启用每周整理",
+                "启用后需要联网搜索、网页读取、周报类别和模型预算权限。",
+                config.optBoolean("enabled"), true
+        );
+        column.addView(weeklyDigestEnabledSwitch);
+        weeklyDigestAutoSendSwitch = permissionSwitch(
+                "自动发送到我的微信",
+                "关闭时只生成并保存在管理记录；发送还受两层类别授权和消息频控约束。",
+                config.optBoolean("auto_send"), config.optBoolean("enabled")
+        );
+        column.addView(weeklyDigestAutoSendSwitch);
+        weeklyDigestEnabledSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (!checked && weeklyDigestAutoSendSwitch.isChecked()) {
+                weeklyDigestAutoSendSwitch.setChecked(false);
+            }
+            updateWeeklyAutoSendAvailability();
+            markWeeklyDigestDirty();
+        });
+        weeklyDigestAutoSendSwitch.setOnCheckedChangeListener((button, checked) -> markWeeklyDigestDirty());
+
+        TextInputLayout topicBox = inputBox("周报主题");
+        weeklyDigestTopicInput = new TextInputEditText(topicBox.getContext());
+        weeklyDigestTopicInput.setSingleLine(true);
+        weeklyDigestTopicInput.setText(config.optString("topic", "机器人、具身智能与人形机器人发展"));
+        topicBox.addView(weeklyDigestTopicInput);
+        column.addView(topicBox);
+        weeklyDigestTopicInput.addTextChangedListener(weeklyTextWatcher());
+
+        String[] dayNames = {"星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"};
+        TextInputLayout weekdayBox = inputBox("每周几运行");
+        weeklyDigestWeekdayInput = new MaterialAutoCompleteTextView(this);
+        weeklyDigestWeekdayInput.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, dayNames));
+        int weekday = Math.max(0, Math.min(6, config.optInt("weekday", 0)));
+        weeklyDigestWeekdayInput.setText(dayNames[weekday], false);
+        weekdayBox.addView(weeklyDigestWeekdayInput);
+        column.addView(weekdayBox);
+        weeklyDigestWeekdayInput.setOnItemClickListener((parent, view, position, id) -> markWeeklyDigestDirty());
+
+        TextInputLayout timeBox = inputBox("本地时间（24 小时制）");
+        weeklyDigestTimeInput = new TextInputEditText(timeBox.getContext());
+        weeklyDigestTimeInput.setSingleLine(true);
+        weeklyDigestTimeInput.setInputType(InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_TIME);
+        weeklyDigestTimeInput.setText(config.optString("local_time", "09:00"));
+        timeBox.addView(weeklyDigestTimeInput);
+        column.addView(timeBox);
+        weeklyDigestTimeInput.addTextChangedListener(weeklyTextWatcher());
+        addDetail(column, "时区", config.optString("timezone_name", "Asia/Hong_Kong"));
+
+        JSONArray reports = weeklyDigestSnapshot == null ? null : weeklyDigestSnapshot.optJSONArray("reports");
+        if (reports != null && reports.length() > 0) {
+            JSONObject latest = reports.optJSONObject(0);
+            if (latest != null) {
+                String state = latest.optString("status", "unknown");
+                String delivery = latest.optString("delivery_status", "not_requested");
+                addDetail(column, "最近一次", latest.optString("period_start", "") + " 至 "
+                        + latest.optString("period_end", "") + " · " + digestStateLabel(state));
+                addDetail(column, "微信投递", digestDeliveryLabel(delivery));
+                String error = latest.optString("error_code", "");
+                if (!error.isEmpty() && !error.equals("null")) addDetail(column, "状态说明", error);
+            }
+        } else {
+            addDetail(column, "最近一次", "尚无周报记录");
+        }
+        content.addView(card);
+    }
+
+    private TextWatcher weeklyTextWatcher() {
+        return new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { markWeeklyDigestDirty(); }
+            @Override public void afterTextChanged(Editable s) { }
+        };
+    }
+
+    private void updateWeeklyAutoSendAvailability() {
+        if (weeklyDigestAutoSendSwitch != null && weeklyDigestEnabledSwitch != null) {
+            boolean enabled = weeklyDigestEnabledSwitch.isChecked();
+            switchAvailability.put(weeklyDigestAutoSendSwitch, enabled);
+            weeklyDigestAutoSendSwitch.setEnabled(enabled);
+        }
+    }
+
+    private void markWeeklyDigestDirty() {
+        weeklyDigestDirty = true;
+        if (weeklySaveBar != null) weeklySaveBar.setVisibility(View.VISIBLE);
+        if (saveWeeklyDigestButton != null) {
+            saveWeeklyDigestButton.setVisibility(View.VISIBLE);
+            saveWeeklyDigestButton.setEnabled(!busy);
+        }
+    }
+
+    private void confirmWeeklyDigestSave() {
+        if (!weeklyDigestDirty || weeklyDigestSnapshot == null) return;
+        JSONObject previous = weeklyDigestSnapshot.optJSONObject("config");
+        if (previous == null) previous = new JSONObject();
+        boolean enablingSchedule = !previous.optBoolean("enabled")
+                && weeklyDigestEnabledSwitch.isChecked();
+        boolean enablingSend = !previous.optBoolean("auto_send")
+                && weeklyDigestAutoSendSwitch.isChecked();
+        Runnable save = this::saveWeeklyDigest;
+        if (enablingSchedule || enablingSend) {
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle("确认周报设置")
+                    .setMessage("启用后会在设定时间搜索并读取公开网页，再使用 DeepSeek 整理，费用受服务器预算限制。自动发微信还要求服务器和个人两层周报权限、微信通道及主动发送开关均已开启。")
+                    .setNegativeButton("继续检查", null)
+                    .setPositiveButton("保存设置", (dialog, which) -> save.run())
+                    .show();
+        } else save.run();
+    }
+
+    private void saveWeeklyDigest() {
+        String topic = weeklyDigestTopicInput.getText() == null
+                ? "" : weeklyDigestTopicInput.getText().toString().trim();
+        String localTime = weeklyDigestTimeInput.getText() == null
+                ? "" : weeklyDigestTimeInput.getText().toString().trim();
+        String[] dayNames = {"星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"};
+        String selectedDay = weeklyDigestWeekdayInput.getText() == null
+                ? "" : weeklyDigestWeekdayInput.getText().toString();
+        int weekday = Arrays.asList(dayNames).indexOf(selectedDay);
+        if (topic.length() < 4 || topic.length() > 200) {
+            showToast("周报主题需要为 4 到 200 个字符。");
+            return;
+        }
+        if (!localTime.matches("^(?:[01]\\d|2[0-3]):[0-5]\\d$")) {
+            showToast("时间请使用 24 小时制，例如 09:00。");
+            return;
+        }
+        if (weekday < 0) {
+            showToast("请选择周报运行日期。");
+            return;
+        }
+        try {
+            JSONObject config = new JSONObject(weeklyDigestSnapshot.optJSONObject("config").toString());
+            boolean enabled = weeklyDigestEnabledSwitch.isChecked();
+            config.put("enabled", enabled);
+            config.put("auto_send", enabled && weeklyDigestAutoSendSwitch.isChecked());
+            config.put("topic", topic);
+            config.put("weekday", weekday);
+            config.put("local_time", localTime);
+            JSONObject payload = new JSONObject();
+            payload.put("revision", weeklyDigestSnapshot.optInt("revision"));
+            payload.put("config", config);
+            perform(() -> api.put("/v1/admin/weekly-digest", payload), result -> {
+                weeklyDigestSnapshot = result;
+                weeklyDigestDirty = false;
+                pendingDashboardScrollY = dashboardScroll == null ? 0 : dashboardScroll.getScrollY();
+                renderDashboard();
+                showToast("周报计划已保存。");
+            });
+        } catch (Exception exception) {
+            showError(exception.getMessage());
+        }
+    }
+
+    private String digestStateLabel(String state) {
+        switch (state) {
+            case "ready": return "已生成";
+            case "blocked": return "权限或数据不足";
+            case "failed": return "失败";
+            case "unknown": return "结果未知，未自动重试";
+            case "invalidated": return "来源已删除，报告失效";
+            case "running": return "执行中";
+            default: return state;
+        }
+    }
+
+    private String digestDeliveryLabel(String state) {
+        switch (state) {
+            case "pending": return "等待发送";
+            case "sent": return "已发送";
+            case "unknown": return "投递结果未知";
+            case "failed": return "发送失败";
+            case "cancelled": return "已取消";
+            default: return "未启用自动发送";
+        }
     }
 
     private void renderPermissions(LinearLayout content) {
@@ -888,8 +1102,14 @@ public final class MainActivity extends Activity {
         serverDirty = false;
         profileDirty = false;
         permissionDirty = false;
+        weeklyDigestDirty = false;
+        if (weeklySaveBar != null) weeklySaveBar.setVisibility(View.GONE);
         serverDraftCategories.clear();
         profileDraftCategories.clear();
+    }
+
+    private boolean hasUnsavedChanges() {
+        return permissionDirty || weeklyDigestDirty;
     }
 
     private void updateSaveButton() {
@@ -990,10 +1210,10 @@ public final class MainActivity extends Activity {
     }
 
     private void logout() {
-        if (permissionDirty) {
+        if (hasUnsavedChanges()) {
             new MaterialAlertDialogBuilder(this)
-                    .setTitle("还有未保存的权限变更")
-                    .setMessage("退出前是否放弃当前开关改动？")
+                    .setTitle("还有未保存的设置")
+                    .setMessage("退出前是否放弃当前权限或周报设置？")
                     .setNegativeButton("继续编辑", null)
                     .setPositiveButton("放弃并退出", (dialog, which) -> {
                         resetPermissionDrafts();
@@ -1011,6 +1231,7 @@ public final class MainActivity extends Activity {
                     overviewSnapshot = null;
                     serverPolicySnapshot = null;
                     profileSnapshot = null;
+                    weeklyDigestSnapshot = null;
                     showLogin(null);
                 }, exception -> {
                     api.clearSession();
@@ -1045,9 +1266,14 @@ public final class MainActivity extends Activity {
     private void setBusy(boolean value) {
         if (progress != null) progress.setVisibility(value ? View.VISIBLE : View.GONE);
         if (savePermissionsButton != null) savePermissionsButton.setEnabled(!value);
+        if (saveWeeklyDigestButton != null) saveWeeklyDigestButton.setEnabled(!value);
         for (Map.Entry<SwitchMaterial, Boolean> entry : switchAvailability.entrySet()) {
             entry.getKey().setEnabled(value ? false : entry.getValue());
         }
+        if (weeklyDigestTopicInput != null) weeklyDigestTopicInput.setEnabled(!value);
+        if (weeklyDigestTimeInput != null) weeklyDigestTimeInput.setEnabled(!value);
+        if (weeklyDigestWeekdayInput != null) weeklyDigestWeekdayInput.setEnabled(!value);
+        if (!value) updateWeeklyAutoSendAvailability();
     }
 
     private void handleFailure(Exception exception) {
@@ -1069,10 +1295,10 @@ public final class MainActivity extends Activity {
     }
 
     private void requestServerSwitch() {
-        if (!permissionDirty) { showConnectionForm(true); return; }
+        if (!hasUnsavedChanges()) { showConnectionForm(true); return; }
         new MaterialAlertDialogBuilder(this)
-                .setTitle("还有未保存的权限变更")
-                .setMessage("切换服务器会放弃尚未保存的开关改动。")
+                .setTitle("还有未保存的设置")
+                .setMessage("切换服务器会放弃尚未保存的权限或周报设置。")
                 .setNegativeButton("继续编辑", null)
                 .setPositiveButton("放弃并切换", (dialog, which) -> {
                     resetPermissionDrafts();
@@ -1087,9 +1313,9 @@ public final class MainActivity extends Activity {
             renderDashboard();
             return;
         }
-        if (screen == Screen.DASHBOARD && permissionDirty) {
+        if (screen == Screen.DASHBOARD && hasUnsavedChanges()) {
             new MaterialAlertDialogBuilder(this)
-                    .setTitle("权限变更尚未保存")
+                    .setTitle("设置尚未保存")
                     .setMessage("要放弃这次修改并退出控制中心吗？")
                     .setNegativeButton("返回编辑", null)
                     .setPositiveButton("放弃并退出", (dialog, which) -> {

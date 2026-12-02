@@ -74,6 +74,7 @@ class AutonomyWorker:
         budget_available_micro: int = 0,
         notify_threshold: float = 0.45,
         research_worker=None,
+        weekly_digest_worker=None,
         wechat_adapter=None,
         wechat_proactive_enabled: bool = False,
         share_channel: str | None = None,
@@ -96,6 +97,7 @@ class AutonomyWorker:
         self.budget_available_micro = budget_available_micro
         self.notify_threshold = notify_threshold
         self.research_worker = research_worker
+        self.weekly_digest_worker = weekly_digest_worker
         self.wechat_adapter = wechat_adapter
         self.wechat_proactive_enabled = wechat_proactive_enabled
         self.share_channel = share_channel
@@ -424,6 +426,8 @@ class AutonomyWorker:
                 self._record_tick_started()
                 try:
                     self.run_once()
+                    if self.weekly_digest_worker is not None:
+                        await self.weekly_digest_worker.run_due_once()
                     connection = open_database(self.db_path)
                     try:
                         runtime = self._runtime_policy(connection)

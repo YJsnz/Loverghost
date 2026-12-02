@@ -26,6 +26,7 @@ from app.autonomy.worker import AutonomyWorker
 from app.autonomy.intentions import recover_wechat_outbox
 from app.autonomy.care_message import recover_interrupted_care_drafts
 from app.cognition.research import ResearchWorker
+from app.cognition.weekly_digest import WeeklyDigestWorker
 from app.cognition.api import register_cognition_routes
 from app.cognition.web_search import create_web_search_provider
 from app.auth.api import register_auth_routes
@@ -85,9 +86,14 @@ def create_app(
         history_retention_days=app_settings.memory.raw_chat_retention_days,
         settings=app_settings,
     )
+    search_provider = create_web_search_provider(app_settings)
     research_worker = ResearchWorker(
         database_path, app_clock, app_settings, worker.provider,
-        search_provider=create_web_search_provider(app_settings),
+        search_provider=search_provider,
+    )
+    weekly_digest_worker = WeeklyDigestWorker(
+        database_path, app_clock, app_settings, worker.provider,
+        search_provider=search_provider,
     )
     autonomy_worker = AutonomyWorker(
         database_path,
@@ -103,6 +109,7 @@ def create_app(
         budget_available_micro=app_settings.budget.daily_micro,
         notify_threshold=app_settings.autonomy.notify_threshold,
         research_worker=research_worker,
+        weekly_digest_worker=weekly_digest_worker,
         wechat_adapter=channel_adapter,
         wechat_proactive_enabled=(app_settings.channels.wechat_enabled and app_settings.channels.wechat_proactive_enabled),
         share_channel=("personal_wechat" if app_settings.channels.wechat_enabled and app_settings.channels.wechat_proactive_enabled else None),
@@ -133,6 +140,7 @@ def create_app(
             else None
         )
         research_worker.search_provider = create_web_search_provider(app_settings)
+        weekly_digest_worker.search_provider = research_worker.search_provider
 
     async def apply_runtime_server_policy(policy: ServerPolicy) -> None:
         previous_wechat_enabled = app_settings.channels.wechat_enabled
@@ -201,6 +209,7 @@ def create_app(
         autonomy_worker.enabled = app_settings.autonomy.enabled and not quarantine
         if not quarantine:
             research_worker.recover()
+            weekly_digest_worker.recover()
         stop = asyncio.Event()
         runtime["stop"] = stop
         async def handle_wechat_inbound(message: InboundMessage) -> None:
@@ -333,6 +342,7 @@ def create_app(
     app.state.clock = app_clock
     app.state.chat_worker = worker
     app.state.autonomy_worker = autonomy_worker
+    app.state.weekly_digest_worker = weekly_digest_worker
     app.state.wechat_channel = channel_adapter
     app.state.apply_server_policy = apply_runtime_server_policy
     app.state.chat_worker_task = None

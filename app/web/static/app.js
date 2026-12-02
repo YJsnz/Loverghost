@@ -2195,6 +2195,7 @@ const autonomyCategoryLabels = {
   memory_consolidation: "夜间记忆整理",
   conversation_followup: "聊天后关心",
   calendar_reminder: "日程微信提醒",
+  weekly_digest: "具身智能周报",
 };
 
 function setAutonomyProfileStatus(message, kind = "normal") {
